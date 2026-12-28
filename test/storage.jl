@@ -17,43 +17,78 @@ const m = @model begin
 end
 end
 
-# A package whose model is defined while precompiling, sampled from a fresh process.
-function write_precompile_probe(dir)
+# Packages used to check what survives precompilation. `PrecompileProbe` only
+# registers bodies in its own module; `DerivedProbe` derives a model from one of
+# `PrecompileProbe`'s at top level.
+const TILDE_UUID = "73a6ac3c-4b34-4cca-a813-308f7589d80d"
+const PROBE_UUID = "5b0c8a52-6a0e-4a5e-9a55-2f4f3f0d9b1e"
+const DERIVED_UUID = "8e2d4a31-0c7f-4f0b-8a43-6b1d9c2e7f54"
+
+const PROBE_SOURCE = """
+const m = @model begin
+    p ~ Uniform()
+    x ~ Bernoulli(p)
+end
+
+const returning = @model begin
+    p ~ Uniform()
+    return p
+end
+
+# Derived in the module that is being compiled.
+const derived = Tilde.dropreturn(@model begin
+    q ~ Uniform()
+    return q
+end)
+"""
+
+const DERIVED_SOURCE = """
+using PrecompileProbe
+const m2 = Tilde.dropreturn(PrecompileProbe.returning)
+"""
+
+function write_precompile_probe(dir, name, uuid, source; deps = ())
     mkpath(joinpath(dir, "src"))
+    deplines = join(("$dep = \"$id\"\n" for (dep, id) in (("Tilde", TILDE_UUID), deps...)))
     write(
         joinpath(dir, "Project.toml"),
-        """
-        name = "PrecompileProbe"
-        uuid = "5b0c8a52-6a0e-4a5e-9a55-2f4f3f0d9b1e"
-        version = "0.1.0"
-
-        [deps]
-        Tilde = "73a6ac3c-4b34-4cca-a813-308f7589d80d"
-        """,
+        "name = \"$name\"\nuuid = \"$uuid\"\nversion = \"0.1.0\"\n\n[deps]\n$deplines",
     )
-    write(
-        joinpath(dir, "src", "PrecompileProbe.jl"),
-        """
-        module PrecompileProbe
-        using Tilde
-
-        const m = @model begin
-            p ~ Uniform()
-            x ~ Bernoulli(p)
-        end
-        end
-        """,
-    )
+    write(joinpath(dir, "src", "$name.jl"), "module $name\nusing Tilde\n$source\nend\n")
+    return dir
 end
 
-function run_julia(env, code)
+function run_julia(env, code; errors = stderr)
     cmd = `$(Base.julia_cmd()) --startup-file=no --project=$env -e $code`
     # `Pkg.test` restricts the load path of its children; give these the default one.
-    cmd = addenv(cmd, "JULIA_LOAD_PATH" => nothing, "JULIA_PROJECT" => nothing)
+    cmd = addenv(
+        cmd,
+        "JULIA_LOAD_PATH" => nothing,
+        "JULIA_PROJECT" => nothing,
+        "JULIA_PKG_PRECOMPILE_AUTO" => "0",
+    )
     # A failure shows up as wrong output. Throwing instead would print the whole
     # environment, secrets included.
-    readchomp(ignorestatus(cmd))
+    readchomp(pipeline(ignorestatus(cmd); stderr = errors))
 end
+
+# A temporary environment holding this Tilde and the probe packages in `pkgs`.
+function probe_env(pkgs...)
+    env = mktempdir()
+    paths = [pkgdir(Tilde), pkgs...]
+    run_julia(
+        env,
+        """
+        using Pkg
+        Pkg.develop([Pkg.PackageSpec(path = path) for path in $(repr(paths))])
+        Pkg.add(url = "https://github.com/JuliaMath/MeasureTheory.jl", rev = "cs-dev")
+        """,
+    )
+    return env
+end
+
+probe_package() =
+    write_precompile_probe(mktempdir(), "PrecompileProbe", PROBE_UUID, PROBE_SOURCE)
 
 # Both calls run in the world of this function, older than anything they define.
 function init_twice(mod)
@@ -67,23 +102,8 @@ function init_twice(mod)
 end
 
 function sample_precompiled_probe()
-    pkg = mktempdir()
-    env = mktempdir()
-    write_precompile_probe(pkg)
-
-    run_julia(
-        env,
-        """
-        using Pkg
-        Pkg.develop([
-            Pkg.PackageSpec(path = $(repr(pkgdir(Tilde)))),
-            Pkg.PackageSpec(path = $(repr(pkg))),
-        ])
-        Pkg.add(url = "https://github.com/JuliaMath/MeasureTheory.jl", rev = "cs-dev")
-        using PrecompileProbe
-        """,
-    )
-
+    env = probe_env(probe_package())
+    run_julia(env, "using PrecompileProbe")
     run_julia(
         env,
         """
@@ -91,8 +111,28 @@ function sample_precompiled_probe()
         println(Base.isprecompiled(id))
         using PrecompileProbe
         println(rand(PrecompileProbe.m()).x isa Bool)
+        println(rand(PrecompileProbe.derived()).q isa Float64)
+        # Deriving at run time, inside a function, is fine.
+        using Tilde
+        derive() = dropreturn(PrecompileProbe.returning)
+        println(rand(derive()()).p isa Float64)
         """,
     )
+end
+
+# What a fresh session reports when it loads and samples `DerivedProbe`.
+function load_derived_probe()
+    derived = write_precompile_probe(
+        mktempdir(),
+        "DerivedProbe",
+        DERIVED_UUID,
+        DERIVED_SOURCE;
+        deps = (("PrecompileProbe", PROBE_UUID),),
+    )
+    env = probe_env(probe_package(), derived)
+    errors = IOBuffer()
+    run_julia(env, "using DerivedProbe; rand(DerivedProbe.m2())"; errors)
+    return String(take!(errors))
 end
 
 @testset "Model storage" begin
@@ -149,13 +189,37 @@ end
         other = :(begin
             z ~ Uniform()
         end)
-        Tilde.init_module!(@__MODULE__)
-        cache = Base.invokelatest(getglobal, @__MODULE__, Symbol("#_TILDE_BODIES"))
-        cache[Tilde.body_id(ex)] = other
+        mod = Module(:StoreCollision)
+        Tilde.init_module!(mod)
+        cache = Base.invokelatest(getglobal, mod, Symbol("#_TILDE_BODIES"))
+        Tilde.publish!(cache, Tilde.body_id(ex), other)
 
-        @test_throws "hash collision" Tilde.register_body!(@__MODULE__, ex)
+        @test_throws "hash collision" Tilde.register_body!(mod, ex)
+    end
 
-        delete!(cache, Tilde.body_id(ex))
+    @testset "a missing body is an informative error" begin
+        @test_throws "no model body" Tilde.lookup_body(StoreA, UInt64(0))
+    end
+
+    @testset "reading a body does not wait for writers" begin
+        id = Tilde.body_id(StoreA.m.body)
+        lock(Tilde.BODIES_LOCK) do
+            reader = Threads.@spawn Tilde.lookup_body(StoreA, id)
+            @test timedwait(() -> istaskdone(reader), 30.0) === :ok
+        end
+    end
+
+    @testset "a published snapshot is never mutated" begin
+        mod = Module(:StoreSnapshot)
+        Tilde.init_module!(mod)
+        cache = Base.invokelatest(getglobal, mod, Symbol("#_TILDE_BODIES"))
+        before = Tilde.snapshot(cache)
+        id = Tilde.register_body!(mod, :(begin
+            z ~ Normal()
+        end))
+
+        @test !haskey(before, id)
+        @test haskey(Tilde.snapshot(cache), id)
     end
 
     @testset "same body text in two modules uses each module's globals" begin
@@ -176,6 +240,12 @@ end
     end
 
     @testset "model in a precompiled package samples" begin
-        @test sample_precompiled_probe() == "true\ntrue"
+        @test sample_precompiled_probe() == "true\ntrue\ntrue\ntrue"
+    end
+
+    @testset "deriving another package's model while precompiling is an error" begin
+        report = load_derived_probe()
+        @test occursin("the body would not be saved", report)
+        @test !occursin("KeyError", report)
     end
 end
