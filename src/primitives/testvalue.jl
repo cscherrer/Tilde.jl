@@ -1,4 +1,3 @@
-using TupleVectors: chainvec
 import MeasureTheory: testvalue
 
 # Just a temporary quick fix

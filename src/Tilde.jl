@@ -4,18 +4,14 @@ import Base.rand
 using Random
 using Reexport: @reexport
 
-@reexport using StatsFuns
 @reexport using MeasureTheory
-using MeasureBase: productmeasure, Returns
+using MeasureBase: productmeasure
 
 import DensityInterface: logdensityof
 import DensityInterface: densityof
 import DensityInterface: DensityKind
 using DensityInterface
 
-using DistributionMeasures
-using NamedTupleTools
-using SampleChains
 # using SymbolicCodegen
 
 # using SymbolicUtils: Symbolic
@@ -30,23 +26,14 @@ import MLStyle
 # import MonteCarloMeasurements
 # using MonteCarloMeasurements: Particles, StaticParticles, AbstractParticles
 
-using Requires
 using Static
 
-using IfElse: ifelse
 using TransformVariables: asℝ, as𝕀, asℝ₊
 import TransformVariables as TV
-
-using TupleVectors: unwrap
 
 # using SimplePosets: SimplePoset
 # import SimplePosets
 
-using MeasureBase: AbstractTransitionKernel
-
-using NestedTuples: TypelevelExpr
-
-using MeasureTheory: ∞
 import MeasureTheory: as
 
 include("GG/src/GeneralizedGenerated.jl")
@@ -60,6 +47,10 @@ for generated functions
 _unwrap_type(a::Type{<:Type}) = a.parameters[1]
 
 export model, Model, tilde, @model
+
+# Methods are added by `TildeSampleChainsDynamicHMCExt`
+function sample end
+export sample
 
 using MLStyle
 include("callify.jl")
@@ -77,6 +68,7 @@ include("callify.jl")
     end
 end
 
+include("utils/nested.jl")
 include("fixedrng.jl")
 include("config.jl")
 include("lensvars.jl")
@@ -106,12 +98,6 @@ include("primitives/predict.jl")
 include("primitives/runmodel.jl")
 
 include("transforms/utils.jl")
-
-function __init__()
-    @require SampleChainsDynamicHMC = "6d9fd711-e8b2-4778-9c70-c1dfb499d4c4" begin
-        include("inference/dynamichmc.jl")
-    end
-end
 
 Base.copy(m::AbstractModel) = m
 Base.copy(cl::ModelClosure) = model(cl)(rmap(copy, argvals(cl)))

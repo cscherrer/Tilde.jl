@@ -1,13 +1,12 @@
-using .SampleChainsDynamicHMC
+module TildeSampleChainsDynamicHMCExt
+
+using Tilde
+using Tilde: AbstractConditionalModel, as
+using MeasureBase: unsafe_logdensityof
 using Random
+using SampleChainsDynamicHMC
 
-export sample
-
-using ..Tilde
-
-using .SampleChainsDynamicHMC: DynamicHMCConfig
-
-function sample(
+function Tilde.sample(
     rng::AbstractRNG,
     m::AbstractConditionalModel,
     config::DynamicHMCConfig,
@@ -22,11 +21,13 @@ function sample(
     return chains
 end
 
-function sample(
+function Tilde.sample(
     m::AbstractConditionalModel,
     config::DynamicHMCConfig,
     nsamples::Int = 1000,
     nchains::Int = 4,
 )
-    sample(Random.GLOBAL_RNG, m, config, nsamples, nchains)
+    Tilde.sample(Random.GLOBAL_RNG, m, config, nsamples, nchains)
 end
+
+end # module

@@ -1,13 +1,11 @@
 using MLStyle
 # import SimplePosets
-using NestedTuples
-using NestedTuples: LazyMerge
 
 schema_shallow(::NamedTuple{(),Tuple{}}) = NamedTuple()
 schema_shallow(::Type{NamedTuple{(),Tuple{}}}) = NamedTuple()
 
-function schema_shallow(NT::Type{NamedTuple{names,T}}) where {names,T}
-    return namedtuple(NestedTuples.ntkeys(NT), schema_shallow(NestedTuples.ntvaltype(NT)))
+function schema_shallow(::Type{NamedTuple{names,T}}) where {names,T}
+    return NamedTuple{names}(schema_shallow(T))
 end
 
 function schema_shallow(TT::Type{T}) where {T<:Tuple}

@@ -1,14 +1,19 @@
+import Distributions as Dists
 using Test
 using MeasureTheory
 import TransformVariables as TV
 using Aqua
 using Tilde
 
+# Test groups come from `Pkg.test(test_args = [...])`; no groups runs everything.
+const GROUPS = isempty(ARGS) ? nothing : Set(ARGS)
+enabled(g) = GROUPS === nothing || g in GROUPS
+
 Aqua.test_all(Tilde; ambiguities = false)
 
 include("examples-list.jl")
 
-@testset "Tilde.jl" begin
+enabled("core") && @testset "Tilde.jl" begin
     @testset "Unit tests" begin
         @testset "Linear model" begin
             # include("linear-model.jl")
@@ -100,11 +105,12 @@ include("examples-list.jl")
 
         mm = m2(m = m1())
 
-        post = mm | (; y = 1.0)
+        # `μ` has length 2, so `y` does too
+        post = mm | (; y = [1.0, 1.0])
         t = as(post)
         @test t isa TV.TransformTuple
-        @test logdensityof(post, TV.transform(t, randn(t.dimension))) isa Real
-        @test basemeasure(mm | (y = 1.0,)) isa ProductMeasure
+        @test logdensityof(post, TV.transform(t, randn(TV.dimension(t)))) isa Real
+        @test basemeasure(post) isa ProductMeasure
         @test testvalue(mm) isa NamedTuple
     end
 

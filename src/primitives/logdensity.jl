@@ -1,6 +1,5 @@
 export logdensityof
 
-using NestedTuples: lazymerge
 import MeasureTheory
 
 using Accessors

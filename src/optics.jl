@@ -23,12 +23,10 @@ end
     end
 end
 
-using Tricks
-
 @inline function Accessors.set(o::O, l::Lens!!{typeof(identity)}, val::V) where {O,V}
     if ismutable(o) &&
-       static_hasmethod(iterate, Tuple{O}) &&
-       static_hasmethod(iterate, Tuple{V})
+       hasmethod(iterate, Tuple{O}) &&
+       hasmethod(iterate, Tuple{V})
         o .= val
     else
         val
