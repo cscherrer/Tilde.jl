@@ -5,6 +5,7 @@ using Tilde: AbstractConditionalModel, as
 using MeasureBase: unsafe_logdensityof
 using Random
 using SampleChainsDynamicHMC
+using SampleChainsDynamicHMC: DynamicHMCConfig
 
 function Tilde.sample(
     rng::AbstractRNG,
