@@ -27,7 +27,7 @@ function Base.convert(::Type{Expr}, m::Model)
         Expr(:tuple, [x for x in m.args]...)
     end
 
-    body = m.body
+    body = display_body(m.body, getmodule(m))
 
     q = if numArgs == 0
         @q begin
@@ -52,19 +52,26 @@ end
 toargs(vs::Vector{Symbol}) = Tuple(vs)
 toargs(vs::NTuple{N,Symbol} where {N}) = vs
 
+# What `@model` does with the macro-expanded body `ex`.
+function expand_model(mod::Module, args::Vector{Symbol}, ex::Expr)
+    init_module!(mod)
+    solved = solve_model_body(args, ex)
+    return Model(mod, args, lift_closures(mod, solved))
+end
+
 macro model(vs::Expr, expr::Expr)
     @assert vs.head == :tuple
     @assert expr.head == :block
     ex = macroexpand(__module__, expr)
-    Model(__module__, Vector{Symbol}(vs.args), ex)
+    expand_model(__module__, Vector{Symbol}(vs.args), ex)
 end
 
 macro model(v::Symbol, expr::Expr)
     ex = macroexpand(__module__, expr)
-    Model(__module__, [v], ex)
+    expand_model(__module__, [v], ex)
 end
 
 macro model(expr::Expr)
     ex = macroexpand(__module__, expr)
-    Model(__module__, Vector{Symbol}(), ex)
+    expand_model(__module__, Vector{Symbol}(), ex)
 end

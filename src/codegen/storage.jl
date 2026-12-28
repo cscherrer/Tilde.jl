@@ -71,11 +71,38 @@ modtag(mod::Module) = Base.invokelatest(getglobal, mod, MODTAG_NAME)::DataType
 strip_lines(ex::Expr) = Base.remove_linenums!(deepcopy(ex))
 
 # Hash the printed form, because the hash of a `Symbol` varies between sessions.
-body_id(ex::Expr)::UInt64 = hash(string(strip_lines(ex)))
+body_id(ex::Expr)::UInt64 = hash(string(canonical(strip_lines(ex))))
+
+# A body holds the functions of its lifted closures (see `lift_closures`).
+# Expanding the same model twice makes a second function object for each, which
+# need not be `===` to the first. So for ids and comparisons a function stands for
+# what identifies it: its modules, its argument names and the hash of its
+# expression, all held in its type.
+canonical(x) = x
+canonical(ex::Expr) = Expr(ex.head, map(canonical, ex.args)...)
+
+function canonical(
+    ::RuntimeGeneratedFunctions.RuntimeGeneratedFunction{argnames,cache_tag,context_tag,id},
+) where {argnames,cache_tag,context_tag,id}
+    return (
+        :RuntimeGeneratedFunction,
+        fullname(parentmodule(cache_tag)),
+        fullname(parentmodule(context_tag)),
+        argnames,
+        id,
+    )
+end
 
 # `==` on `Expr`s compares any other values they contain with `===`, which fails
 # for the `Model` object that a nested `@model` leaves in its parent's body.
 same_body(a, b) = typeof(a) === typeof(b) && isequal(a, b)
+
+function same_body(
+    a::RuntimeGeneratedFunctions.RuntimeGeneratedFunction,
+    b::RuntimeGeneratedFunctions.RuntimeGeneratedFunction,
+)
+    return canonical(a) == canonical(b)
+end
 
 function same_body(a::Expr, b::Expr)
     a.head === b.head &&

@@ -23,7 +23,7 @@ function make_body(M, ast::Expr, argsT, obsT, parsT)
                 # varvals = Expr(:tuple, varnames...)
 
                 x = unsolve(x)
-                l = unsolve(l)
+                l = unsolve(l, M)
                 # q = quote
                 #     _vars = NamedTuple{$varnames}($varvals)
                 #     # @show _vars
@@ -36,7 +36,7 @@ function make_body(M, ast::Expr, argsT, obsT, parsT)
                 # X = to_type(unsolved_lhs)
                 # M = to_type(unsolve(rhs))
 
-                rhs = unsolve(rhs)
+                rhs = unsolve(rhs, M)
 
                 z_obs = if inkeys(sx, obsT)
                     # TODO: Even if `x` is observed, we may have `lens(x) == missing`
@@ -84,20 +84,14 @@ function make_body(M, ast::Expr, argsT, obsT, parsT)
         end
     end
 
-    body = go(@q begin
-        $(solve_scope(opticize(ast)))
-    end) |> unsolve |> MacroTools.flatten
+    solved = solve_body(opticize(ast), RUNMODEL_LOCALS)
+    body = unsolve(go(solved), M) |> MacroTools.flatten
 
     body
 end
 
-function _get_gg_func_body(::GG.RuntimeFn{Args,Kwargs,Body}) where {Args,Kwargs,Body}
-    Body
-end
-
-# function _get_gg_func_body(ex)
-#     error(ex)
-# end
+# The names that `runmodel`'s generated code binds before the model body.
+const RUNMODEL_LOCALS = (:_mc, :_cfg, :_ctx, :_pars, :_args, :_obs)
 
 struct KnownVars{A,O,P}
     args::A
@@ -122,19 +116,18 @@ end
     parsT = schema(parsT)
     body = make_body(M, body, argsT, obsT, parsT)
 
-    q = MacroTools.flatten(@q function (_mc, _cfg, _ctx, _pars)
+    # Lambdas were lifted by `@model` and free globals qualified with `M` by
+    # `make_body`, so the body can be returned as it is.
+    q = MacroTools.flatten(@q begin
         _args = $argvals(_mc)
         _obs = $observations(_mc)
-        # _vars = KnownVars(_args, _obs, _pars)
         $body
         # If body doesn't have a return, default to `return ctx`
         _params = NamedTuple{$paramnames}($paramvals)
         return Tilde.retfun(_cfg, _params, _ctx)
     end)
 
-    q = from_type(_get_gg_func_body(mk_function(M, q))) |> MacroTools.flatten
-
-    pushfirst!(q.args, :($(Expr(:meta, :inline))))
+    pushfirst!(q.args, Expr(:meta, :inline))
 
     q
 end

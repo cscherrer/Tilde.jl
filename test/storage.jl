@@ -40,6 +40,13 @@ const derived = Tilde.dropreturn(@model begin
     q ~ Uniform()
     return q
 end)
+
+# Lifted closures, calling a function of this module.
+scale() = 2.0
+const lifted = @model n begin
+    p ~ Uniform()
+    return sum([p * i for i in 1:n]) + sum(map(i -> i * scale(), 1:n))
+end
 """
 
 const DERIVED_SOURCE = """
@@ -116,6 +123,8 @@ function sample_precompiled_probe()
         using Tilde
         derive() = dropreturn(PrecompileProbe.returning)
         println(rand(derive()()).p isa Float64)
+        # The lifted closures' functions survive precompilation.
+        println(predict(PrecompileProbe.lifted(2), (p = 0.5,)) == 7.5)
         """,
     )
 end
@@ -240,7 +249,7 @@ end
     end
 
     @testset "model in a precompiled package samples" begin
-        @test sample_precompiled_probe() == "true\ntrue\ntrue\ntrue"
+        @test sample_precompiled_probe() == "true\ntrue\ntrue\ntrue\ntrue"
     end
 
     @testset "deriving another package's model while precompiling is an error" begin

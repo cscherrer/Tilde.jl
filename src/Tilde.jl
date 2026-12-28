@@ -37,10 +37,6 @@ import TransformVariables as TV
 
 import MeasureTheory: as
 
-include("GG/src/GeneralizedGenerated.jl")
-using .GeneralizedGenerated
-const GG = GeneralizedGenerated
-
 """
 we use this to avoid introduce static type parameters
 for generated functions
@@ -56,19 +52,6 @@ export sample
 using MLStyle
 include("callify.jl")
 
-@generated function MeasureTheory.For(
-    f::GG.Closure{F,Free},
-    inds::I,
-) where {F,Free,I<:Tuple}
-    freetypes = Free.types
-    eltypes = eltype.(I.types)
-    T = Core.Compiler.return_type(F, Tuple{freetypes...,eltypes...})
-    quote
-        $(Expr(:meta, :inline))
-        For{$T,GG.Closure{F,Free},I}(f, inds)
-    end
-end
-
 include("utils/nested.jl")
 include("fixedrng.jl")
 include("config.jl")
@@ -80,6 +63,7 @@ include("core/models/abstractmodel.jl")
 include("core/models/model.jl")
 include("core/dependencies.jl")
 include("core/utils.jl")
+include("codegen/closures.jl")
 include("core/models/closure.jl")
 include("maybeobserved.jl")
 include("core/models/posterior.jl")

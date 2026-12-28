@@ -17,6 +17,10 @@ if enabled("storage")
     include("storage.jl")
 end
 
+if enabled("closures")
+    include("closures.jl")
+end
+
 enabled("core") && @testset "Tilde.jl" begin
     @testset "Unit tests" begin
         @testset "Linear model" begin

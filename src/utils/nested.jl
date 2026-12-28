@@ -1,7 +1,7 @@
 # Copied from NestedTuples.jl 0.3.12 (MIT license, Copyright (c) 2020 Chad
 # Scherrer and contributors), keeping only what Tilde uses: `rmap` and `schema`.
-# NestedTuples itself depends on the registered GeneralizedGenerated
-# and on Static 0.6, so Tilde can't depend on it.
+# NestedTuples itself depends on a closure-conversion package that Tilde no
+# longer uses, and on Static 0.6, so Tilde can't depend on it.
 
 ###############################################################################
 # rmap
