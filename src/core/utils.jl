@@ -163,8 +163,6 @@ function loadvals(argstype)
     end) |> MacroTools.flatten
 end
 
-const TypeLevel = GG.TypeLevel
-
 export dropreturn
 
 function dropreturn(m::Model)

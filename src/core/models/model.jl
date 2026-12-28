@@ -1,14 +1,20 @@
-struct Model{A,B,M<:GG.TypeLevel} <: AbstractModel{A,B,M}
+struct Model{A,Tag,Id} <: AbstractModel{A,Tag,Id}
     args::Vector{Symbol}
     body::Expr
 end
 
 function Model(theModule::Module, args::Vector{Symbol}, body::Expr)
+    init_module!(theModule)
     A = NamedTuple{Tuple(args)}
-    B = to_type(body)
-    M = to_type(theModule)
-    return Model{A,B,M}(args, body)
+    Tag = modtag(theModule)
+    Id = register_body!(theModule, body)
+    # Use the stored body, so that the field always agrees with the type.
+    return Model{A,Tag,Id}(args, lookup_body(theModule, Id))
 end
+
+# The type determines the arguments and the body.
+Base.:(==)(a::Model, b::Model) = typeof(a) === typeof(b)
+Base.hash(m::Model, h::UInt) = hash(typeof(m), h)
 
 model(m::Model) = m
 model(::Type{M}) where {M} = type2model(M)
@@ -38,10 +44,9 @@ end
 
 Base.show(io::IO, m::Model) = println(io, convert(Expr, m))
 
-function type2model(::Type{Model{A,B,M}}) where {A,B,M}
+function type2model(::Type{Model{A,Tag,Id}}) where {A,Tag,Id}
     args = Symbol[fieldnames(A)...]
-    body = from_type(B)
-    Model{A,B,M}(args, body)
+    Model{A,Tag,Id}(args, body(Model{A,Tag,Id}))
 end
 
 toargs(vs::Vector{Symbol}) = Tuple(vs)

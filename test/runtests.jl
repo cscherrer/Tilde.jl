@@ -13,6 +13,10 @@ Aqua.test_all(Tilde; ambiguities = false)
 
 include("examples-list.jl")
 
+if enabled("storage")
+    include("storage.jl")
+end
+
 enabled("core") && @testset "Tilde.jl" begin
     @testset "Unit tests" begin
         @testset "Linear model" begin

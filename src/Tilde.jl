@@ -23,6 +23,7 @@ using DensityInterface
 import MacroTools: prewalk, postwalk, @q, striplines, replace, @capture
 import MacroTools
 import MLStyle
+import RuntimeGeneratedFunctions
 # import MonteCarloMeasurements
 # using MonteCarloMeasurements: Particles, StaticParticles, AbstractParticles
 
@@ -74,6 +75,7 @@ include("config.jl")
 include("lensvars.jl")
 include("optics.jl")
 include("maybe.jl")
+include("codegen/storage.jl")
 include("core/models/abstractmodel.jl")
 include("core/models/model.jl")
 include("core/dependencies.jl")
