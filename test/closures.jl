@@ -137,8 +137,45 @@ end
         pars = (a = 0.3,)
 
         @test (@inferred logdensityof(post1, pars)) ≈ (@inferred logdensityof(post2, pars))
-        @test normalized_llvm(logdensityof, (typeof(post1), typeof(pars))) ==
-              normalized_llvm(logdensityof, (typeof(post2), typeof(pars)))
+        if Base.JLOptions().code_coverage == 0
+            @test normalized_llvm(logdensityof, (typeof(post1), typeof(pars))) ==
+                  normalized_llvm(logdensityof, (typeof(post2), typeof(pars)))
+        else
+            # `--code-coverage` injects counter stores into top-level `f1`/`f2`
+            # (blocking SIMD vectorization) while stripped RGFs vectorize; compare
+            # uninstrumented codegen in a `--code-coverage=none` subprocess.
+            load_path = join(Base.load_path(), Sys.iswindows() ? ';' : ':')
+            script = """
+            using Tilde
+            include($(repr(joinpath(@__DIR__, "llvm_utils.jl"))))
+            f1(a, x) = x^2 + a
+            f2(a, x) = x * a
+            m1 = @model xs begin
+                a ~ Normal()
+                c = sum([x^2 + a for x in xs])
+                s = sum(map(x -> x * a, xs))
+                y ~ Normal(μ = c + s)
+            end
+            m2 = @model xs begin
+                a ~ Normal()
+                c = sum(collect(Base.Generator(Base.Fix1(f1, a), xs)))
+                s = sum(map(Base.Fix1(f2, a), xs))
+                y ~ Normal(μ = c + s)
+            end
+            xs = randn(5)
+            post1 = m1(xs) | (y = 1.0,)
+            post2 = m2(xs) | (y = 1.0,)
+            pars = (a = 0.3,)
+            @assert Base.JLOptions().code_coverage == 0
+            @assert normalized_llvm(logdensityof, (typeof(post1), typeof(pars))) ==
+                    normalized_llvm(logdensityof, (typeof(post2), typeof(pars)))
+            """
+            cmd = addenv(
+                `$(Base.julia_cmd()) --startup-file=no --code-coverage=none -e $script`,
+                "JULIA_LOAD_PATH" => load_path,
+            )
+            @test success(cmd)
+        end
     end
 
     @testset "For with do-block" begin
