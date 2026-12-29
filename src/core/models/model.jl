@@ -86,8 +86,9 @@ function expand_model(
     ls = lower_model_syntax(mod, args, ex; source)
     ls = box_allowed_captures(ls)
     check_captures(ls)
-    _, lifted_expr = lift_closures(ls)
-    return Model(mod, args, lifted_expr)
+    lifted_ls, lifted_expr = lift_closures(ls)
+    ir = build_l1_model(lifted_ls)
+    return Model(mod, args, lifted_expr, ir)
 end
 
 macro model(vs::Expr, expr::Expr)

@@ -166,7 +166,11 @@ end
 export dropreturn
 
 function dropreturn(m::Model)
-    Model(getmodule(m), arguments(m), dropreturn(body(m)))
+    mod = getmodule(m)
+    id = typeof(m).parameters[3]::UInt64
+    old_ir = try_lookup_ir(mod, id)
+    new_ir = old_ir === nothing ? nothing : dropreturn_ir(old_ir)
+    Model(mod, arguments(m), dropreturn(body(m)), new_ir)
 end
 
 function dropreturn(ast)
