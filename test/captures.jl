@@ -261,6 +261,48 @@ pass_through_kw(f; k = 0) = f
         @test predict(scoped(), NamedTuple()) == (1, 2)
     end
 
+    @testset "local functions on let and loop variables run in order" begin
+        # Julia rebinds a `let` or loop variable with a local function where the
+        # definition is, as lifting does: `(1, 2)` and `[1, 10, 2, 10]`.
+        let_bound = expand_unwrapped(:(@model begin
+            return let g = 1
+                a = g
+                g() = 2
+                (a, g())
+            end
+        end))
+        @test predict(let_bound(), NamedTuple()) == (1, 2)
+
+        loop_variable = expand_unwrapped(:(@model begin
+            out = []
+            for g in 1:2
+                push!(out, g)
+                g() = 10
+                push!(out, g())
+            end
+            return out
+        end))
+        @test predict(loop_variable(), NamedTuple()) == [1, 10, 2, 10]
+
+        # Julia: "cannot add method to a function argument".
+        lambda_argument = :(@model begin
+            h = g -> (g() = 1; g())
+            return h(3)
+        end)
+        err = (@test_throws ArgumentError expand_unwrapped(lambda_argument)).value
+        @test occursin("argument", sprint(showerror, err))
+    end
+
+    @testset "a bare function declaration is rejected" begin
+        ex = :(@model begin
+            function g end
+            g() = 1
+            return g()
+        end)
+        err = (@test_throws ArgumentError expand_unwrapped(ex)).value
+        @test occursin("function g end", sprint(showerror, err))
+    end
+
     @testset "for outer is rejected" begin
         # Julia gives 3: the loop assigns the `i` that `f` captured.
         ex = :(@model begin
@@ -395,6 +437,39 @@ pass_through_kw(f; k = 0) = f
         end)
         err = (@test_throws ArgumentError expand_unwrapped(in_loop)).value
         @test occursin("`s = value`", sprint(showerror, err))
+    end
+
+    @testset "opt-out rejects typed and property assignments" begin
+        # Julia converts to the declared type, giving `(2, 2)`; an untyped `Ref`
+        # would not.
+        typed = :(@model begin
+            s = 0
+            f = @allow_boxed_captures(() -> s)
+            s::Int = 2.0
+            return (f(), s)
+        end)
+        err = (@test_throws ArgumentError expand_unwrapped(typed)).value
+        @test occursin("`s`", sprint(showerror, err))
+        @test occursin("convert", sprint(showerror, err))
+
+        declared = :(@model begin
+            local s::Int
+            s = 0
+            f = @allow_boxed_captures(() -> s)
+            s = 2.0
+            return (f(), s)
+        end)
+        err = (@test_throws ArgumentError expand_unwrapped(declared)).value
+        @test occursin("convert", sprint(showerror, err))
+
+        property = :(@model begin
+            s = 0
+            f = @allow_boxed_captures(() -> s)
+            (; s) = (s = 2,)
+            return f()
+        end)
+        err = (@test_throws ArgumentError expand_unwrapped(property)).value
+        @test occursin("`s`", sprint(showerror, err))
     end
 
     @testset "opt-out of a variable assigned by ~ is an ArgumentError" begin

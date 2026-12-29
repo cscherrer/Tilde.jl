@@ -158,9 +158,10 @@ end
 # Lifting turns each definition of a local function `g` into `g = Closure(…)`,
 # which runs where the definition is. Julia instead adds every method of `g`
 # before its scope runs, so the last definition of a method applies to every
-# call, even one in a branch that never runs, and it rejects a method on an
-# argument. The two agree for a single definition of a name that is not an
-# argument (a later plain assignment to `g` rebinds it in both).
+# call, even one in a branch that never runs, and it rejects a method on a
+# function argument. The two agree for a single definition of a name that is
+# not an argument of the model or of a lambda: a plain assignment to `g`, or a
+# `let` or loop variable `g`, is rebound where the definition is in both.
 function check_local_functions(found::CaptureSites)
     definitions = filter(a -> a.kind === :definition, found.assignments)
     for a in definitions
@@ -172,10 +173,10 @@ function check_local_functions(found::CaptureSites)
                 ),
             )
         end
-        if b.name in b.scope.args[1].bound_inits
+        if is_argument(a.site, b)
             throw(
                 ArgumentError(
-                    "the local function `$(b.name)` has the name of an argument, loop variable or lambda argument, which Julia rejects (\"cannot add method to a function argument\"). Give the function another name.",
+                    "the local function `$(b.name)` has the name of an argument of the model or of a lambda, and Julia rejects a method on a function argument (\"cannot add method to a function argument\"). Give the function another name.",
                 ),
             )
         end
@@ -191,6 +192,7 @@ function collect_sites!(found::CaptureSites, x, nodes, path, scopes)
     end
     x isa Expr || return
     x.head === :outer && throw(outer_loop_error(x.args[1]))
+    x.head === :function && length(x.args) == 1 && throw(bare_function_error(x.args[1]))
     x.head === :symbolicgoto && push!(found.gotos, x)
     if is_lambda(x)
         opted_out = !isempty(nodes) && is_opt_out(nodes[end])
@@ -213,12 +215,29 @@ function collect_sites!(found::CaptureSites, x, nodes, path, scopes)
     return
 end
 
+# Whether `b`, whose scope holds `site`, is an argument of the model (whose
+# scope is the root) or of a lambda.
+function is_argument(site::Site, b::Binding)
+    b.name in b.scope.args[1].bound_inits || return false
+    d = scope_depth(site, b)
+    return d == 1 || site.nodes[d-1].head === :function
+end
+
 # JuliaVariables takes the variable of `for outer v in …` to be a new local of
 # the loop, so the rule would miss that the loop assigns the outer `v`.
 function outer_loop_error(v)
     name = v isa Var ? v.name : v
     return ArgumentError(
         "`for outer $name in …` is not supported in a model body, because the capture check cannot see that the loop assigns the outer `$name`. Use a plain `for` loop instead: give `last_$name` a value before the loop, and assign `last_$name = $name` in the loop body.",
+    )
+end
+
+# Lifting defines a local function where its method is, so a declaration
+# without methods has nothing to define.
+function bare_function_error(v)
+    name = v isa Var ? v.name : v
+    return ArgumentError(
+        "`function $name end` (a function without methods) is not supported in a model body. Define the method of `$name` directly, for example `$name(x) = …`.",
     )
 end
 
@@ -264,13 +283,8 @@ function assigned_vars(x::Expr)
     return Tuple{Var,Symbol}[]
 end
 
-# The name of a named function: `function g(…) … end`, `g(…) = …` or
-# `function g end`.
-function function_name(x::Expr)
-    x.args[1] isa Var && return x.args[1]
-    Meta.isexpr(x.args[1], :call) && return x.args[1].args[1]
-    return nothing
-end
+# The name of a named local function: `function g(…) … end` or `g(…) = …`.
+function_name(x::Expr) = Meta.isexpr(x.args[1], :call) ? x.args[1].args[1] : nothing
 
 # The variables in an assignment's target, including destructuring:
 # `(a, (b, c)) = …`, `(a, b...) = …`, `(; a, b) = …` and `a::T = …`.
@@ -535,8 +549,12 @@ function box_variables(x, boxed, inits, scopes)
         value = box_variables(x.args[2], boxed, inits, scopes)
         return Expr(:(=), x.args[1], Expr(:call, Base.RefValue{Any}, value))
     end
-    # A declaration `local v` names the variable without reading it.
-    x.head === :local && return Expr(:local, map(a -> a isa Var ? a : box_variables(a, boxed, inits, scopes), x.args)...)
+    x.head in ASSIGNMENT_HEADS && length(x.args) == 2 && check_boxed_target(x.args[1], boxed, scopes)
+    if x.head === :local
+        foreach(a -> check_boxed_target(a, boxed, scopes), x.args)
+        # A declaration `local v` names the variable without reading it.
+        return Expr(:local, map(a -> a isa Var ? a : box_variables(a, boxed, inits, scopes), x.args)...)
+    end
     # In `(; v)` and `f(; v)`, `v` is also the name of the field or keyword.
     if x.head === :parameters
         return Expr(
@@ -552,6 +570,33 @@ function box_variables(x, boxed, inits, scopes)
     args = map(a -> box_variables(a, boxed, inits, scopes), x.args)
     scoped && pop!(scopes)
     return Expr(x.head, args...)
+end
+
+# A `Ref` holds any value, so it would not apply a type that an assignment
+# target or declaration gives a variable (`v::T = x`, `local v::T`), which Julia
+# converts to; and `(; v) = x` cannot assign `v[]`. Throws an `ArgumentError`
+# for a kept variable in such a target.
+function check_boxed_target(t, boxed, scopes)
+    t isa Expr || return
+    if t.head === :(::) && t.args[1] isa Var && is_boxed(t.args[1], boxed, scopes)
+        v = t.args[1].name
+        throw(
+            ArgumentError(
+                "`@allow_boxed_captures` cannot keep `$v` in a `Ref`, because `$v::T` gives it a type, which Julia converts every value assigned to `$v` to, but a `Ref` would not. Drop the type annotation, or convert explicitly: `$v = convert(T, value)`.",
+            ),
+        )
+    elseif t.head === :parameters
+        for a in t.args
+            a isa Var && is_boxed(a, boxed, scopes) || continue
+            throw(
+                ArgumentError(
+                    "`@allow_boxed_captures` cannot keep `$(a.name)` in a `Ref` that `(; $(a.name)) = …` assigns. Assign the property explicitly instead: `$(a.name) = x.$(a.name)`.",
+                ),
+            )
+        end
+    end
+    t.head in (:tuple, :..., :(::), :parameters) && foreach(a -> check_boxed_target(a, boxed, scopes), t.args)
+    return
 end
 
 strip_opt_outs(solved) = MacroTools.postwalk(x -> is_opt_out(x) ? x.args[2] : x, solved)
