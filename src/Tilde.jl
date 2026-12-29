@@ -46,6 +46,31 @@ _unwrap_type(a::Type{<:Type}) = a.parameters[1]
 export model, Model, tilde, @model
 export @allow_boxed_captures, BoxedCaptureError
 
+"""
+    pdmp_functions(post::AbstractConditionalModel)
+
+The functions a piecewise-deterministic Markov process sampler needs for `post`.
+Available when ZigZagBoomerang and ForwardDiff are loaded. Returns a
+`NamedTuple` with
+
+- `transform`: `as(post)`, from unconstrained space to parameters;
+- `dim`: the dimension of the unconstrained space;
+- `ℓ(x)`: the log density on the unconstrained space, including the
+  log-Jacobian;
+- `dneglogp(t, x, v)`: the first and second derivatives of `-ℓ` at position `x`
+  in the direction `v`, as `ZigZagBoomerang.NotFactSampler` expects. The time
+  `t` is unused: `x` is already the position at time `t`;
+- `∇neglogp!(y, t, x)`: writes the gradient of `-ℓ` at `x` into `y`;
+- `∂neglogp(x, i)`: the `i`th partial derivative of `-ℓ` at `x`.
+
+Further arguments to `dneglogp` and `∇neglogp!` are ignored. The functions share
+preallocated buffers, so use a separate `pdmp_functions(post)` for each thread.
+`∂neglogp` and `dneglogp` don't allocate after the first call, provided the
+model's density doesn't and its array parameters are unconstrained.
+"""
+function pdmp_functions end
+export pdmp_functions
+
 # Methods are added by `TildeSampleChainsDynamicHMCExt`
 function sample end
 export sample

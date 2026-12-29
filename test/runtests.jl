@@ -29,6 +29,10 @@ if enabled("primitives")
     include("primitives.jl")
 end
 
+if enabled("zzb")
+    include("zzb_ext.jl")
+end
+
 enabled("core") && @testset "Tilde.jl" begin
     @testset "Unit tests" begin
         @testset "Linear model" begin
