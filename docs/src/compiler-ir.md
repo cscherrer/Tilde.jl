@@ -25,7 +25,14 @@ Tilde separates **program analysis and staged code generation** (owned by `Tilde
   │        • Runs `Metatheory.jl` v3 equality saturation & query-directed extraction
   │        • Emits 0-byte `@generated` `logdensity_rel` and closed-form measures
   │
-  └──▶ 3b. Level 2 & Level 3 Imperative Staged Codegen (`src/ir/level2.jl`, `level3.jl`)
+  ├──▶ 3b. Multi-Stage Sufficient-Statistic Compilation (`src/lowering/staged_logdensity.jl`)
+  │        • Bridges `MeasureTheory.Symbolic` log-densities to `MeasureTheory.SymbolicCodegen`
+  │        • Discovers distribution-agnostic variable separation (`STAGE_MODEL_ARGS`, `STAGE_CONDITION`, `STAGE_EVAL`)
+  │        • Stabilizes reductions via centered `Welford`, 3-stage thin-`QR`, and 512-chunk IEEE `SumLog`
+  │        • Fuses per-stage data reductions & short-circuiting `AllTrue` support guards into single passes
+  │        • Compiles 0-byte `CompiledLogDensity` RGFs with content-hashed `recondition` cache reuse
+  │
+  └──▶ 3c. Level 2 & Level 3 Imperative Staged Codegen (`src/ir/level2.jl`, `level3.jl`)
            • Classifies `L2MapLoop` vs stateful `L2UnfoldLoop`
            • Backward liveness & dead-write elimination per primitive config
            • Allocation-free `ForwardDiff.Dual` accumulators for `PowerMeasure` and `For`

@@ -52,6 +52,8 @@ function _canonicalize_index_domain(dom)
         arr = dom.args[1]
         len_ex = _symbolic_array_length(arr)
         return len_ex isa Integer ? (1:len_ex) : MTS.SymCall(Colon(), Any[1, len_ex])
+    elseif dom isa MTS.SymCall && dom.op === Base.axes && length(dom.args) == 2 && dom.args[2] == 1
+        return MTS.SymCall(Colon(), Any[1, MTS.SymCall(Base.size, Any[dom.args[1], 1])])
     elseif dom isa MTS.SymCall && dom.op === Colon() && length(dom.args) == 2
         a1 = dom.args[1]
         a2 = dom.args[2]

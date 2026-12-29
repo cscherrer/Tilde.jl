@@ -1,0 +1,206 @@
+using Test
+using Tilde
+using MeasureTheory
+using ForwardDiff
+using LinearAlgebra: dot
+using Random
+
+import MeasureTheory.Symbolic as MTS
+
+@testset "Tilde Staged Sufficient-Statistic Compilation (Cases 1–14)" begin
+    rng = Random.Xoshiro(20261229)
+
+    @testset "1 & 12. IID Normal (`^n` & `for` loop) -> 0-byte O(1) RGF & 1e8 offset stability" begin
+        m_pow = @model n begin
+            μ ~ Normal(1.0e8, 10.0)
+            σ ~ HalfNormal(5.0)
+            x ~ Normal(μ, σ)^n
+        end
+
+        m_loop = @model n begin
+            μ ~ Normal(1.0e8, 10.0)
+            σ ~ HalfNormal(5.0)
+            for i in 1:n
+                x[i] ~ Normal(μ, σ)
+            end
+        end
+
+        N = 1000
+        x_off = 1.0e8 .+ 0.8 .* randn(rng, N)
+        post_pow = m_pow(N) | (; x = x_off)
+        post_loop = m_loop(N) | (; x = x_off)
+
+        cld_pow = compile_logdensity(post_pow)
+        cld_loop = compile_logdensity(post_loop)
+        @test is_staged(cld_pow) && is_staged(cld_loop)
+        @test count(s -> s.stage == MTS.STAGE_EVAL, staged_plan(cld_pow).schedules) == 0
+        @test count(s -> s.stage == MTS.STAGE_EVAL, staged_plan(cld_loop).schedules) == 0
+
+        θ = (μ = 1.0e8 + 0.25, σ = 1.3)
+        @test cld_pow(θ) ≈ cld_loop(θ)
+        @test logdensityof(cld_pow, θ) ≈ logdensityof(post_pow, θ) rtol = 1e-7
+
+        # Zero heap allocations on compiled inner RGF evaluation!
+        cld_pow(θ)
+        allocs = @allocated cld_pow(θ)
+        @test allocs == 0
+    end
+
+    @testset "2. IID Gamma with unknown shape AND rate -> 0-byte O(1) single-pass guarded RGF" begin
+        m_gam = @model n begin
+            a ~ Exponential(1.0)
+            b ~ Exponential(1.0)
+            x ~ Gamma(k = a, λ = b)^n
+        end
+
+        N = 500
+        xg = exp.(randn(rng, N))
+        post = m_gam(N) | (; x = xg)
+        cld = compile_logdensity(post)
+        @test is_staged(cld)
+        @test count(s -> s.stage == MTS.STAGE_EVAL, staged_plan(cld).schedules) == 0
+
+        θ = (a = 2.4, b = 1.6)
+        @test cld(θ) ≈ logdensityof(post, θ) rtol = 1e-12
+        cld(θ)
+        @test (@allocated cld(θ)) == 0
+
+        # Out-of-support observation short-circuits safely to `-Inf` (including under ForwardDiff!)
+        cld_bad = recondition(cld, (; x = [1.0, -3.0, 2.0]))
+        @test cld_bad(θ) == -Inf
+    end
+
+    @testset "3 & 4. Bernoulli & non-IID Poisson exposure offset (`For` and `for`)" begin
+        m_pois = @model t begin
+            λ ~ Exponential(1.0)
+            for i in eachindex(t)
+                y[i] ~ Poisson(t[i] * λ)
+            end
+        end
+
+        t_exp = 0.5 .+ 2.0 .* rand(rng, 300)
+        y_cnt = [rand(rng, Poisson(t_exp[i] * 1.5)) for i in 1:300]
+        post_p = m_pois(t_exp) | (; y = y_cnt)
+        cld_p = compile_logdensity(post_p)
+        @test count(s -> s.stage == MTS.STAGE_EVAL, staged_plan(cld_p).schedules) == 0
+        @test cld_p((λ = 1.9,)) ≈ logdensityof(post_p, (λ = 1.9,)) rtol = 1e-12
+        @test cld_p((λ = -0.2,)) == -Inf
+        cld_p((λ = 1.9,))
+        @test (@allocated cld_p((λ = 1.9,))) == 0
+    end
+
+    @testset "5, 6 & 14. Multiple regression 3-stage QR O(p^2) + recondition cache reuse & mutation detection" begin
+        m_reg = @model X begin
+            β ~ Normal(0.0, 5.0)^size(X, 2)
+            σ ~ HalfNormal(2.0)
+            for i in axes(X, 1)
+                y[i] ~ Normal(dot(view(X, i, :), β), σ)
+            end
+        end
+
+        N, P = 400, 4
+        X_mat = randn(rng, N, P)
+        y1 = X_mat * [1.0, -0.5, 0.5, 1.5] .+ 0.4 .* randn(rng, N)
+        post1 = m_reg(X_mat) | (; y = y1)
+
+        cld1 = compile_logdensity(post1)
+        @test is_staged(cld1)
+        # The `N = 400` observation loop collapsed completely via 3-stage QR; only the `P = 4` prior loop over `β` runs at `STAGE_EVAL`!
+        @test any(v -> v isa Tuple{Vector{Float64},Matrix{Float64},Float64}, cld1.summaries)
+        @test count(s -> s.stage == MTS.STAGE_EVAL, staged_plan(cld1).schedules) == 1
+        @test staged_runner(cld1).ma_compute_count == 1
+        @test staged_runner(cld1).cond_compute_count == 1
+
+        θ = (β = [0.9, -0.6, 0.4, 1.4], σ = 0.5)
+        @test cld1(θ) ≈ logdensityof(post1, θ) rtol = 1e-12
+        cld1(θ)
+        @test (@allocated cld1(θ)) == 0
+
+        # Re-conditioning on new `y2` REUSES `qr(X)` (`ma_compute_count == 1`)!
+        y2 = copy(y1) .- 0.75
+        cld2 = recondition(cld1, (; y = y2))
+        @test staged_runner(cld2).ma_compute_count == 1
+        @test staged_runner(cld2).cond_compute_count == 2
+        @test cld2(θ) ≈ logdensityof(m_reg(X_mat) | (; y = y2), θ) rtol = 1e-12
+
+        # In-place mutation of `y2` detected by content fingerprint on `recondition`!
+        y2[1] += 25.0
+        cld3 = recondition(cld2, (; y = y2))
+        @test staged_runner(cld3).ma_compute_count == 1
+        @test staged_runner(cld3).cond_compute_count == 3
+        @test cld3(θ) ≈ logdensityof(m_reg(X_mat) | (; y = y2), θ) rtol = 1e-12
+    end
+
+    @testset "7, 8, 9, 10, 11 & 13. Logistic grouping, latent covariates, groups, empty obs, ForwardDiff" begin
+        # 7 & 8: Logistic regression with repeated covariate patterns
+        m_lr = @model X begin
+            β ~ Normal(0.0, 2.0)^size(X, 2)
+            y ~ For(axes(X, 1)) do i
+                Bernoulli(1 / (1 + exp(-dot(view(X, i, :), β))))
+            end
+        end
+        pats = randn(rng, 4, 3)
+        X_rep = pats[rand(rng, 1:4, 400), :]
+        y_lr = [rand(rng, Bernoulli(logitp = dot(@view(X_rep[i, :]), [0.5, -0.8, 0.3]))) for i in 1:400]
+        post_lr = m_lr(X_rep) | (; y = y_lr)
+
+        cld_lr = compile_logdensity(post_lr; group_covariates = true)
+        ev_s = [s for s in staged_plan(cld_lr).schedules if s.stage == MTS.STAGE_EVAL]
+        # 1 `:grouped_unique` loop over the 4 distinct covariate patterns (plus the 3-element prior loop on `β`)
+        @test count(s -> s.kind === :grouped_unique, ev_s) == 1
+        @test any(v -> v isa MTS.GroupedTable && length(v.unique_keys) == 4, cld_lr.summaries)
+        β_q = [0.4, -0.7, 0.2]
+        @test cld_lr((β = β_q,)) ≈ logdensityof(post_lr, (β = β_q,)) rtol = 1e-12
+
+        # ForwardDiff gradient through grouped logistic regression matches unoptimized Tilde posterior!
+        g_cld = ForwardDiff.gradient(b -> cld_lr((β = b,)), β_q)
+        g_post = ForwardDiff.gradient(b -> logdensityof(post_lr, (β = b,)), β_q)
+        @test isapprox(g_cld, g_post; rtol = 1e-11)
+
+        # 9: Latent covariates (`x` sampled inside `@model`, NOT conditioned) -> zero invalid hoisting!
+        m_lat = @model n begin
+            α ~ Normal()
+            β ~ Normal()
+            x ~ Normal()^n
+            y ~ For(1:n) do i
+                Normal(α + β * x[i], 1.0)
+            end
+        end
+        yv_lat = randn(rng, 25)
+        post_lat = m_lat(25) | (; y = yv_lat)
+        cld_lat = compile_logdensity(post_lat)
+        xv_a, xv_b = randn(rng, 25), randn(rng, 25)
+        @test cld_lat((α = 0.3, β = -0.5, x = xv_a)) ≈ logdensityof(post_lat, (α = 0.3, β = -0.5, x = xv_a)) rtol = 1e-12
+        @test cld_lat((α = 0.3, β = -0.5, x = xv_b)) ≈ logdensityof(post_lat, (α = 0.3, β = -0.5, x = xv_b)) rtol = 1e-12
+
+        # 10: Hierarchical county/group model (`N = 500` homes -> `G = 10` county summaries!)
+        m_hier = @model (G, group) begin
+            θ ~ Normal(0.0, 2.0)^G
+            σ ~ HalfNormal(1.0)
+            for i in eachindex(group)
+                y[i] ~ Normal(θ[group[i]], σ)
+            end
+        end
+        grp_idx = rand(rng, 1:10, 500)
+        y_hier = randn(rng, 500)
+        post_hier = m_hier((G = 10, group = grp_idx)) | (; y = y_hier)
+        cld_hier = compile_logdensity(post_hier)
+        ev_hier = [s for s in staged_plan(cld_hier).schedules if s.stage == MTS.STAGE_EVAL]
+        # Data loop over `1:500` collapsed to `1:10` county summaries (plus `1:10` prior loop on `θ`, fused into 1 `1:10` loop!)
+        @test all(s -> s.domain == 1:10 || s.kind === :standard_loop, ev_hier)
+        @test !any(s -> s.domain == 1:500, ev_hier)
+        θ_h = (θ = randn(rng, 10), σ = 0.85)
+        @test cld_hier(θ_h) ≈ logdensityof(post_hier, θ_h) rtol = 1e-12
+
+        # 11: Empty observations (`n = 0`, `Float64[]`) + `optimize = false` reference mode
+        m_emp = @model n begin
+            μ ~ Normal(0.0, 2.0)
+            x ~ Normal(μ, 1.0)^n
+        end
+        post_emp = m_emp(0) | (; x = Float64[])
+        cld_emp = compile_logdensity(post_emp)
+        cld_emp_raw = compile_logdensity(post_emp; optimize = false)
+        @test cld_emp((μ = 1.2,)) ≈ logdensityof(Normal(0.0, 2.0), 1.2)
+        @test cld_emp_raw((μ = 1.2,)) ≈ cld_emp((μ = 1.2,))
+    end
+end

@@ -122,6 +122,7 @@ include("lowering/measures.jl")
 include("lowering/loops.jl")
 include("lowering/observations.jl")
 include("lowering/integrate.jl")
+include("lowering/staged_logdensity.jl")
 include("primitives/logdensity_rel.jl")
 
 include("transforms/utils.jl")
