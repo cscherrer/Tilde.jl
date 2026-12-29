@@ -1,15 +1,20 @@
-struct Model{A,Tag,Id} <: AbstractModel{A,Tag,Id}
-    args::Vector{Symbol}
-    body::Expr
-end
+struct Model{A,Tag,Id} <: AbstractModel{A,Tag,Id} end
 
-function Model(theModule::Module, args::Vector{Symbol}, body::Expr)
+function Model(theModule::Module, args::Vector{Symbol}, body::Expr, ir = nothing)
     init_module!(theModule)
     A = NamedTuple{Tuple(args)}
     Tag = modtag(theModule)
     Id = register_body!(theModule, body)
-    # Use the stored body, so that the field always agrees with the type.
-    return Model{A,Tag,Id}(args, lookup_body(theModule, Id))
+    ir === nothing || register_ir!(theModule, Id, ir)
+    return Model{A,Tag,Id}()
+end
+
+Base.propertynames(::Model) = (:args, :body)
+
+function Base.getproperty(m::Model{A}, s::Symbol) where {A}
+    s === :args && return Symbol[fieldnames(A)...]
+    s === :body && return body(m)
+    return getfield(m, s)
 end
 
 # The type determines the arguments and the body.
@@ -44,10 +49,7 @@ end
 
 Base.show(io::IO, m::Model) = println(io, convert(Expr, m))
 
-function type2model(::Type{Model{A,Tag,Id}}) where {A,Tag,Id}
-    args = Symbol[fieldnames(A)...]
-    Model{A,Tag,Id}(args, body(Model{A,Tag,Id}))
-end
+type2model(::Type{Model{A,Tag,Id}}) where {A,Tag,Id} = Model{A,Tag,Id}()
 
 toargs(vs::Vector{Symbol}) = Tuple(vs)
 toargs(vs::NTuple{N,Symbol} where {N}) = vs
