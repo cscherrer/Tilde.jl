@@ -7,7 +7,7 @@ using Aqua
 using Tilde
 
 # Test groups come from `Pkg.test(test_args = [...])`; no groups runs everything.
-const KNOWN_GROUPS = Set(["storage", "closures", "captures", "primitives", "zzb", "core"])
+const KNOWN_GROUPS = Set(["storage", "lowering", "closures", "captures", "primitives", "zzb", "core"])
 const GROUPS = isempty(ARGS) ? nothing : Set(ARGS)
 if GROUPS !== nothing
     unknown = setdiff(GROUPS, KNOWN_GROUPS)
@@ -21,6 +21,10 @@ include("examples-list.jl")
 
 if enabled("storage")
     include("storage.jl")
+end
+
+if enabled("lowering")
+    include("lowering.jl")
 end
 
 if enabled("closures")
