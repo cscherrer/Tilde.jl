@@ -47,6 +47,12 @@ const lifted = @model n begin
     p ~ Uniform()
     return sum([p * i for i in 1:n]) + sum(map(i -> i * scale(), 1:n))
 end
+
+# Submodel referencing another top-level model in this precompiled module.
+const composed = @model begin
+    r ~ returning()
+    y ~ Bernoulli(r)
+end
 """
 
 const DERIVED_SOURCE = """
@@ -99,7 +105,11 @@ probe_package() =
 
 # Both calls run in the world of this function, older than anything they define.
 function init_twice(mod)
-    caches() = map((Symbol("#_TILDE_BODIES"), Symbol("#_RuntimeGeneratedFunctions_cache"))) do name
+    caches() = map((
+        Symbol("#_TILDE_BODIES"),
+        Symbol("#_TILDE_IRS"),
+        Symbol("#_RuntimeGeneratedFunctions_cache"),
+    )) do name
         Base.invokelatest(getglobal, mod, name)
     end
     Tilde.init_module!(mod)
@@ -125,6 +135,8 @@ function sample_precompiled_probe()
         println(rand(derive()()).p isa Float64)
         # The lifted closures' functions survive precompilation.
         println(predict(PrecompileProbe.lifted(2), (p = 0.5,)) == 7.5)
+        # Staging-time submodel inlining reads `L1Model` from the precompiled `#_TILDE_IRS` cache.
+        println(logdensityof(PrecompileProbe.composed() | (y = true,), (r = (p = 0.25,),)) ≈ log(0.25))
         """,
     )
 end
@@ -150,9 +162,27 @@ end
             p ~ Uniform()
         end
 
-        @test Tilde.body(typeof(m)) == m.body
+        @test isbits(m)
+        @test sizeof(m) == 0
+        @test isbits(m())
+        @test isbits(m() | (p = 0.5,))
+        @test propertynames(m) == (:args, :body)
+        @test m.args == Symbol[]
+        @test Tilde.body(typeof(m)) === m.body
         @test Tilde.getmodule(typeof(m)) === @__MODULE__
-        @test Tilde.type2model(typeof(m)).body == m.body
+        @test Tilde.type2model(typeof(m)) === m
+    end
+
+    @testset "IR cache is lock-free and independent per module" begin
+        mod = Module(:StoreIR)
+        Tilde.init_module!(mod)
+        id = UInt64(0x123456789abcdef0)
+        Tilde.register_ir!(mod, id, (:test_ir, 42))
+        @test Tilde.lookup_ir(mod, id) == (:test_ir, 42)
+        # First registered IR wins, matching `register_body!`
+        Tilde.register_ir!(mod, id, (:other_ir, 99))
+        @test Tilde.lookup_ir(mod, id) == (:test_ir, 42)
+        @test_throws "no model IR" Tilde.lookup_ir(mod, UInt64(0))
     end
 
     @testset "distinct bodies, distinct types" begin
@@ -189,6 +219,7 @@ end
         before, after = init_twice(Module(:StoreTwice))
         @test before[1] === after[1]
         @test before[2] === after[2]
+        @test before[3] === after[3]
     end
 
     @testset "a hash collision is an error" begin
@@ -249,7 +280,7 @@ end
     end
 
     @testset "model in a precompiled package samples" begin
-        @test sample_precompiled_probe() == "true\ntrue\ntrue\ntrue\ntrue"
+        @test sample_precompiled_probe() == "true\ntrue\ntrue\ntrue\ntrue\ntrue"
     end
 
     @testset "deriving another package's model while precompiling is an error" begin

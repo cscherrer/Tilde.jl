@@ -1,26 +1,14 @@
-using JuliaVariables
-using MLStyle
-import MacroTools
-
-unwrap_scoped(ex) = @match ex begin
-    Expr(:scoped, _, a) => unwrap_scoped(a)
-    Expr(head, args...) => Expr(head, map(unwrap_scoped, args)...)
-    a => a
-end
-
 globals(s::Symbol) = [s]
-globals(x) = []
+globals(_) = Symbol[]
 
 function globals(ex::Expr)
-    branch(head, newargs) = union(newargs...)
-
-    function leaf(v::JuliaVariables.Var)
-        v.is_global ? [v.name] : Symbol[]
+    ls = lower_model_syntax(Main, Symbol[], Expr(:block, ex))
+    entry_name = ls.bindings[ls.entry_fn_id].name
+    out = Symbol[]
+    for bm in values(ls.bindings)
+        if bm.kind === :global && bm.name !== entry_name && !(bm.name in out)
+            push!(out, bm.name)
+        end
     end
-
-    leaf(x) = []
-
-    solved_ex = unwrap_scoped(solve_from_local!(simplify_ex(ex)))
-
-    return foldall(leaf, branch)(solved_ex)
+    return out
 end

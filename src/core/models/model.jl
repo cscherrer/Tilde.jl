@@ -1,15 +1,26 @@
-struct Model{A,Tag,Id} <: AbstractModel{A,Tag,Id}
-    args::Vector{Symbol}
-    body::Expr
-end
+struct Model{A,Tag,Id} <: AbstractModel{A,Tag,Id} end
 
-function Model(theModule::Module, args::Vector{Symbol}, body::Expr)
+function Model(theModule::Module, args::Vector{Symbol}, body::Expr, ir = nothing)
     init_module!(theModule)
+    if ir === nothing
+        ls = box_allowed_captures(lower_model_syntax(theModule, args, body))
+        check_captures(ls)
+        lifted_ls, body = lift_closures(ls)
+        ir = build_l1_model(lifted_ls)
+    end
     A = NamedTuple{Tuple(args)}
     Tag = modtag(theModule)
     Id = register_body!(theModule, body)
-    # Use the stored body, so that the field always agrees with the type.
-    return Model{A,Tag,Id}(args, lookup_body(theModule, Id))
+    register_ir!(theModule, Id, ir)
+    return Model{A,Tag,Id}()
+end
+
+Base.propertynames(::Model) = (:args, :body)
+
+function Base.getproperty(m::Model{A}, s::Symbol) where {A}
+    s === :args && return Symbol[fieldnames(A)...]
+    s === :body && return body(m)
+    return getfield(m, s)
 end
 
 # The type determines the arguments and the body.
@@ -44,57 +55,42 @@ end
 
 Base.show(io::IO, m::Model) = println(io, convert(Expr, m))
 
-function type2model(::Type{Model{A,Tag,Id}}) where {A,Tag,Id}
-    args = Symbol[fieldnames(A)...]
-    Model{A,Tag,Id}(args, body(Model{A,Tag,Id}))
-end
+type2model(::Type{Model{A,Tag,Id}}) where {A,Tag,Id} = Model{A,Tag,Id}()
 
 toargs(vs::Vector{Symbol}) = Tuple(vs)
 toargs(vs::NTuple{N,Symbol} where {N}) = vs
 
 const RUNMODEL_RESERVED = (:_mc, :_cfg, :_ctx, :_pars, :_args, :_obs, :_params, :_MC, :_N, :_T)
 
-function check_reserved_names(args::Vector{Symbol}, solved::Expr)
-    for a in args
-        a in RUNMODEL_RESERVED && throw(
-            ArgumentError("`$a` is reserved for Tilde's code generator; choose another variable name"),
-        )
-    end
-    MacroTools.postwalk(solved) do x
-        if x isa JuliaVariables.Var && !x.is_global && x.name in RUNMODEL_RESERVED
-            throw(
-                ArgumentError(
-                    "`$(x.name)` is reserved for Tilde's code generator; choose another variable name",
-                ),
-            )
-        end
-        return x
-    end
-    return nothing
-end
-
-# What `@model` does with the macro-expanded body `ex`.
-function expand_model(mod::Module, args::Vector{Symbol}, ex::Expr)
+# What `@model` does with the unexpanded or macro-expanded body `ex`.
+function expand_model(
+    mod::Module,
+    args::Vector{Symbol},
+    ex::Expr;
+    source::LineNumberNode = LineNumberNode(0, :unknown),
+)
     init_module!(mod)
-    solved = box_allowed_captures(solve_model_body(args, ex))
-    check_reserved_names(args, solved)
-    check_captures(solved)
-    return Model(mod, args, lift_closures(mod, solved))
+    ls = lower_model_syntax(mod, args, ex; source)
+    ls = box_allowed_captures(ls)
+    check_captures(ls)
+    lifted_ls, lifted_expr = lift_closures(ls)
+    ir = build_l1_model(lifted_ls)
+    return Model(mod, args, lifted_expr, ir)
 end
 
 macro model(vs::Expr, expr::Expr)
     @assert vs.head == :tuple
     @assert expr.head == :block
     ex = macroexpand(__module__, expr)
-    expand_model(__module__, Vector{Symbol}(vs.args), ex)
+    expand_model(__module__, Vector{Symbol}(vs.args), ex; source = __source__)
 end
 
 macro model(v::Symbol, expr::Expr)
     ex = macroexpand(__module__, expr)
-    expand_model(__module__, [v], ex)
+    expand_model(__module__, [v], ex; source = __source__)
 end
 
 macro model(expr::Expr)
     ex = macroexpand(__module__, expr)
-    expand_model(__module__, Vector{Symbol}(), ex)
+    expand_model(__module__, Vector{Symbol}(), ex; source = __source__)
 end

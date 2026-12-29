@@ -1,0 +1,596 @@
+# Level 3 Staged Codegen: Emits specialized, `@inline`d, closure-free Julia `Expr`
+# from `L2Model` for each Tilde primitive (`LogdensityConfig`, `InsupportConfig`,
+# `RandConfig`, `PredictConfig`, `MeasuresConfig`, `BasemeasureConfig`).
+
+struct _UnsetSite end
+const _UNSET_SITE = _UnsetSite()
+
+@inline _maybe_add_site(nt::NamedTuple, ::Val, ::_UnsetSite) = nt
+@inline function _maybe_add_site(nt::NamedTuple, ::Val{k}, v) where {k}
+    return mymerge(nt, NamedTuple{(k,)}((v,)))
+end
+
+@inline function _maybe_add_submodel(nt::NamedTuple, ::Val{k}, sub::NamedTuple) where {k}
+    isempty(sub) && return nt
+    return mymerge(nt, NamedTuple{(k,)}((sub,)))
+end
+
+# Type-stable scalar logdensity accumulation without `(ℓ = ...,)` wrapping or
+# recursive `runmodel` inside `Base.promote_op`.
+@inline _raw_site_ld(ℓ, d, x) = ℓ + logdensityof(d, x)
+
+@inline function _add_site_logdensity(ℓ::Integer, d::AbstractMeasure, x)
+    return logdensityof(d, x)
+end
+
+@inline function _add_site_logdensity(ℓ::Real, d::AbstractMeasure, x)
+    if _is_neg_inf(ℓ)
+        return _widen_neginf_ld(ℓ, d, x)
+    else
+        return ℓ + logdensityof(d, x)
+    end
+end
+
+@inline function _widen_neginf_ld(ℓ::Real, d::AbstractConditionalModel, _)
+    return convert(promote_type(typeof(ℓ), Float64), ℓ)
+end
+
+@inline function _widen_neginf_ld(ℓ::Real, d::AbstractMeasure, x)
+    R = Base.promote_op(_raw_site_ld, typeof(ℓ), typeof(d), typeof(x))
+    T = (R <: Real && isconcretetype(R)) ? R : promote_type(typeof(ℓ), Float64)
+    return convert(T, ℓ)
+end
+
+###############################################################################
+# Symbol allocation & expression emission from `L2Model`
+
+function _allocate_l3_symbols(l2::L2Model)::Dict{BindingId,Symbol}
+    sym_map = Dict{BindingId,Symbol}()
+    used = Set{Symbol}([
+        RUNMODEL_RESERVED...,
+        :_ℓ, :_ok, :_out_nt,
+    ])
+
+    function assign!(bid::BindingId)
+        haskey(sym_map, bid) && return
+        bm = get(l2.bindings, bid, nothing)
+        (bm === nothing || bm.kind === :global) && return
+        raw = bm.name
+        base = (raw === Symbol("") || startswith(String(raw), "#")) ? Symbol("_v_", bid.id) : raw
+        chosen = if !(base in used) && !bm.is_ssa && !bm.is_internal
+            base
+        else
+            cand = Symbol(base, "_", bid.id)
+            while cand in used
+                cand = Symbol(cand, "_")
+            end
+            cand
+        end
+        push!(used, chosen)
+        sym_map[bid] = chosen
+    end
+
+    for aid in l2.args
+        assign!(aid)
+    end
+    for (bid, _) in sort!(collect(l2.bindings); by = kv -> kv[1].id)
+        assign!(bid)
+    end
+    return sym_map
+end
+
+function _emit_l1_expr(ex::L1Expr, sym_map::Dict{BindingId,Symbol})::Any
+    if ex isa L1Var
+        return sym_map[ex.id]
+    elseif ex isa L1Global
+        return ex.ref
+    elseif ex isa L1Lit
+        return _quote_expr_value(ex.val)
+    elseif ex isa L1Tuple
+        return Expr(:tuple, Any[_emit_l1_expr(a, sym_map) for a in ex.args]...)
+    elseif ex isa L1Call
+        if ex.fn isa L1Global && ex.fn.ref == GlobalRef(Tilde, :_l1_if_expr_) && length(ex.args) == 3
+            return Expr(
+                :if,
+                _emit_l1_expr(ex.args[1], sym_map),
+                _emit_l1_expr(ex.args[2], sym_map),
+                _emit_l1_expr(ex.args[3], sym_map),
+            )
+        end
+        return Expr(:call, _emit_l1_expr(ex.fn, sym_map), Any[_emit_l1_expr(a, sym_map) for a in ex.args]...)
+    elseif ex isa L1KwCall
+        kw_exs = Any[Expr(:kw, k, _emit_l1_expr(v, sym_map)) for (k, v) in ex.kwargs]
+        pos_exs = Any[_emit_l1_expr(a, sym_map) for a in ex.args]
+        return Expr(:call, _emit_l1_expr(ex.fn, sym_map), Expr(:parameters, kw_exs...), pos_exs...)
+    elseif ex isa L1Measure
+        return _emit_l1_measure(ex, sym_map)
+    elseif ex isa L1Closure
+        return Expr(
+            :call,
+            Closure,
+            ex.rgf,
+            Expr(:tuple, Any[_emit_l1_expr(c, sym_map) for c in ex.captures]...),
+        )
+    elseif ex isa L1ShortCircuit
+        return Expr(ex.op, _emit_l1_expr(ex.lhs, sym_map), _emit_l1_expr(ex.rhs, sym_map))
+    elseif ex isa L1BlockExpr
+        stmts_ex = Any[_emit_pure_l1_stmt(s, sym_map) for s in ex.block.stmts]
+        push!(stmts_ex, _emit_l1_expr(ex.result, sym_map))
+        return Expr(:block, stmts_ex...)
+    end
+    error("Tilde internal error: unhandled L1Expr $(typeof(ex))")
+end
+
+function _emit_l1_measure(m::L1Measure, sym_map::Dict{BindingId,Symbol})::Any
+    if m.head === :power
+        return Expr(:call, _emit_l1_expr(m.fn, sym_map), _emit_l1_expr(m.args[1], sym_map), _emit_l1_expr(m.args[2], sym_map))
+    elseif m.head === :for || m.head === :condition
+        return Expr(:call, _emit_l1_expr(m.fn, sym_map), Any[_emit_l1_expr(a, sym_map) for a in m.args]...)
+    elseif m.head === :iid
+        base_ex = _emit_l1_expr(m.args[1], sym_map)
+        iid_call = Expr(:call, _emit_l1_expr(m.fn, sym_map), Any[_emit_l1_expr(a, sym_map) for a in @view m.args[2:end]]...)
+        return Expr(:call, GlobalRef(Base, :(|>)), base_ex, iid_call)
+    else
+        if isempty(m.kwargs)
+            return Expr(:call, _emit_l1_expr(m.fn, sym_map), Any[_emit_l1_expr(a, sym_map) for a in m.args]...)
+        else
+            kw_exs = Any[Expr(:kw, k, _emit_l1_expr(v, sym_map)) for (k, v) in m.kwargs]
+            pos_exs = Any[_emit_l1_expr(a, sym_map) for a in m.args]
+            return Expr(:call, _emit_l1_expr(m.fn, sym_map), Expr(:parameters, kw_exs...), pos_exs...)
+        end
+    end
+end
+
+function _emit_pure_l1_stmt(s::L1Stmt, sym_map::Dict{BindingId,Symbol})::Any
+    if s isa L1Assign
+        return Expr(:(=), sym_map[s.lhs], _emit_l1_expr(s.rhs, sym_map))
+    elseif s isa L1TypeDecl
+        return Expr(:local, Expr(:(::), sym_map[s.var], _emit_l1_expr(s.ty, sym_map)))
+    elseif s isa L1SetIndex
+        return Expr(
+            :call,
+            GlobalRef(Base, :setindex!),
+            _emit_l1_expr(s.arr, sym_map),
+            _emit_l1_expr(s.val, sym_map),
+            Any[_emit_l1_expr(i, sym_map) for i in s.indices]...,
+        )
+    elseif s isa L1Inbounds
+        return Expr(:inbounds, s.push_val)
+    elseif s isa L1ExprStmt
+        return _emit_l1_expr(s.expr, sym_map)
+    elseif s isa L1If
+        t_ex = Expr(:block, Any[_emit_pure_l1_stmt(x, sym_map) for x in s.then_body.stmts]...)
+        e_ex = Expr(:block, Any[_emit_pure_l1_stmt(x, sym_map) for x in s.else_body.stmts]...)
+        return Expr(:if, _emit_l1_expr(s.cond, sym_map), t_ex, e_ex)
+    end
+    error("Tilde internal error: unexpected statement $(typeof(s)) inside L1BlockExpr")
+end
+
+# Emit pure Accessors optic expression (`identity`, `IndexLens`, `PropertyLens`, `ComposedOptic`, or user lens)
+function _emit_l1_optic(op::L1Optic, sym_map::Dict{BindingId,Symbol})::Any
+    if op isa L1IdentityOptic
+        return GlobalRef(Base, :identity)
+    elseif op isa L1IndexOptic
+        idx_tup = Expr(:tuple, Any[_emit_l1_expr(i, sym_map) for i in op.indices]...)
+        return Expr(:call, Accessors.IndexLens, idx_tup)
+    elseif op isa L1PropertyOptic
+        return Accessors.PropertyLens{op.prop}()
+    elseif op isa L1ComposedOptic
+        # `(outer ∘ inner)(x) = outer(inner(x))` -> `ComposedOptic(outer, inner)`
+        return Expr(:call, Accessors.ComposedOptic, _emit_l1_optic(op.outer, sym_map), _emit_l1_optic(op.inner, sym_map))
+    elseif op isa L1DynamicOptic
+        return _emit_l1_expr(op.expr, sym_map)
+    end
+    return GlobalRef(Base, :identity)
+end
+
+function _emit_optic_get(container_ex, op::L1Optic, sym_map::Dict{BindingId,Symbol})
+    if op isa L1IdentityOptic
+        return container_ex
+    elseif op isa L1IndexOptic
+        return Expr(:ref, container_ex, Any[_emit_l1_expr(i, sym_map) for i in op.indices]...)
+    elseif op isa L1PropertyOptic
+        return Expr(:(.), container_ex, QuoteNode(op.prop))
+    else
+        lens_ex = _emit_l1_optic(op, sym_map)
+        return Expr(:call, lens_ex, container_ex)
+    end
+end
+
+function _emit_optic_set(container_ex, op::L1Optic, val_ex, sym_map::Dict{BindingId,Symbol})
+    op isa L1IdentityOptic && return val_ex
+    lens_ex = _emit_l1_optic(op, sym_map)
+    return :($set($container_ex, $Lens!!($lens_ex), $val_ex))
+end
+
+function _emit_nested_get(root_sym::Symbol, path::SitePath)
+    ex = Any[root_sym][1]
+    for seg in path.segments
+        ex = :($Base.getproperty($ex, $(QuoteNode(seg))))
+    end
+    return ex
+end
+
+# Build nested `NamedTuple` constructor expression from `lat_vars::Dict{SitePath, Symbol}`
+# for `RandConfig` and `BasemeasureConfig`.
+function _emit_nested_latent_nt(
+    paths::Vector{SitePath},
+    lat_vars::Dict{SitePath,Symbol},
+    prefix::Tuple{Vararg{Symbol}} = (),
+)
+    plen = length(prefix)
+    # Ordered immediate child keys under `prefix`
+    child_keys = Symbol[]
+    seen = Set{Symbol}()
+    for p in paths
+        haskey(lat_vars, p) || continue
+        if length(p.segments) > plen && p.segments[1:plen] == prefix
+            k = p.segments[plen + 1]
+            if !(k in seen)
+                push!(seen, k)
+                push!(child_keys, k)
+            end
+        end
+    end
+
+    acc = :(NamedTuple())
+    for k in child_keys
+        sub_prefix = (prefix..., k)
+        exact_path = SitePath(sub_prefix)
+        if haskey(lat_vars, exact_path)
+            v_sym = lat_vars[exact_path]
+            acc = :($_maybe_add_site($acc, $(Val(k)), $v_sym))
+        else
+            sub_ex = _emit_nested_latent_nt(paths, lat_vars, sub_prefix)
+            acc = :($_maybe_add_submodel($acc, $(Val(k)), $sub_ex))
+        end
+    end
+    return acc
+end
+
+###############################################################################
+# Top-level Level 3 generator (`emit_l3`)
+
+function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
+    sym_map = _allocate_l3_symbols(l2)
+    out = Any[
+        :(_args = $argvals(_mc)),
+        :(_obs = $observations(_mc)),
+    ]
+
+    # Bind model arguments
+    arg_id_set = Set{BindingId}(l2.args)
+    for aid in l2.args
+        aname = l2.bindings[aid].name
+        asym = sym_map[aid]
+        asrc = l2.arg_sources[aid]
+        rhs = if asrc === SRC_OBS
+            :(_obs.$aname)
+        elseif asrc === SRC_PAR
+            :(_pars.$aname)
+        elseif SitePath(aname) in l2.site_paths
+            :($_copy_site_arg(_cfg, _args.$aname))
+        else
+            :(_args.$aname)
+        end
+        push!(out, :(local $asym = $rhs))
+    end
+
+    # Mode-specific accumulator setup
+    is_ld_safe = cfgT <: LogdensityConfig{typeof(logdensityof)}
+    is_ld_unsafe = cfgT <: LogdensityConfig{typeof(unsafe_logdensityof)}
+    is_ld_def = cfgT <: LogdensityConfig{typeof(logdensity_def)}
+    is_insup = cfgT <: InsupportConfig
+    is_rand = cfgT <: RandConfig
+    is_pred = cfgT <: PredictConfig
+    is_meas = cfgT <: MeasuresConfig
+    is_base = cfgT <: BasemeasureConfig
+
+    lat_vars = Dict{SitePath,Symbol}()
+    defined_targets = copy(arg_id_set)
+
+    if is_ld_safe || is_ld_unsafe
+        push!(out, :(local _ℓ = $(isempty(l2.site_paths) ? 0.0 : 0)))
+    elseif is_ld_def
+        push!(out, :(local _ℓ = 0.0))
+    elseif is_insup
+        push!(out, :(local _ok = true))
+    elseif is_rand || is_base
+        for p in l2.site_paths
+            l2.path_sources[p] === SRC_OBS && continue
+            lsym = gensym(Symbol("_lat_", join(p.segments, "_")))
+            lat_vars[p] = lsym
+            if is_rand && l2.path_sources[p] === SRC_ARG_DEFAULT && length(p.segments) == 1
+                aname = p.segments[1]
+                aid = only(filter(a -> l2.bindings[a].name === aname, l2.args))
+                push!(out, :(local $lsym = $(sym_map[aid])))
+            else
+                push!(out, :(local $lsym = $_UNSET_SITE))
+            end
+        end
+    end
+
+    function make_return_expr(ret_val_ex)
+        if is_ld_safe || is_ld_unsafe || is_ld_def
+            return :(_ℓ)
+        elseif is_insup
+            return :(_ok)
+        elseif is_rand
+            return _emit_nested_latent_nt(l2.site_paths, lat_vars)
+        elseif is_base
+            return _emit_nested_latent_nt(l2.site_paths, lat_vars)
+        elseif is_meas
+            return :(_ctx)
+        elseif is_pred
+            return ret_val_ex
+        else
+            return :(Tilde.retfun(_cfg, $ret_val_ex, _ctx))
+        end
+    end
+
+    function emit_site!(stmts::Vector{Any}, s::L2Site)
+        d_raw = _emit_l1_expr(s.measure, sym_map)
+        d_sym = gensym(:_d)
+        push!(stmts, :($d_sym = $AbstractMeasure($d_raw)))
+        tsym = sym_map[s.target]
+
+        if is_ld_safe || is_ld_unsafe || is_ld_def || is_insup
+            zj_ex = if s.source === SRC_OBS
+                _emit_optic_get(_emit_nested_get(:_obs, s.path), s.optic, sym_map)
+            elseif s.source === SRC_PAR
+                _emit_optic_get(_emit_nested_get(:_pars, s.path), s.optic, sym_map)
+            elseif s.source === SRC_ARG_DEFAULT
+                _emit_optic_get(tsym, s.optic, sym_map)
+            else
+                :(missing)
+            end
+            zj_sym = gensym(:_zj)
+            push!(stmts, :($zj_sym = $zj_ex))
+
+            if s.needs_target_update
+                xj_ex = s.may_be_submodel ? :($predict($FixedRNG(), $d_sym, $zj_sym)) : zj_sym
+                if s.optic isa L1IdentityOptic
+                    push!(stmts, :($tsym = $xj_ex))
+                    push!(defined_targets, s.target)
+                else
+                    init_c = s.target in defined_targets ? tsym : :(missing)
+                    push!(stmts, :($tsym = $(_emit_optic_set(init_c, s.optic, xj_ex, sym_map))))
+                    push!(defined_targets, s.target)
+                end
+            end
+
+            if is_ld_safe
+                push!(stmts, :(_ℓ = $_add_site_logdensity(_ℓ, $d_sym, $zj_sym)))
+            elseif is_ld_unsafe
+                push!(stmts, :(_ℓ += $unsafe_logdensityof($d_sym, $zj_sym)))
+            elseif is_ld_def
+                push!(stmts, :(_ℓ += $logdensity_def($d_sym, $zj_sym)))
+            else
+                push!(stmts, :(_ok = _ok && $_site_insupport($insupportof($d_sym, $zj_sym))))
+            end
+        elseif is_rand
+            if s.source === SRC_OBS
+                zj_ex = _emit_optic_get(_emit_nested_get(:_obs, s.path), s.optic, sym_map)
+                if s.target_is_live
+                    xj_ex = s.may_be_submodel ? :($predict($get_rng(_cfg.ctx), $d_sym, $zj_ex)) : zj_ex
+                    if s.optic isa L1IdentityOptic
+                        push!(stmts, :($tsym = $xj_ex))
+                    else
+                        init_c = s.target in defined_targets ? tsym : _emit_nested_get(:_obs, s.path)
+                        push!(stmts, :($tsym = $(_emit_optic_set(init_c, s.optic, xj_ex, sym_map))))
+                    end
+                    push!(defined_targets, s.target)
+                end
+            else
+                lsym = lat_vars[s.path]
+                zj_sym = gensym(:_zj)
+                push!(stmts, :($zj_sym = $rand(_cfg.ctx, $d_sym)))
+                if s.optic isa L1IdentityOptic
+                    push!(stmts, :($lsym = $zj_sym))
+                else
+                    # If target was initialized locally (e.g. `x = zeros(3)`), seed `lsym` from `tsym`
+                    base_c = if s.target in defined_targets
+                        :(ifelse($lsym isa $_UnsetSite, $tsym, $lsym))
+                    else
+                        :(ifelse($lsym isa $_UnsetSite, missing, $lsym))
+                    end
+                    push!(stmts, :($lsym = $(_emit_optic_set(base_c, s.optic, zj_sym, sym_map))))
+                end
+                if s.target_is_live
+                    xj_ex = s.may_be_submodel ? :($predict($get_rng(_cfg.ctx), $d_sym, $zj_sym)) : zj_sym
+                    if s.optic isa L1IdentityOptic
+                        push!(stmts, :($tsym = $xj_ex))
+                    else
+                        push!(stmts, :($tsym = $lsym))
+                    end
+                    push!(defined_targets, s.target)
+                end
+            end
+        elseif is_pred
+            xj_sym = gensym(:_xj)
+            if s.source === SRC_PAR
+                zj_ex = _emit_optic_get(_emit_nested_get(:_pars, s.path), s.optic, sym_map)
+                xj_rhs = s.may_be_submodel ? :($predict(_cfg.rng, $d_sym, $zj_ex)) : zj_ex
+                push!(stmts, :($xj_sym = $xj_rhs))
+            elseif s.source === SRC_OBS
+                zj_ex = _emit_optic_get(_emit_nested_get(:_obs, s.path), s.optic, sym_map)
+                xj_rhs = s.may_be_submodel ? :($predict(_cfg.rng, $d_sym, $zj_ex)) : zj_ex
+                push!(stmts, :($xj_sym = $xj_rhs))
+            else
+                push!(stmts, :($xj_sym = $predict(_cfg.rng, $d_sym)))
+            end
+            if s.target_is_live
+                if s.optic isa L1IdentityOptic
+                    push!(stmts, :($tsym = $xj_sym))
+                else
+                    init_c = s.target in defined_targets ? tsym : :(missing)
+                    push!(stmts, :($tsym = $(_emit_optic_set(init_c, s.optic, xj_sym, sym_map))))
+                end
+                push!(defined_targets, s.target)
+            end
+        elseif is_meas
+            zj_ex = if s.source === SRC_OBS
+                _emit_optic_get(_emit_nested_get(:_obs, s.path), s.optic, sym_map)
+            elseif s.source === SRC_PAR
+                _emit_optic_get(_emit_nested_get(:_pars, s.path), s.optic, sym_map)
+            elseif s.source === SRC_ARG_DEFAULT
+                _emit_optic_get(tsym, s.optic, sym_map)
+            else
+                :(missing)
+            end
+            zj_sym = gensym(:_zj)
+            push!(stmts, :($zj_sym = $zj_ex))
+
+            # Build nested PropertyLens chain `PropertyLens{:a}() ⨟ PropertyLens{:β}() ⨟ Lens!!(optic)`
+            path_lens_ex = Any[:($(Accessors.PropertyLens{s.path.segments[1]}()))][1]
+            for seg in Base.tail(s.path.segments)
+                path_lens_ex = :($path_lens_ex ⨟ $(Accessors.PropertyLens{seg}()))
+            end
+            if !(s.optic isa L1IdentityOptic)
+                op_ex = _emit_l1_optic(s.optic, sym_map)
+                path_lens_ex = :($path_lens_ex ⨟ $Lens!!($op_ex))
+            else
+                path_lens_ex = :($path_lens_ex ⨟ $Lens!!(identity))
+            end
+
+            entry_ex = s.source === SRC_OBS ? :($measures($d_sym | $zj_sym)) : d_sym
+            push!(stmts, :(_ctx = $set(_ctx, $path_lens_ex, $entry_ex)))
+
+            if s.target_is_live
+                xj_ex = s.may_be_submodel ? :($predict($FixedRNG(), $d_sym, $zj_sym)) : zj_sym
+                if s.optic isa L1IdentityOptic
+                    push!(stmts, :($tsym = $xj_ex))
+                else
+                    init_c = s.target in defined_targets ? tsym : :(missing)
+                    push!(stmts, :($tsym = $(_emit_optic_set(init_c, s.optic, xj_ex, sym_map))))
+                end
+                push!(defined_targets, s.target)
+            end
+        elseif is_base
+            zj_ex = if s.source === SRC_OBS
+                _emit_optic_get(_emit_nested_get(:_obs, s.path), s.optic, sym_map)
+            elseif s.source === SRC_PAR
+                _emit_optic_get(_emit_nested_get(:_pars, s.path), s.optic, sym_map)
+            elseif s.source === SRC_ARG_DEFAULT
+                _emit_optic_get(tsym, s.optic, sym_map)
+            else
+                :(missing)
+            end
+            zj_sym = gensym(:_zj)
+            push!(stmts, :($zj_sym = $zj_ex))
+            if s.source !== SRC_OBS
+                lsym = lat_vars[s.path]
+                push!(stmts, :($lsym = $_basemeasure($d_sym, $zj_sym)))
+            end
+            if s.target_is_live
+                xj_ex = s.may_be_submodel ? :($predict($FixedRNG(), $d_sym, $zj_sym)) : zj_sym
+                if s.optic isa L1IdentityOptic
+                    push!(stmts, :($tsym = $xj_ex))
+                else
+                    init_c = s.target in defined_targets ? tsym : :(missing)
+                    push!(stmts, :($tsym = $(_emit_optic_set(init_c, s.optic, xj_ex, sym_map))))
+                end
+                push!(defined_targets, s.target)
+            end
+        else
+            error("Tilde internal error: unsupported AbstractConfig $(cfgT)")
+        end
+    end
+
+    function emit_region!(stmts::Vector{Any}, reg::L2Region)
+        for s in reg.stmts
+            if s isa L2Site
+                emit_site!(stmts, s)
+            elseif s isa L2Assign
+                push!(stmts, Expr(:(=), sym_map[s.lhs], _emit_l1_expr(s.rhs, sym_map)))
+                push!(defined_targets, s.lhs)
+            elseif s isa L2TypeDecl
+                push!(stmts, Expr(:local, Expr(:(::), sym_map[s.var], _emit_l1_expr(s.ty, sym_map))))
+            elseif s isa L2SetIndex
+                push!(
+                    stmts,
+                    Expr(
+                        :call,
+                        GlobalRef(Base, :setindex!),
+                        _emit_l1_expr(s.arr, sym_map),
+                        _emit_l1_expr(s.val, sym_map),
+                        Any[_emit_l1_expr(i, sym_map) for i in s.indices]...,
+                    ),
+                )
+            elseif s isa L2If
+                b_then = Any[]
+                b_else = Any[]
+                saved = copy(defined_targets)
+                emit_region!(b_then, s.then_region)
+                d_then = copy(defined_targets)
+                empty!(defined_targets)
+                union!(defined_targets, saved)
+                emit_region!(b_else, s.else_region)
+                intersect!(defined_targets, d_then)
+                union!(defined_targets, saved)
+                push!(stmts, Expr(:if, _emit_l1_expr(s.cond, sym_map), Expr(:block, b_then...), Expr(:block, b_else...)))
+            elseif s isa L2MapLoop
+                b_loop = Any[]
+                emit_region!(b_loop, s.body)
+                loop_ex = Expr(
+                    :for,
+                    Expr(:(=), sym_map[s.ivar], _emit_l1_expr(s.domain, sym_map)),
+                    Expr(:block, b_loop...),
+                )
+                if s.inbounds
+                    push!(stmts, Expr(:inbounds, true))
+                    push!(stmts, loop_ex)
+                    push!(stmts, Expr(:inbounds, :pop))
+                else
+                    push!(stmts, loop_ex)
+                end
+            elseif s isa L2UnfoldLoop
+                b_loop = Any[]
+                emit_region!(b_loop, s.body)
+                if s.is_for
+                    loop_ex = Expr(
+                        :for,
+                        Expr(:(=), sym_map[s.ivar::BindingId], _emit_l1_expr(s.domain_or_cond, sym_map)),
+                        Expr(:block, b_loop...),
+                    )
+                    if s.inbounds
+                        push!(stmts, Expr(:inbounds, true))
+                        push!(stmts, loop_ex)
+                        push!(stmts, Expr(:inbounds, :pop))
+                    else
+                        push!(stmts, loop_ex)
+                    end
+                else
+                    push!(
+                        stmts,
+                        Expr(:while, _emit_l1_expr(s.domain_or_cond, sym_map), Expr(:block, b_loop...)),
+                    )
+                end
+            elseif s isa L2Return
+                val_ex = _emit_l1_expr(s.val, sym_map)
+                push!(stmts, Expr(:return, make_return_expr(val_ex)))
+            elseif s isa L2Break
+                push!(stmts, Expr(s.is_continue ? :continue : :break))
+            elseif s isa L2Inbounds
+                push!(stmts, Expr(:inbounds, s.push_val))
+            elseif s isa L2ExprStmt
+                push!(stmts, _emit_l1_expr(s.expr, sym_map))
+            end
+        end
+    end
+
+    emit_region!(out, l2.body)
+
+    # Default trailing return when model body does not end with an explicit `return`
+    if l2.needs_params_tuple
+        pnames = Tuple(l2.top_sites)
+        pvals = Expr(:tuple, Any[sym_map[l2.top_site_targets[k]] for k in pnames]...)
+        push!(out, :(_params = NamedTuple{$pnames}($pvals)))
+        push!(out, Expr(:return, make_return_expr(:_params)))
+    else
+        push!(out, Expr(:return, make_return_expr(:nothing)))
+    end
+
+    q = Expr(:block, Expr(:meta, :inline), out...)
+    return q
+end

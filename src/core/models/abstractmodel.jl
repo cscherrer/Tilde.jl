@@ -37,3 +37,9 @@ body(m::AbstractModel) = body(typeof(m))
 function body(::Type{<:AbstractModel{A,Tag,Id}}) where {A,Tag,Id}
     lookup_body(parentmodule(Tag), Id)
 end
+
+model_ir(m::AbstractModel) = model_ir(typeof(m))
+
+function model_ir(::Type{<:AbstractModel{A,Tag,Id}}) where {A,Tag,Id}
+    lookup_ir(parentmodule(Tag), Id)
+end

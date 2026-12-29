@@ -4,6 +4,7 @@
 # module, its contents are saved when that module is precompiled.
 
 const BODIES_NAME = Symbol("#_TILDE_BODIES")
+const IRS_NAME = Symbol("#_TILDE_IRS")
 const MODTAG_NAME = Symbol("#_TILDE_ModTag")
 
 # Bodies are read from inside `@generated` generators (`runmodel`, `hasreturn`),
@@ -28,6 +29,7 @@ function publish!(s::Snapshot, key, value)
 end
 
 const BodyCache = Snapshot{Dict{UInt64,Expr}}
+const IRCache = Snapshot{Dict{UInt64,Any}}
 
 # An `@generated` generator sees only the bindings that existed when its method
 # was defined, and `invokelatest` does not change that. So Tilde's generators
@@ -35,6 +37,7 @@ const BodyCache = Snapshot{Dict{UInt64,Expr}}
 # they find its cache here. A module loaded from a precompiled image is not listed
 # here, but generators can read its constant.
 const SESSION_CACHES = Snapshot(IdDict{Module,BodyCache}())
+const SESSION_IR_CACHES = Snapshot(IdDict{Module,IRCache}())
 
 # Serializes writers. Readers never take it.
 const BODIES_LOCK = ReentrantLock()
@@ -51,11 +54,12 @@ this automatically.
 """
 function init_module!(mod::Module)
     lock(INIT_LOCK) do
-        isdefined(mod, BODIES_NAME) && return
+        isdefined(mod, BODIES_NAME) && isdefined(mod, IRS_NAME) && return
         Core.eval(
             mod,
             quote
                 const $BODIES_NAME = $BodyCache($(Dict{UInt64,Expr})())
+                const $IRS_NAME = $IRCache($(Dict{UInt64,Any})())
                 struct $MODTAG_NAME end
             end,
         )
@@ -65,6 +69,7 @@ function init_module!(mod::Module)
 end
 
 body_cache(mod::Module) = Base.invokelatest(getglobal, mod, BODIES_NAME)::BodyCache
+ir_cache(mod::Module) = Base.invokelatest(getglobal, mod, IRS_NAME)::IRCache
 
 modtag(mod::Module) = Base.invokelatest(getglobal, mod, MODTAG_NAME)::DataType
 
@@ -175,4 +180,41 @@ function lookup_body(mod::Module, id::UInt64)
         that runs after loading, or define it with `@model` in your own module.""",
     )
     return ex
+end
+
+function register_ir!(mod::Module, id::UInt64, ir)
+    cache = ir_cache(mod)
+    lock(BODIES_LOCK) do
+        sessions = snapshot(SESSION_IR_CACHES)
+        haskey(sessions, mod) || publish!(SESSION_IR_CACHES, mod, cache)
+        old = get(snapshot(cache), id, nothing)
+        old === nothing || return old
+        is_closed_module(mod) && error(
+            """
+            Tilde: cannot add a model IR to module $mod while precompiling \
+            another module, because the IR would not be saved. Derive the model \
+            inside a function that runs after loading, or define it with `@model` \
+            in your own module.""",
+        )
+        publish!(cache, id, ir)
+    end
+    return id
+end
+
+function try_lookup_ir(mod::Module, id::UInt64)
+    cache = get(snapshot(SESSION_IR_CACHES), mod, nothing)
+    cache === nothing && (cache = ir_cache(mod))
+    return get(snapshot(cache), id, nothing)
+end
+
+function lookup_ir(mod::Module, id::UInt64)
+    ir = try_lookup_ir(mod, id)
+    ir === nothing && error(
+        """
+        Tilde: no model IR with id $(repr(id)) in module $mod. The likely cause \
+        is that the model was created while a package was being precompiled, and \
+        its IR was not saved with module $mod. Create the model inside a function \
+        that runs after loading, or define it with `@model` in your own module.""",
+    )
+    return ir
 end

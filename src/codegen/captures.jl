@@ -1,16 +1,10 @@
-# Captured variables (spec §5.4). A lifted closure captures by value when it is
-# created (see closures.jl), while a Julia closure captures the variable itself,
-# keeping it in a `Core.Box` if it is reassigned. The two agree unless a
-# captured variable can be assigned after the closure is created, so `@model`
-# rejects those programs. It checks the scope-solved body before lifting it:
+# Captured-variable analysis and `@allow_boxed_captures` `RefValue{Any}` boxing on
+# `Base.JuliaLowering`-resolved `LoweredSyntax` (`JNode` + `BindingId`s; spec §5.4).
 #
-#     solved = solve_model_body(args, ex)
-#     solved = box_allowed_captures(solved)   # `@allow_boxed_captures`
-#     check_captures(solved)
-#     lifted = lift_closures(mod, solved)
-#
-# A closure passed in as a model argument is a Julia closure. `runmodel`'s
-# generator rejects one that holds a `Core.Box` (see `boxed_argument_fields`).
+# A lifted closure captures values when it is created (`src/codegen/closures.jl`),
+# whereas a Julia closure captures the variable itself in a `Core.Box` if reassigned.
+# `@model` rejects programs where those differ unless the closure is wrapped in
+# `@allow_boxed_captures`.
 
 """
     BoxedCaptureError(vars, detail)
@@ -30,22 +24,19 @@ end
 Base.showerror(io::IO, e::BoxedCaptureError) = print(io, "BoxedCaptureError: ", e.detail)
 
 ###############################################################################
-# The opt-out
+# `@allow_boxed_captures` opt-out marker
 
-# `@allow_boxed_captures` leaves a call to this around its closure, which
-# survives the macro expansion of a `@model` body. Outside a model it does
-# nothing.
 _allow_boxed_captures(f) = f
 
 const OPT_OUT = GlobalRef(@__MODULE__, :_allow_boxed_captures)
 
 opt_out(ex) = Expr(:call, OPT_OUT, ex)
 
-is_opt_out(x) =
-    Meta.isexpr(x, :call, 2) &&
-    x.args[1] isa GlobalRef &&
-    x.args[1].mod === OPT_OUT.mod &&
-    x.args[1].name === OPT_OUT.name
+function _do_call_surface(call::Expr, lam)
+    f, rest = call.args[1], call.args[2:end]
+    nparams = count(a -> Meta.isexpr(a, :parameters), rest)
+    return Expr(:call, f, rest[1:nparams]..., lam, rest[(nparams + 1):end]...)
+end
 
 """
     @allow_boxed_captures closure
@@ -75,7 +66,7 @@ predict(m(), NamedTuple())  # 2
 """
 macro allow_boxed_captures(ex)
     if Meta.isexpr(ex, :do, 2) && Meta.isexpr(ex.args[1], :call)
-        return esc(do_call(ex.args[1], opt_out(ex.args[2])))
+        return esc(_do_call_surface(ex.args[1], opt_out(ex.args[2])))
     elseif Meta.isexpr(ex, :->) || (Meta.isexpr(ex, :function, 2) && Meta.isexpr(ex.args[1], :tuple))
         return opt_out(esc(ex))
     end
@@ -86,353 +77,387 @@ macro allow_boxed_captures(ex)
     )
 end
 
-###############################################################################
-# Finding closures and assignments
+is_opt_out_call(n::JNode, bindings::Dict{BindingId,BindingMeta}) =
+    n.head === :call &&
+    length(n.children) == 2 &&
+    (is_global_binding(n.children[1], bindings, @__MODULE__, :_allow_boxed_captures) ||
+     is_val(n.children[1], OPT_OUT) ||
+     (n.children[1].head === :globalref && n.children[1].val == OPT_OUT))
 
-# A local variable: its name and the `Expr(:scoped, …)` that binds it (a
-# JuliaVariables `Var` has no unique id). Compare with `===`, which compares
-# `scope` by identity.
-struct Binding
-    name::Symbol
-    scope::Expr
+###############################################################################
+# Free-variable & site collection on `LoweredSyntax` (`JNode` + `BindingId`)
+
+# Collect all local/argument `BindingId`s declared inside `lam` (`head === :lambda`),
+# including nested lambdas inside `lam`.
+function _collect_lambda_owned_bindings!(owned::Set{BindingId}, lam::JNode, bindings::Dict{BindingId,BindingMeta})
+    for c in lam.children[2].children
+        c.head === :bindingid && push!(owned, c.val::BindingId)
+    end
+    function walk!(n::JNode)
+        if n.head === :local && !isempty(n.children) && n.children[1].head === :bindingid
+            push!(owned, n.children[1].val::BindingId)
+        elseif n.head === :(=) && length(n.children) == 2 && n.children[1].head === :bindingid
+            bid = n.children[1].val::BindingId
+            bm = get(bindings, bid, nothing)
+            (bm !== nothing && bm.is_ssa) && push!(owned, bid)
+        elseif n.head === :lambda
+            _collect_lambda_owned_bindings!(owned, n, bindings)
+            return
+        end
+        for c in n.children
+            walk!(c)
+        end
+    end
+    walk!(lam.children[4])
+    return owned
 end
 
-# A place in a solved body: `nodes` are the expressions that hold it, outermost
-# first, and `nodes[i].args[path[i]]` is `nodes[i + 1]`, or the site itself for
-# the last `i`.
-struct Site
-    nodes::Vector{Expr}
+# Collect outer non-global `BindingId`s referenced by `[method fn_id sig lam]`.
+# Also returns `is_recursive::Bool` if `fn_id` is referenced inside `lam` or `sig`
+# (excluding `[function_type fn_id]`).
+function method_captured_bindings(
+    method_node::JNode,
+    bindings::Dict{BindingId,BindingMeta},
+)::Tuple{Vector{BindingId},Bool}
+    fn_id = method_node.children[1].val::BindingId
+    sig_node = method_node.children[2]
+    lam_node = method_node.children[3]
+
+    owned = _collect_lambda_owned_bindings!(Set{BindingId}(), lam_node, bindings)
+    seen = Set{BindingId}()
+    caps = BindingId[]
+    recursive = Ref(false)
+
+    function visit!(n::JNode, in_fn_type::Bool)
+        if n.head === :function_type
+            for c in n.children
+                visit!(c, true)
+            end
+            return
+        elseif n.head === :bindingid
+            bid = n.val::BindingId
+            if bid == fn_id
+                in_fn_type || (recursive[] = true)
+                return
+            end
+            bid in owned && return
+            bm = get(bindings, bid, nothing)
+            if bm !== nothing && bm.kind in (:local, :argument) && !(bid in seen)
+                push!(seen, bid)
+                push!(caps, bid)
+            end
+            return
+        end
+        for c in n.children
+            visit!(c, false)
+        end
+    end
+
+    visit!(sig_node, false)
+    visit!(lam_node.children[4], false)
+    sort!(caps; by = b -> (bindings[b].name, b.id))
+    return (caps, recursive[])
+end
+
+struct JSite
+    nodes::Vector{JNode}
     path::Vector{Int}
 end
 
-site_expr(s::Site) = s.nodes[end].args[s.path[end]]
+jsite_node(s::JSite) = s.nodes[end].children[s.path[end]]
 
-# The index in `s.nodes` of the scope that binds `b`, which holds `s`.
-scope_depth(s::Site, b) = findfirst(n -> n === b.scope, s.nodes)
-
-struct ClosureSite
-    site::Site
-    captured::Vector{Binding}
+struct JClosureSite
+    site::JSite
+    fn_id::BindingId
+    captured::Vector{BindingId}
     opted_out::Bool
+    src::SourceRef
 end
 
-struct AssignmentSite
-    site::Site
-    binding::Binding
-    kind::Symbol  # `:assign`, `:tilde` (by `~`) or `:definition` (of a local function)
+struct JAssignmentSite
+    site::JSite
+    binding::BindingId
+    kind::Symbol     # :assign | :tilde | :definition
+    src::SourceRef
 end
 
-by_tilde(a::AssignmentSite) = a.kind === :tilde
+by_tilde(a::JAssignmentSite) = a.kind === :tilde
 
-# A nested `@model` literal, which is a `Model` value once its macro has run, and
-# the names of the local variables in scope where it is.
-struct NestedModelSite
+struct JNestedModelSite
     model::Model
     in_scope::Vector{Symbol}
+    src::SourceRef
 end
 
-struct CaptureSites
-    closures::Vector{ClosureSite}
-    assignments::Vector{AssignmentSite}
-    models::Vector{NestedModelSite}
-    gotos::Vector{Expr}
+struct JCaptureSites
+    closures::Vector{JClosureSite}
+    assignments::Vector{JAssignmentSite}
+    models::Vector{JNestedModelSite}
+    decl_depths::Dict{BindingId,Int}
+    decl_nodes::Dict{BindingId,JNode}
 end
 
-# Throws an `ArgumentError` for what the rule cannot follow: `for outer`,
-# `@goto` in a body with closures that capture local variables, and local
-# functions that lifting would not define as Julia does.
-function capture_sites(solved::Expr)
-    found = CaptureSites(ClosureSite[], AssignmentSite[], NestedModelSite[], Expr[])
-    collect_sites!(found, solved, Expr[], Int[], Expr[])
-    if !isempty(found.gotos) && any(c -> !isempty(c.captured), found.closures)
-        throw(
-            ArgumentError(
-                "`@goto` is not supported in a model body with closures (lambdas, `do` blocks, local functions, comprehensions or generators) that capture local variables, because the capture check cannot follow its jumps. Write the loop with `for` or `while` instead.",
-            ),
-        )
+function collect_capture_sites(ls::LoweredSyntax)::JCaptureSites
+    found = JCaptureSites(
+        JClosureSite[],
+        JAssignmentSite[],
+        JNestedModelSite[],
+        Dict{BindingId,Int}(),
+        Dict{BindingId,JNode}(),
+    )
+    # Record model arguments at root_lambda depth = 1
+    for aid in ls.arg_ids
+        found.decl_depths[aid] = 1
+        found.decl_nodes[aid] = ls.root_lambda
     end
-    check_local_functions(found)
+
+    nodes = JNode[ls.root_lambda]
+    path = Int[]
+    scope_stack = Vector{Symbol}[Symbol[ls.bindings[a].name for a in ls.arg_ids]]
+
+    function walk!(n::JNode, depth::Int, opt_out_active::Bool)
+        if n.head === :value && n.val isa Model
+            in_scope = unique!(Symbol[s for frame in scope_stack for s in frame])
+            push!(found.models, JNestedModelSite(n.val::Model, in_scope, n.src))
+            return
+        end
+
+        # Record lexical declarations in a `:block` or `:lambda`
+        pushed_frame = false
+        if n.head === :block
+            local_names = Symbol[]
+            for c in n.children
+                if c.head === :local && !isempty(c.children) && c.children[1].head === :bindingid
+                    bid = c.children[1].val::BindingId
+                    found.decl_depths[bid] = depth
+                    found.decl_nodes[bid] = n
+                    bm = ls.bindings[bid]
+                    bm.is_internal || push!(local_names, bm.name)
+                end
+            end
+            if !isempty(local_names)
+                push!(scope_stack, local_names)
+                pushed_frame = true
+            end
+        elseif n.head === :lambda && n !== ls.root_lambda
+            arg_names = Symbol[]
+            for c in @view n.children[2].children[2:end]
+                if c.head === :bindingid
+                    bid = c.val::BindingId
+                    found.decl_depths[bid] = depth
+                    found.decl_nodes[bid] = n
+                    bm = ls.bindings[bid]
+                    bm.is_internal || push!(arg_names, bm.name)
+                end
+            end
+            push!(scope_stack, arg_names)
+            pushed_frame = true
+        end
+
+        if is_opt_out_call(n, ls.bindings)
+            push!(nodes, n)
+            push!(path, 2)
+            walk!(n.children[2], depth + 1, true)
+            pop!(path)
+            pop!(nodes)
+            pushed_frame && pop!(scope_stack)
+            return
+        end
+
+        if n.head === :method && length(n.children) >= 3 && n.children[1].head === :bindingid
+            fn_id = n.children[1].val::BindingId
+            fn_bm = ls.bindings[fn_id]
+            caps, _ = method_captured_bindings(n, ls.bindings)
+            here = JSite(copy(nodes[1:(end - 1)]), copy(path))
+            push!(found.closures, JClosureSite(here, fn_id, caps, opt_out_active, n.src))
+            if !fn_bm.is_internal
+                push!(found.assignments, JAssignmentSite(here, fn_id, :definition, n.src))
+            end
+            # Inside the lambda body, an outer `@allow_boxed_captures` does NOT
+            # automatically opt out nested lambdas unless marked themselves.
+            lam = n.children[3]
+            push!(nodes, lam)
+            push!(path, 3)
+            # Walk sig (`children[2]`) at current opt_out_active = false
+            pop!(nodes)
+            pop!(path)
+            for (i, c) in enumerate(n.children)
+                push!(path, i)
+                push!(nodes, c)
+                walk!(c, depth + 1, false)
+                pop!(nodes)
+                pop!(path)
+            end
+            pushed_frame && pop!(scope_stack)
+            return
+        end
+
+        if n.head === :(=) && length(n.children) == 2 && n.children[1].head === :bindingid
+            bid = n.children[1].val::BindingId
+            bm = ls.bindings[bid]
+            if !bm.is_ssa && !bm.is_internal && bm.kind in (:local, :argument)
+                sm = match_site_assign(n)
+                kind = sm === nothing ? :assign : :tilde
+                here = JSite(copy(nodes[1:(end - 1)]), copy(path))
+                push!(found.assignments, JAssignmentSite(here, bid, kind, n.src))
+            end
+        end
+
+        for (i, c) in enumerate(n.children)
+            push!(path, i)
+            push!(nodes, c)
+            # Pass `opt_out_active` down through wrapper blocks around an anonymous closure
+            keep_opt = opt_out_active && n.head in (:block, :method_defs)
+            walk!(c, depth + 1, keep_opt)
+            pop!(nodes)
+            pop!(path)
+        end
+        pushed_frame && pop!(scope_stack)
+        return
+    end
+
+    push!(path, 4)
+    push!(nodes, ls.root_lambda.children[4])
+    walk!(ls.root_lambda.children[4], 2, false)
+    pop!(nodes)
+    pop!(path)
+
+    check_local_functions_j(found, ls)
     return found
 end
 
-# Lifting turns each definition of a local function `g` into `g = Closure(…)`,
-# which runs where the definition is. Julia instead adds every method of `g`
-# before its scope runs, so the last definition of a method applies to every
-# call, even one in a branch that never runs, and it rejects a method on a
-# function argument. The two agree for a single definition of a name that is
-# not an argument of the model or of a lambda: a plain assignment to `g`, or a
-# `let` or loop variable `g`, is rebound where the definition is in both.
-function check_local_functions(found::CaptureSites)
-    definitions = filter(a -> a.kind === :definition, found.assignments)
-    for a in definitions
+function check_local_functions_j(found::JCaptureSites, ls::LoweredSyntax)
+    defs = filter(a -> a.kind === :definition, found.assignments)
+    for a in defs
         b = a.binding
-        if count(d -> d.binding === b, definitions) > 1
+        if count(d -> d.binding == b, defs) > 1
+            bname = ls.bindings[b].name
             throw(
                 ArgumentError(
-                    "the local function `$(b.name)` is defined more than once in a model body. Julia adds every method of a local function before the body runs, so its last definition would apply to every call, but a model would apply each definition from where it appears. Give the definitions distinct names, or write a single definition that handles every case (for example with optional arguments, or an `if` on its arguments).",
-                ),
-            )
-        end
-        if is_argument(a.site, b)
-            throw(
-                ArgumentError(
-                    "the local function `$(b.name)` has the name of an argument of the model or of a lambda, and Julia rejects a method on a function argument (\"cannot add method to a function argument\"). Give the function another name.",
+                    "the local function `$bname` is defined more than once in a model body$(_loc_suffix(a.src)). Julia adds every method of a local function before the body runs, so its last definition would apply to every call, but a model would apply each definition from where it appears. Give the definitions distinct names, or write a single definition that handles every case (for example with optional arguments, or an `if` on its arguments).",
                 ),
             )
         end
     end
     return nothing
-end
-
-# `scopes` holds the enclosing `Expr(:scoped, …)`s, outermost first.
-function collect_sites!(found::CaptureSites, x, nodes, path, scopes)
-    if x isa Model
-        in_scope = Symbol[v.name for scope in scopes for v in scope.args[1].bounds]
-        push!(found.models, NestedModelSite(x, unique!(in_scope)))
-    end
-    x isa Expr || return
-    x.head === :outer && throw(outer_loop_error(x.args[1]))
-    x.head === :function && length(x.args) == 1 && throw(bare_function_error(x.args[1]))
-    x.head === :symbolicgoto && push!(found.gotos, x)
-    if is_lambda(x)
-        opted_out = !isempty(nodes) && is_opt_out(nodes[end])
-        push!(found.closures, ClosureSite(Site(copy(nodes), copy(path)), captured_bindings(x, scopes), opted_out))
-    end
-    for (v, kind) in assigned_vars(x)
-        b = binding(v.name, scopes)
-        b === nothing || push!(found.assignments, AssignmentSite(Site(copy(nodes), copy(path)), b, kind))
-    end
-    scoped = x.head === :scoped
-    scoped && push!(scopes, x)
-    push!(nodes, x)
-    for (i, a) in enumerate(x.args)
-        push!(path, i)
-        collect_sites!(found, a, nodes, path, scopes)
-        pop!(path)
-    end
-    pop!(nodes)
-    scoped && pop!(scopes)
-    return
-end
-
-# Whether `b`, whose scope holds `site`, is an argument of the model (whose
-# scope is the root) or of a lambda.
-function is_argument(site::Site, b::Binding)
-    b.name in b.scope.args[1].bound_inits || return false
-    d = scope_depth(site, b)
-    return d == 1 || site.nodes[d-1].head === :function
-end
-
-# JuliaVariables takes the variable of `for outer v in …` to be a new local of
-# the loop, so the rule would miss that the loop assigns the outer `v`.
-function outer_loop_error(v)
-    name = v isa Var ? v.name : v
-    return ArgumentError(
-        "`for outer $name in …` is not supported in a model body, because the capture check cannot see that the loop assigns the outer `$name`. Use a plain `for` loop instead: give `last_$name` a value before the loop, and assign `last_$name = $name` in the loop body.",
-    )
-end
-
-# Lifting defines a local function where its method is, so a declaration
-# without methods has nothing to define.
-function bare_function_error(v)
-    name = v isa Var ? v.name : v
-    return ArgumentError(
-        "`function $name end` (a function without methods) is not supported in a model body. Define the method of `$name` directly, for example `$name(x) = …`.",
-    )
-end
-
-# The same test as `lift`'s: the lambdas that `lift_closures` lifts.
-is_lambda(x::Expr) = x.head === :function && length(x.args) == 2 && Meta.isexpr(x.args[2], :scoped)
-
-# The innermost scope in `scopes` that binds `name`.
-function binding(name::Symbol, scopes)
-    for scope in Iterators.reverse(scopes)
-        any(v -> v.name === name, scope.args[1].bounds) && return Binding(name, scope)
-    end
-    return nothing
-end
-
-# The variables that `lambda` captures, as `lift_function` computes them, except
-# that a named local function's own name is left to `lift_function`, which
-# rejects recursion.
-function captured_bindings(lambda::Expr, scopes)
-    header, scoped = lambda.args
-    self = Meta.isexpr(header, :call) && header.args[1] isa Var ? header.args[1].name : nothing
-    captured = Binding[]
-    for v in lambda_freevars(header, scoped)
-        v.name === self && continue
-        b = binding(v.name, scopes)
-        b === nothing || push!(captured, b)
-    end
-    return captured
-end
-
-# The local variables that `x` assigns, and how (see `AssignmentSite`).
-# Indexed assignments such as `x[i] = v` change a value without assigning the
-# variable.
-function assigned_vars(x::Expr)
-    if x.head in ASSIGNMENT_HEADS && length(x.args) == 2
-        return [(v, :assign) for v in target_vars(x.args[1])]
-    elseif x.head === :call && length(x.args) == 3 && x.args[1] === :~
-        v = sampled_variable(x.args[2])
-        return v isa Var && !v.is_global ? [(v, :tilde)] : Tuple{Var,Symbol}[]
-    elseif x.head === :function
-        v = function_name(x)
-        return v isa Var && !v.is_global ? [(v, :definition)] : Tuple{Var,Symbol}[]
-    end
-    return Tuple{Var,Symbol}[]
-end
-
-# The name of a named local function: `function g(…) … end` or `g(…) = …`.
-function_name(x::Expr) = Meta.isexpr(x.args[1], :call) ? x.args[1].args[1] : nothing
-
-# The variables in an assignment's target, including destructuring:
-# `(a, (b, c)) = …`, `(a, b...) = …`, `(; a, b) = …` and `a::T = …`.
-target_vars(v::Var) = v.is_global ? Var[] : [v]
-target_vars(_) = Var[]
-
-function target_vars(ex::Expr)
-    ex.head in (:(::), :...) && return target_vars(ex.args[1])
-    ex.head in (:tuple, :parameters) || return Var[]
-    return reduce(vcat, map(target_vars, ex.args); init = Var[])
 end
 
 ###############################################################################
-# The rule
+# Evaluation-order reassignment rule
 
-# An assignment to a captured variable that can run after the closure is
-# created.
-struct Reassignment
-    closure::ClosureSite
-    assignment::AssignmentSite
-    inside::Bool   # in the closure's body
-    later::Bool    # in the closure's body, a later statement, or the same statement
-    in_loop::Bool  # in a loop that also creates the closure, inside the variable's scope
+struct JReassignment
+    closure::JClosureSite
+    assignment::JAssignmentSite
+    inside::Bool
+    later::Bool
+    in_loop::Bool
 end
 
-binding(r::Reassignment) = r.assignment.binding
-
-function reassignments(found::CaptureSites)
-    found_reassignments = Reassignment[]
+function j_reassignments(found::JCaptureSites)
+    out = JReassignment[]
     for c in found.closures, b in c.captured, a in found.assignments
-        a.binding === b || continue
-        r = reassignment(c, a)
-        r === nothing || push!(found_reassignments, r)
+        a.binding == b || continue
+        r = j_reassignment(found, c, a)
+        r === nothing || push!(out, r)
     end
-    return found_reassignments
+    return out
 end
 
-# Whether the assignment `a` can run after the closure `c` is created: it is in
-# the closure's body, or `c` is in the value that `a` assigns, or `a` is in a
-# later statement of a block that holds both, or both are in one statement,
-# whose evaluation order need not be its textual order (keyword arguments run
-# after positional ones, and the array of an indexed assignment after the
-# value), unless they are in different branches of an `if`, or `a` is in its
-# condition. Or both are in a loop inside the variable's scope, which runs `a`
-# again on its next iteration.
-function reassignment(c::ClosureSite, a::AssignmentSite)
+function j_reassignment(found::JCaptureSites, c::JClosureSite, a::JAssignmentSite)
     pc, pa = c.site.path, a.site.path
     k = 0
-    while k < min(length(pc), length(pa)) && pc[k+1] == pa[k+1]
+    while k < min(length(pc), length(pa)) && pc[k + 1] == pa[k + 1]
         k += 1
     end
     inside = k == length(pc) && k < length(pa)
-    # `lift_function` rejects a `~` inside a lambda, with a better message.
     inside && by_tilde(a) && return nothing
+
     later = if k == length(pc)
         inside
     elseif k == length(pa)
         true
     else
-        holder = c.site.nodes[k+1]
+        holder = c.site.nodes[k + 1]
         if holder.head === :block
-            pa[k+1] > pc[k+1]
+            pa[k + 1] > pc[k + 1]
         elseif holder.head in (:if, :elseif)
-            pc[k+1] == 1
+            pc[k + 1] == 1
         else
             true
         end
     end
+
+    decl_d = get(found.decl_depths, a.binding, 1)
     common = c.site.nodes[1:min(k + 1, length(pc))]
-    in_loop = any(n -> n.head in (:for, :while), common[scope_depth(c.site, a.binding)+1:end])
-    later || in_loop || return nothing
-    return Reassignment(c, a, inside, later, in_loop)
+    in_loop = decl_d < length(common) &&
+              any(n -> n.head in (:_do_while, :_while), @view common[(decl_d + 1):end])
+
+    (later || in_loop) || return nothing
+    return JReassignment(c, a, inside, later, in_loop)
 end
 
-"""
-    check_captures(solved::Expr) -> nothing
+function check_captures(ls::LoweredSyntax)
+    found = collect_capture_sites(ls)
+    rs = filter(r -> !r.closure.opted_out, j_reassignments(found))
+    isempty(rs) || throw(_j_reassignment_error(found, ls, rs))
 
-Throw a [`BoxedCaptureError`](@ref) if a closure in the scope-solved model body
-`solved` (see [`solve_model_body`](@ref)) captures a variable that can be
-assigned after the closure is created: in a later statement of a block that
-holds the closure, in the same statement (except in another branch of an `if`,
-or in its condition), in the closure's body, or anywhere in a loop that
-creates the closure and is inside the variable's scope. Assignments by `~`
-count. Also throw one if a nested `@model` literal uses a local variable of the
-enclosing body, which the nested model would read as a global.
-
-Throws an `ArgumentError` for `for outer`, and for `@goto` in a body with
-closures that capture local variables, whose effects the check cannot follow;
-and for a local function defined more than once in a scope, or with the name of
-an argument, which lifting would not define as Julia does.
-"""
-function check_captures(solved::Expr)
-    found = capture_sites(solved)
-    found_reassignments = reassignments(found)
-    isempty(found_reassignments) || throw(reassignment_error(found, found_reassignments))
     for site in found.models
         vars = intersect(free_globals(site.model), site.in_scope)
-        isempty(vars) || throw(BoxedCaptureError(vars, nested_model_detail(vars)))
+        isempty(vars) || throw(BoxedCaptureError(vars, nested_model_detail(vars, site.src)))
     end
     return nothing
 end
 
-# One error, for the reassignments of one kind: by `~` first; then plain ones of
-# variables that `~` also assigns, which `@allow_boxed_captures` cannot keep in
-# a `Ref`; then the rest.
-function reassignment_error(found::CaptureSites, rs)
+function _j_reassignment_error(found::JCaptureSites, ls::LoweredSyntax, rs::Vector{JReassignment})
     sampling = filter(r -> by_tilde(r.assignment), rs)
     if !isempty(sampling)
-        vars = binding_names(sampling)
+        vars = _j_binding_names(ls, sampling)
         return BoxedCaptureError(vars, tilde_reassignment_detail(vars, sampling))
     end
-    sampled = filter(r -> assigned_by_tilde(found, binding(r)), rs)
+    sampled = filter(r -> _j_assigned_by_tilde(found, r.assignment.binding), rs)
     if !isempty(sampled)
-        vars = binding_names(sampled)
+        vars = _j_binding_names(ls, sampled)
         return BoxedCaptureError(vars, reassignment_detail(vars, sampled; opt_out = false))
     end
-    vars = binding_names(rs)
+    vars = _j_binding_names(ls, rs)
     return BoxedCaptureError(vars, reassignment_detail(vars, rs; opt_out = true))
 end
 
-assigned_by_tilde(found::CaptureSites, b::Binding) =
-    any(a -> a.binding === b && by_tilde(a), found.assignments)
+_j_assigned_by_tilde(found::JCaptureSites, b::BindingId) =
+    any(a -> a.binding == b && by_tilde(a), found.assignments)
 
-binding_names(rs) = unique!(Symbol[binding(r).name for r in rs])
+_j_binding_names(ls::LoweredSyntax, rs::Vector{JReassignment}) =
+    unique!(Symbol[ls.bindings[r.assignment.binding].name for r in rs])
 
-# The globals of a model's body: names it does not bind, other than `begin` and
-# `end` in indexing.
+# Free globals of `m`'s body in `getmodule(m)`, looking inside lifted RGFs too.
 function free_globals(m::Model)
-    solved = solve_body(display_body(m.body, getmodule(m)), m.args)
+    mod = getmodule(m)
     found = Symbol[]
-    MacroTools.postwalk(solved) do x
-        x isa Var && x.is_global && x.name ∉ (:begin, :end) && push!(found, x.name)
-        return x
+    function scan!(x)
+        if x isa GlobalRef
+            x.mod === mod && x.name ∉ (:begin, :end) && push!(found, x.name)
+        elseif x isa RuntimeGeneratedFunctions.RuntimeGeneratedFunction
+            scan!(RuntimeGeneratedFunctions.get_expression(x))
+        elseif x isa Expr
+            for a in x.args
+                scan!(a)
+            end
+        end
     end
+    scan!(m.body)
     return unique!(found)
 end
 
 ###############################################################################
-# Messages
+# Diagnostic messages
 
 code_list(vars) = join(("`$v`" for v in vars), ", ", " and ")
 
 const CAPTURE_CONSEQUENCE = "Lambdas, `do` blocks, local functions, comprehensions and generators in a model capture the values of variables when they are created, so the closure would not see the new value, while a Julia closure would: the model would silently compute something else."
 
-# `opt_out`: whether `@allow_boxed_captures` can keep the variables in a `Ref`,
-# which it cannot for a variable that `~` assigns.
 function reassignment_detail(vars, rs; opt_out::Bool)
     listed = code_list(vars)
+    loc = isempty(rs) ? "" : _loc_suffix(rs[1].assignment.src)
     if length(vars) == 1
         when = if any(r -> r.inside, rs)
             "inside the closure"
@@ -442,13 +467,13 @@ function reassignment_detail(vars, rs; opt_out::Bool)
             "in a later iteration of the loop that creates the closure"
         end
         fix = "assign $listed only before the closure is created (give a later value a new name)"
-        return "$listed is captured by a closure in this model and assigned $when. $CAPTURE_CONSEQUENCE To fix this, " *
+        return "$listed is captured by a closure in this model and assigned $when$loc. $CAPTURE_CONSEQUENCE To fix this, " *
                (opt_out ?
                 "$fix, or, if the closure must see every assignment, write it as `@allow_boxed_captures(closure)`, which keeps $listed in an untyped `Ref`, like Julia's `Core.Box` (slower)." :
                 "$fix. `@allow_boxed_captures` cannot be used for $listed, because it is also assigned by `~`.")
     end
     fix = "assign them only before the closures are created (give later values new names)"
-    return "$listed are captured by closures in this model and assigned after the closures are created. $CAPTURE_CONSEQUENCE To fix this, " *
+    return "$listed are captured by closures in this model and assigned after the closures are created$loc. $CAPTURE_CONSEQUENCE To fix this, " *
            (opt_out ?
             "$fix, or, if a closure must see every assignment, write it as `@allow_boxed_captures(closure)`, which keeps the variables it captures in untyped `Ref`s, like Julia's `Core.Box` (slower)." :
             "$fix. `@allow_boxed_captures` cannot be used for $listed, because they are also assigned by `~`.")
@@ -456,6 +481,7 @@ end
 
 function tilde_reassignment_detail(vars, rs)
     listed = code_list(vars)
+    loc = isempty(rs) ? "" : _loc_suffix(rs[1].assignment.src)
     captured = length(vars) == 1 ? "$listed is captured by a closure" : "$listed are captured by closures"
     in_loop = any(r -> r.in_loop, rs)
     when = in_loop ? "after the closure is created, in the loop that creates it" : "after the closure is created"
@@ -464,15 +490,16 @@ function tilde_reassignment_detail(vars, rs)
     else
         "create the closure after the last `~` that assigns $listed, or don't capture $listed in it"
     end
-    return "$captured in this model and assigned by `~` $when. $CAPTURE_CONSEQUENCE To fix this, $fix (for example, index $listed directly, or use an explicit loop, instead of a lambda or comprehension over it). `@allow_boxed_captures` cannot be used for variables assigned by `~`."
+    return "$captured in this model and assigned by `~` $when$loc. $CAPTURE_CONSEQUENCE To fix this, $fix (for example, index $listed directly, or use an explicit loop, instead of a lambda or comprehension over it). `@allow_boxed_captures` cannot be used for variables assigned by `~`."
 end
 
-function nested_model_detail(vars)
+function nested_model_detail(vars, src::SourceRef = SourceRef(:unknown, 0))
     listed = code_list(vars)
+    loc = _loc_suffix(src)
     if length(vars) == 1
-        return "a nested `@model` uses $listed, which is a local variable of the enclosing model. A model cannot capture local variables, so in the nested model $listed would be a global variable of the module instead. To fix this, pass it as an argument: write `@model $(only(vars)) begin … end` and give $listed when calling the nested model."
+        return "a nested `@model`$loc uses $listed, which is a local variable of the enclosing model. A model cannot capture local variables, so in the nested model $listed would be a global variable of the module instead. To fix this, pass it as an argument: write `@model $(only(vars)) begin … end` and give $listed when calling the nested model."
     end
-    return "a nested `@model` uses $listed, which are local variables of the enclosing model. A model cannot capture local variables, so in the nested model they would be global variables of the module instead. To fix this, pass them as arguments: write `@model $(join(vars, ", ")) begin … end` and give them when calling the nested model."
+    return "a nested `@model`$loc uses $listed, which are local variables of the enclosing model. A model cannot capture local variables, so in the nested model they would be global variables of the module instead. To fix this, pass them as arguments: write `@model $(join(vars, ", ")) begin … end` and give them when calling the nested model."
 end
 
 function boxed_argument_detail(arg::Symbol, vars)
@@ -483,123 +510,152 @@ function boxed_argument_detail(arg::Symbol, vars)
 end
 
 ###############################################################################
-# Keeping opted-out variables in a `Ref`
+# `@allow_boxed_captures` `RefValue{Any}` transformation on `LoweredSyntax`
 
-"""
-    box_allowed_captures(solved::Expr) -> Expr
+function box_allowed_captures(ls::LoweredSyntax)::LoweredSyntax
+    found = collect_capture_sites(ls)
+    any(c -> c.opted_out, found.closures) || return ls
 
-Apply each [`@allow_boxed_captures`](@ref) in the scope-solved model body
-`solved`, and remove the markers. Each variable that a marked closure captures,
-and that can be assigned after the closure is created, is kept in a
-`Base.RefValue{Any}` throughout its scope, which may change type as Julia's
-`Core.Box` does: its first assignment `v = x` becomes
-`v = Base.RefValue{Any}(x)`, other assignments become `v[] = …`, and reads
-become `v[]`. Throws an `ArgumentError` for a variable assigned by `~`, and for
-one whose first assignment is not a plain `v = x` that runs once, at the top
-level of its scope.
-"""
-function box_allowed_captures(solved::Expr)
-    found = capture_sites(solved)
-    any(c -> c.opted_out, found.closures) || return solved
-    boxed = Binding[]
-    for r in reassignments(found)
-        b = binding(r)
-        r.closure.opted_out && !any(x -> x === b, boxed) && push!(boxed, b)
+    boxed = BindingId[]
+    for r in j_reassignments(found)
+        b = r.assignment.binding
+        r.closure.opted_out && !(b in boxed) && push!(boxed, b)
     end
-    isempty(boxed) && return strip_opt_outs(solved)
-    inits = Expr[ref_init(found, b) for b in boxed]
-    return strip_opt_outs(box_variables(solved, boxed, inits, Expr[]))
+    if isempty(boxed)
+        new_root = _strip_opt_out_jnode(ls.root_lambda, ls.bindings)
+        return LoweredSyntax(
+            ls.mod,
+            ls.entry_fn_id,
+            ls.arg_ids,
+            new_root,
+            ls.bindings,
+            ls.property_destruct_targets,
+            ls.src,
+        )
+    end
+
+    inits = IdDict{JNode,BindingId}()
+    for b in boxed
+        init_node = _validate_and_find_ref_init(found, ls, b)
+        inits[init_node] = b
+    end
+
+    boxed_set = Set{BindingId}(boxed)
+    boxed_root = _strip_opt_out_jnode(_box_jnode(ls.root_lambda, boxed_set, inits), ls.bindings)
+    return LoweredSyntax(
+        ls.mod,
+        ls.entry_fn_id,
+        ls.arg_ids,
+        boxed_root,
+        ls.bindings,
+        ls.property_destruct_targets,
+        ls.src,
+    )
 end
 
-# The assignment of `b` that creates its `Ref`: the first one.
-function ref_init(found::CaptureSites, b::Binding)
-    assignments = filter(a -> a.binding === b, found.assignments)
+function _validate_and_find_ref_init(found::JCaptureSites, ls::LoweredSyntax, b::BindingId)::JNode
+    bm = ls.bindings[b]
+    vname = bm.name
+    assignments = filter(a -> a.binding == b, found.assignments)
+
     if any(by_tilde, assignments)
         throw(
             ArgumentError(
-                "`@allow_boxed_captures` cannot keep `$(b.name)` in a `Ref`, because `$(b.name)` is assigned by `~`; don't capture `$(b.name)` in the closure, or create the closure after the last `~` that assigns it",
+                "`@allow_boxed_captures` cannot keep `$vname` in a `Ref`, because `$vname` is assigned by `~`; don't capture `$vname` in the closure, or create the closure after the last `~` that assigns it",
             ),
         )
     end
-    earliest = assignments[argmin(map(a -> a.site.path, assignments))]
-    init = site_expr(earliest.site)
-    runs_once = all(n -> n.head in (:block, :local), earliest.site.nodes[scope_depth(earliest.site, b)+1:end])
-    if b.name in b.scope.args[1].bound_inits ||
-       !(init.head === :(=) && init.args[1] isa Var) ||
-       !runs_once
+    if bm.has_type_decl
         throw(
             ArgumentError(
-                "`@allow_boxed_captures` keeps `$(b.name)` in a `Ref` created by its first assignment, which must be a plain `$(b.name) = value` at the top level of the block that holds `$(b.name)`, not in a loop, a branch or a closure. A model argument, loop variable or lambda argument must first be copied to a new local variable.",
+                "`@allow_boxed_captures` cannot keep `$vname` in a `Ref`, because `$vname::T` gives it a type, which Julia converts every value assigned to `$vname` to, but a `Ref` would not. Drop the type annotation, or convert explicitly: `$vname = convert(T, value)`.",
+            ),
+        )
+    end
+    if b in ls.property_destruct_targets
+        throw(
+            ArgumentError(
+                "`@allow_boxed_captures` cannot keep `$vname` in a `Ref` that `(; $vname) = …` assigns. Assign the property explicitly instead: `$vname = x.$vname`.",
+            ),
+        )
+    end
+    if bm.kind === :argument || isempty(assignments)
+        throw(
+            ArgumentError(
+                "`@allow_boxed_captures` keeps `$vname` in a `Ref` created by its first assignment, which must be a plain `$vname = value` at the top level of the block that holds `$vname`, not in a loop, a branch or a closure. A model argument, loop variable or lambda argument must first be copied to a new local variable.",
+            ),
+        )
+    end
+
+    earliest = assignments[argmin(map(a -> a.site.path, assignments))]
+    init = jsite_node(earliest.site)
+    decl_d = get(found.decl_depths, b, 1)
+    holders = earliest.site.nodes[(decl_d + 1):end]
+    runs_once = all(n -> n.head === :block, holders)
+    is_destruct_init = init.head === :(=) && init.children[2].head === :call &&
+                       is_core(init.children[2].children[1], :getfield)
+    if earliest.kind !== :assign || !runs_once || is_destruct_init
+        throw(
+            ArgumentError(
+                "`@allow_boxed_captures` keeps `$vname` in a `Ref` created by its first assignment, which must be a plain `$vname = value` at the top level of the block that holds `$vname`, not in a loop, a branch or a closure. A model argument, loop variable or lambda argument must first be copied to a new local variable.",
             ),
         )
     end
     return init
 end
 
-function is_boxed(v::Var, boxed, scopes)
-    v.is_global && return false
-    b = binding(v.name, scopes)
-    return b !== nothing && any(y -> y === b, boxed)
+function _strip_opt_out_jnode(n::JNode, bindings::Dict{BindingId,BindingMeta})::JNode
+    if is_opt_out_call(n, bindings)
+        return _strip_opt_out_jnode(n.children[2], bindings)
+    end
+    isempty(n.children) && return n
+    return JNode(n.head, n.val, JNode[_strip_opt_out_jnode(c, bindings) for c in n.children], n.src)
 end
 
-function box_variables(x, boxed, inits, scopes)
-    x isa Var && return is_boxed(x, boxed, scopes) ? Expr(:ref, x) : x
-    x isa Expr || return x
-    if any(init -> init === x, inits)
-        value = box_variables(x.args[2], boxed, inits, scopes)
-        return Expr(:(=), x.args[1], Expr(:call, Base.RefValue{Any}, value))
-    end
-    x.head in ASSIGNMENT_HEADS && length(x.args) == 2 && check_boxed_target(x.args[1], boxed, scopes)
-    if x.head === :local
-        foreach(a -> check_boxed_target(a, boxed, scopes), x.args)
-        # A declaration `local v` names the variable without reading it.
-        return Expr(:local, map(a -> a isa Var ? a : box_variables(a, boxed, inits, scopes), x.args)...)
-    end
-    # In `(; v)` and `f(; v)`, `v` is also the name of the field or keyword.
-    if x.head === :parameters
-        return Expr(
-            :parameters,
-            map(x.args) do a
-                a isa Var && is_boxed(a, boxed, scopes) ? Expr(:kw, a.name, Expr(:ref, a)) :
-                box_variables(a, boxed, inits, scopes)
-            end...,
-        )
-    end
-    scoped = x.head === :scoped
-    scoped && push!(scopes, x)
-    args = map(a -> box_variables(a, boxed, inits, scopes), x.args)
-    scoped && pop!(scopes)
-    return Expr(x.head, args...)
-end
-
-# A `Ref` holds any value, so it would not apply a type that an assignment
-# target or declaration gives a variable (`v::T = x`, `local v::T`), which Julia
-# converts to; and `(; v) = x` cannot assign `v[]`. Throws an `ArgumentError`
-# for a kept variable in such a target.
-function check_boxed_target(t, boxed, scopes)
-    t isa Expr || return
-    if t.head === :(::) && t.args[1] isa Var && is_boxed(t.args[1], boxed, scopes)
-        v = t.args[1].name
-        throw(
-            ArgumentError(
-                "`@allow_boxed_captures` cannot keep `$v` in a `Ref`, because `$v::T` gives it a type, which Julia converts every value assigned to `$v` to, but a `Ref` would not. Drop the type annotation, or convert explicitly: `$v = convert(T, value)`.",
-            ),
-        )
-    elseif t.head === :parameters
-        for a in t.args
-            a isa Var && is_boxed(a, boxed, scopes) || continue
-            throw(
-                ArgumentError(
-                    "`@allow_boxed_captures` cannot keep `$(a.name)` in a `Ref` that `(; $(a.name)) = …` assigns. Assign the property explicitly instead: `$(a.name) = x.$(a.name)`.",
-                ),
+function _box_jnode(n::JNode, boxed::Set{BindingId}, inits::IdDict{JNode,BindingId})::JNode
+    if n.head === :bindingid
+        bid = n.val::BindingId
+        if bid in boxed
+            return JNode(
+                :call,
+                nothing,
+                JNode[JNode(:value, Base.getindex, JNode[], n.src), n],
+                n.src,
             )
         end
+        return n
+    elseif n.head === :local || n.head === :function_decl || n.head === :removable
+        return n
+    elseif n.head === :lambda
+        # Don't rewrite argument declarations (`children[2]`), only the body (`children[4]`)!
+        new_body = _box_jnode(n.children[4], boxed, inits)
+        return JNode(:lambda, n.val, JNode[n.children[1], n.children[2], n.children[3], new_body], n.src)
+    elseif n.head === :(=) && length(n.children) == 2 && n.children[1].head === :bindingid
+        bid = n.children[1].val::BindingId
+        rhs_boxed = _box_jnode(n.children[2], boxed, inits)
+        if haskey(inits, n)
+            ref_call = JNode(
+                :call,
+                nothing,
+                JNode[JNode(:value, Base.RefValue{Any}, JNode[], n.src), rhs_boxed],
+                n.src,
+            )
+            return JNode(:(=), nothing, JNode[n.children[1], ref_call], n.src)
+        elseif bid in boxed
+            return JNode(
+                :call,
+                nothing,
+                JNode[JNode(:value, Base.setindex!, JNode[], n.src), n.children[1], rhs_boxed],
+                n.src,
+            )
+        else
+            return JNode(:(=), nothing, JNode[n.children[1], rhs_boxed], n.src)
+        end
     end
-    t.head in (:tuple, :..., :(::), :parameters) && foreach(a -> check_boxed_target(a, boxed, scopes), t.args)
-    return
-end
 
-strip_opt_outs(solved) = MacroTools.postwalk(x -> is_opt_out(x) ? x.args[2] : x, solved)
+    isempty(n.children) && return n
+    return JNode(n.head, n.val, JNode[_box_jnode(c, boxed, inits) for c in n.children], n.src)
+end
 
 ###############################################################################
 # Closures passed in as model arguments
@@ -619,7 +675,6 @@ function boxed_argument_fields(T::Type)
     return found
 end
 
-# After OhMyThreads' `boxed_fields!` (src/implementation.jl).
 function boxed_fields!(found::Vector{Symbol}, @nospecialize(T), seen::Vector{Any})
     (isconcretetype(T) && T <: Function) || return
     any(S -> S === T, seen) && return
@@ -631,8 +686,6 @@ function boxed_fields!(found::Vector{Symbol}, @nospecialize(T), seen::Vector{Any
     return
 end
 
-# The error for the first model argument that keeps a variable in a `Core.Box`,
-# or `nothing`.
 function boxed_argument_error(::Type{NamedTuple{N,T}}) where {N,T}
     for (arg, A) in zip(N, fieldtypes(T))
         vars = boxed_argument_fields(A)
