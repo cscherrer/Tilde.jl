@@ -47,6 +47,12 @@ const lifted = @model n begin
     p ~ Uniform()
     return sum([p * i for i in 1:n]) + sum(map(i -> i * scale(), 1:n))
 end
+
+# Submodel referencing another top-level model in this precompiled module.
+const composed = @model begin
+    r ~ returning()
+    y ~ Bernoulli(r)
+end
 """
 
 const DERIVED_SOURCE = """
@@ -129,6 +135,8 @@ function sample_precompiled_probe()
         println(rand(derive()()).p isa Float64)
         # The lifted closures' functions survive precompilation.
         println(predict(PrecompileProbe.lifted(2), (p = 0.5,)) == 7.5)
+        # Staging-time submodel inlining reads `L1Model` from the precompiled `#_TILDE_IRS` cache.
+        println(logdensityof(PrecompileProbe.composed() | (y = true,), (r = (p = 0.25,),)) ≈ log(0.25))
         """,
     )
 end
@@ -272,7 +280,7 @@ end
     end
 
     @testset "model in a precompiled package samples" begin
-        @test sample_precompiled_probe() == "true\ntrue\ntrue\ntrue\ntrue"
+        @test sample_precompiled_probe() == "true\ntrue\ntrue\ntrue\ntrue\ntrue"
     end
 
     @testset "deriving another package's model while precompiling is an error" begin
