@@ -99,19 +99,26 @@ struct KnownVars{A,O,P}
     pars::P
 end
 
-@generated function runmodel(_cfg, _mc::MC, _pars::NamedTuple{N,T}, _ctx) where {MC,N,T}
-    _m = type2model(MC)
+# The type parameters share a scope with the model body, so they are named with a
+# leading underscore, like the other names bound here
+@generated function runmodel(
+    _cfg,
+    _mc::_MC,
+    _pars::NamedTuple{_N,_T},
+    _ctx,
+) where {_MC,_N,_T}
+    _m = type2model(_MC)
     M = getmodule(_m)
 
-    argsT = argvalstype(MC)
-    obsT = obstype(MC)
+    argsT = argvalstype(_MC)
+    obsT = obstype(_MC)
 
     # A closure passed as an argument may keep a variable in a `Core.Box`
     # (spec §5.4). This depends only on the types, so it costs nothing at run time.
     boxed = boxed_argument_error(argsT)
     boxed === nothing || return :(throw($boxed))
 
-    parsT = NamedTuple{N,T}
+    parsT = NamedTuple{_N,_T}
 
     body = _m.body |> loadvals(argsT)
 

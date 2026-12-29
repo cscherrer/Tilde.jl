@@ -145,3 +145,16 @@ using StableRNGs
         @test basemeasure(m() | (x = true,)) isa ProductMeasure
     end
 end
+
+# `runmodel` binds its type parameters in the same scope as the model body
+@testset "variables named like type parameters" begin
+    m = @model N, T begin
+        M ~ Normal()
+        MC ~ Normal(μ = M)^N
+        x ~ Normal(μ = T)
+    end
+    post = m(2, 0.0) | (; x = 0.0)
+    pars = (; M = 0.0, MC = [0.0, 0.0])
+    @test logdensityof(post, pars) ≈ 4 * logdensityof(Normal(), 0.0)
+    @test keys(rand(m(2, 0.0))) == (:M, :MC, :x)
+end

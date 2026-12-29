@@ -9,19 +9,10 @@ using ForwardDiff
 using ZigZagBoomerang
 const ZZB = ZigZagBoomerang
 using Pathfinder: pathfinder, PDMats
-using DelimitedFiles: readdlm
-using LinearAlgebra: dot
 using Random: Xoshiro
-using Statistics: mean, var, cor
+using Statistics: mean, cor
 
-model_lr = @model (At, y, σ) begin
-    d, n = size(At)
-    θ ~ Normal(σ = σ)^d
-    for j in 1:n
-        logitp = dot(view(At, :, j), θ)
-        y[j] ~ Bernoulli(logitp = logitp)
-    end
-end
+include("common.jl")
 
 # Posterior mean of `θ`, estimated from a long run (n = 100000)
 const μ̂_reference = [
@@ -51,35 +42,6 @@ const μ̂_reference = [
     -0.06583,
     -0.04994,
 ]
-
-# The design matrix is returned transposed, one observation per column
-function readlrdata(fname = joinpath(@__DIR__, "lr.data"))
-    z = readdlm(fname)
-    At = permutedims([ones(size(z, 1)) z[:, 1:(end-1)]])
-    y = z[:, end] .== 2
-    return At, y
-end
-
-function collect_samples(F, sampler, n)
-    samples = Vector{Vector{Float64}}(undef, n)
-    ϕ = iterate(sampler)
-    for i in 1:(n-1)
-        event, state = ϕ
-        samples[i] = TV.transform(F.transform, event[2]).θ
-        ϕ = iterate(sampler, state)
-    end
-    event, state = ϕ
-    samples[n] = TV.transform(F.transform, event[2]).θ
-    (acc, num), c = state[3], state[4]
-    return samples, (; acceptance = acc / num, bound = c.c, time = event[1])
-end
-
-# Effective sample size of one coordinate, by the method of batch means
-function ess(x; nbatches = isqrt(length(x)))
-    len = length(x) ÷ nbatches
-    means = [mean(view(x, (1:len).+(k-1)*len)) for k in 1:nbatches]
-    return min(length(x), length(x) * var(x) / (len * var(means)))
-end
 
 # At `n = 2000` the Monte Carlo error in the widest coordinates (posterior
 # standard deviation about 1) depends on the seed, so the default is longer.
@@ -118,9 +80,11 @@ function bouncy_demo(; n = 20_000, seed = 1)
     )
     zzb_seed = (rand(rng, UInt64), rand(rng, UInt64))
 
-    collect_samples(F, make_sampler(zzb_seed), 10) # compile before timing
+    params(x) = TV.transform(F.transform, x).θ
+
+    collect_samples(params, make_sampler(zzb_seed), 10) # compile before timing
     elapsed = @elapsed begin
-        samples, info = collect_samples(F, make_sampler(zzb_seed), n)
+        samples, info = collect_samples(params, make_sampler(zzb_seed), n)
     end
     μ̂ = mean(samples)
 
