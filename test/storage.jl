@@ -94,7 +94,7 @@ function probe_env(pkgs...)
         """
         using Pkg
         Pkg.develop([Pkg.PackageSpec(path = path) for path in $(repr(paths))])
-        Pkg.add(url = "https://github.com/JuliaMath/MeasureTheory.jl", rev = "cs-dev")
+        Pkg.add(url = "https://github.com/JuliaMath/MeasureTheory.jl", rev = "release-0.20")
         """,
     )
     return env
