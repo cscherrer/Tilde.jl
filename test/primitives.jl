@@ -144,6 +144,44 @@ using StableRNGs
         @test basemeasure(m()) isa ProductMeasure
         @test basemeasure(m() | (x = true,)) isa ProductMeasure
     end
+
+    @testset "array and tuple site arguments" begin
+        rw = @model x begin
+            x[1] ~ Normal()
+            for j in 2:length(x)
+                x[j] ~ Normal(μ = x[j-1])
+            end
+        end
+
+        x0 = zeros(3)
+        mc = rw(x0)
+        r1 = rand(StableRNG(1), mc)
+        @test x0 == zeros(3)
+        @test r1.x !== x0
+
+        B = rand(StableRNG(1), mc^4).x
+        @test size(B) == (3, 4)
+        @test x0 == zeros(3)
+        @test B[:, 1] != B[:, 2]
+
+        rt = rand(StableRNG(1), rw((0.0, 0.0, 0.0))).x
+        @test rt isa NTuple{3,Float64}
+        @test all(!iszero, rt)
+
+        xv = [1.0, 2.5, -0.5]
+        expected_ℓ =
+            logdensityof(Normal(), xv[1]) +
+            logdensityof(Normal(μ = xv[1]), xv[2]) +
+            logdensityof(Normal(μ = xv[2]), xv[3])
+        @test logdensityof(mc, (; x = xv)) ≈ expected_ℓ
+        @test logdensityof(mc | (; x = xv), NamedTuple()) ≈ expected_ℓ
+        @test x0 == zeros(3)
+
+        m2 = @model begin
+            z ~ Normal()^3
+        end
+        @test isempty(rand(StableRNG(1), m2()^0).z)
+    end
 end
 
 # `runmodel` binds its type parameters in the same scope as the model body

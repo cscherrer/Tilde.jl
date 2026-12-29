@@ -41,10 +41,10 @@ function make_body(M, ast::Expr, argsT, obsT, parsT)
                 z_obs = if inkeys(sx, obsT)
                     # TODO: Even if `x` is observed, we may have `lens(x) == missing`
                     :($Observed{$qx}(_obs.$x))
-                elseif inkeys(sx, argsT)
-                    :($Unobserved{$qx}(_args.$x))
                 elseif inkeys(sx, parsT)
                     :($Unobserved{$qx}(_pars.$x))
+                elseif inkeys(sx, argsT)
+                    :($Unobserved{$qx}($x))
                 else
                     :($Unobserved{$qx}(missing))
                 end
@@ -93,6 +93,36 @@ end
 # The names that `runmodel`'s generated code binds before the model body.
 const RUNMODEL_LOCALS = (:_mc, :_cfg, :_ctx, :_pars, :_args, :_obs)
 
+@inline _copy_site_arg(::Union{LogdensityConfig,InsupportConfig}, x) = x
+@inline _copy_site_arg(_, x) = rmap(_copy_arg, x)
+
+function load_argvals(argsT, obsT, parsT, paramnames)
+    argnames = keys(schema_shallow(argsT))
+    obsnames = keys(schema_shallow(obsT))
+    parnames = keys(schema_shallow(parsT))
+
+    loader = @q begin end
+    for k in argnames
+        rhs = if k in paramnames
+            if k in obsnames
+                :(_obs.$k)
+            elseif k in parnames
+                :(_pars.$k)
+            else
+                :($_copy_site_arg(_cfg, _args.$k))
+            end
+        else
+            :(_args.$k)
+        end
+        push!(loader.args, :(local $k = $rhs))
+    end
+
+    src -> (@q begin
+        $loader
+        $src
+    end) |> MacroTools.flatten
+end
+
 struct KnownVars{A,O,P}
     args::A
     obs::O
@@ -120,10 +150,9 @@ end
 
     parsT = NamedTuple{_N,_T}
 
-    body = _m.body |> loadvals(argsT)
-
     paramnames = tuple(parameters(_m)...)
     paramvals = Expr(:tuple, paramnames...)
+    body = _m.body |> load_argvals(argsT, obsT, parsT, paramnames)
     argsT = schema(argsT)
     obsT = schema(obsT)
     parsT = schema(parsT)

@@ -256,11 +256,11 @@ end
 # that a named local function's own name is left to `lift_function`, which
 # rejects recursion.
 function captured_bindings(lambda::Expr, scopes)
-    header = lambda.args[1]
+    header, scoped = lambda.args
     self = Meta.isexpr(header, :call) && header.args[1] isa Var ? header.args[1].name : nothing
     captured = Binding[]
-    for v in lambda.args[2].args[1].freevars
-        (v.is_global || v.name === self) && continue
+    for v in lambda_freevars(header, scoped)
+        v.name === self && continue
         b = binding(v.name, scopes)
         b === nothing || push!(captured, b)
     end

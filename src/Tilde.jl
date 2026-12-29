@@ -112,8 +112,8 @@ include("primitives/runmodel.jl")
 include("transforms/utils.jl")
 
 Base.copy(m::AbstractModel) = m
-Base.copy(cl::ModelClosure) = model(cl)(rmap(copy, argvals(cl)))
+Base.copy(cl::ModelClosure) = model(cl)(rmap(_copy_arg, argvals(cl)))
 
-Base.copy(post::ModelPosterior) = copy(post.closure) | rmap(copy, observations(post))
+Base.copy(post::ModelPosterior) = copy(post.closure) | rmap(_copy_arg, observations(post))
 
 end # module

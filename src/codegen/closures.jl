@@ -141,7 +141,7 @@ function lift_function(mod::Module, header, scoped::Expr)
         )
     end
     has_tilde(body) && throw(ArgumentError(TILDE_IN_LAMBDA))
-    captures = sort!([v.name for v in scope.freevars if !v.is_global])
+    captures = sort!([v.name for v in lambda_freevars(header, scoped)])
     if name !== nothing && name.name in captures
         throw(
             ArgumentError(
@@ -155,6 +155,88 @@ function lift_function(mod::Module, header, scoped::Expr)
     fexpr = Expr(:->, Expr(:tuple, captures..., argnames...), fbody)
     closure = Expr(:call, Closure, lifted_function(mod, fexpr), Expr(:tuple, captures...))
     return name === nothing ? closure : Expr(:(=), name, closure)
+end
+
+# Local `Var`s referenced inside a lambda (`header` and `scoped`, including
+# parameter type annotations such as `(x::T) -> …`, which JuliaVariables omits
+# from `scope.freevars`) that are not bound inside the lambda itself.
+function lambda_freevars(header, scoped::Expr)
+    found = JuliaVariables.Var[]
+    seen = Set{Symbol}()
+    inner_bounds = Set{Symbol}[]
+    collect_function_freevars!(found, seen, header, scoped, inner_bounds)
+    return found
+end
+
+function collect_function_freevars!(
+    found::Vector{JuliaVariables.Var},
+    seen::Set{Symbol},
+    header,
+    scoped::Expr,
+    inner_bounds::Vector{Set{Symbol}},
+)
+    params = Meta.isexpr(header, :call) ? header.args[2:end] : header.args
+    param_bounds = Set{Symbol}()
+    push!(inner_bounds, param_bounds)
+    for p in params
+        collect_param_freevars!(found, seen, p, inner_bounds, param_bounds)
+    end
+    pop!(inner_bounds)
+    collect_freevars!(found, seen, scoped, inner_bounds)
+    return
+end
+
+function collect_param_freevars!(
+    found::Vector{JuliaVariables.Var},
+    seen::Set{Symbol},
+    p,
+    inner_bounds::Vector{Set{Symbol}},
+    param_bounds::Set{Symbol},
+)
+    if p isa Symbol
+        push!(param_bounds, p)
+    elseif p isa JuliaVariables.Var
+        push!(param_bounds, p.name)
+    elseif Meta.isexpr(p, :(::), 2)
+        collect_freevars!(found, seen, p.args[2], inner_bounds)
+        collect_param_freevars!(found, seen, p.args[1], inner_bounds, param_bounds)
+    elseif Meta.isexpr(p, :tuple)
+        for a in p.args
+            collect_param_freevars!(found, seen, a, inner_bounds, param_bounds)
+        end
+    else
+        collect_freevars!(found, seen, p, inner_bounds)
+    end
+    return
+end
+
+function collect_freevars!(
+    found::Vector{JuliaVariables.Var},
+    seen::Set{Symbol},
+    x,
+    inner_bounds::Vector{Set{Symbol}},
+)
+    if x isa JuliaVariables.Var
+        if !x.is_global && !any(b -> x.name in b, inner_bounds) && !(x.name in seen)
+            push!(seen, x.name)
+            push!(found, x)
+        end
+        return
+    end
+    x isa Expr || return
+    if x.head === :function && length(x.args) == 2 && Meta.isexpr(x.args[2], :scoped)
+        collect_function_freevars!(found, seen, x.args[1], x.args[2], inner_bounds)
+        return
+    elseif x.head === :scoped
+        push!(inner_bounds, Set{Symbol}(v.name for v in x.args[1].bounds))
+        collect_freevars!(found, seen, x.args[2], inner_bounds)
+        pop!(inner_bounds)
+        return
+    end
+    for a in x.args
+        collect_freevars!(found, seen, a, inner_bounds)
+    end
+    return
 end
 
 # A `RuntimeGeneratedFunction` takes plain argument names. A typed argument keeps

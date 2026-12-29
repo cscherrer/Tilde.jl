@@ -85,4 +85,22 @@ zzb_directional_allocs(F, x, v) = @allocated F.dneglogp(0.0, x, v)
         @test G.ℓ(z) ≈ logdensityof(m(), (s = exp(0.3),)) + 0.3
         @test G.∂neglogp(z, 1) ≈ -ForwardDiff.gradient(G.ℓ, z)[1]
     end
+
+    @testset "array-argument latent site" begin
+        rw = @model x begin
+            x[1] ~ Normal()
+            for j in 2:length(x)
+                x[j] ~ Normal(μ = x[j-1])
+            end
+        end
+        R = Tilde.pdmp_functions(rw(zeros(4)) | NamedTuple())
+        z = [0.5, -1.0, 0.25, 1.5]
+        g = -ForwardDiff.gradient(R.ℓ, z)
+        for i in 1:4
+            @test R.∂neglogp(z, i) ≈ g[i] rtol = 1e-10
+        end
+        R.∂neglogp(z, 2)
+        zzb_partial_allocs(R, z, 2)
+        @test zzb_partial_allocs(R, z, 2) == 0
+    end
 end

@@ -33,8 +33,11 @@ end
     end
 end
 
+_can_setindex(o) = ismutable(o)
+_can_setindex(o::SubArray) = _can_setindex(parent(o))
+
 @inline function Accessors.set(o, l::Lens!!{<:IndexLens}, val)
-    if ismutable(o)
+    if _can_setindex(o)
         setindex!(o, val, l.pure.indices...)
     else
         Base.setindex(o, val, l.pure.indices...)

@@ -198,6 +198,17 @@ end
         @test predict(m(10), NamedTuple()) == 22
     end
 
+    @testset "typed lambda argument captures local type variable" begin
+        m = @model begin
+            T = Float64
+            f = (x::T) -> x + 1.0
+            g = y -> ((z::T) -> z + y)(2.0)
+            return (f(3.0), g(4.0))
+        end
+
+        @test predict(m(), NamedTuple()) == (4.0, 6.0)
+    end
+
     @testset "submodel from another module with comprehension" begin
         outer = @model begin
             w ~ InnerMod.inner(3)

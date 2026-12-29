@@ -515,5 +515,25 @@ pass_through_kw(f; k = 0) = f
         @test err.vars == [:s]
         @test occursin("`f`", sprint(showerror, err))
         @test rand(m(f = () -> 1.0)).x isa Float64
+        @test as(m(f = () -> 1.0)) isa TV.TransformTuple
+    end
+
+    @testset "reassigned local type in typed lambda argument is caught" begin
+        ex = :(@model begin
+            T = Float64
+            f = (x::T) -> x
+            T = Int
+            return f(1)
+        end)
+        err = (@test_throws BoxedCaptureError expand_unwrapped(ex)).value
+        @test err.vars == [:T]
+
+        opted = @model begin
+            T = Float64
+            f = @allow_boxed_captures((x::T) -> x + 1)
+            T = Int
+            return f(2)
+        end
+        @test predict(opted(), NamedTuple()) == 3
     end
 end

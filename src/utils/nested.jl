@@ -43,3 +43,7 @@ schema(t::T) where {T <: Tuple} = schema(T)
 schema(t::T) where {T <: NamedTuple} = schema(T) 
 
 schema(T) = T
+
+# Copy values that define `Base.copy` (such as arrays and nested model closures),
+# leaving non-copyable values (such as functions and immutable measures) as they are.
+@inline _copy_arg(x::T) where {T} = hasmethod(copy, Tuple{T}) ? copy(x) : x

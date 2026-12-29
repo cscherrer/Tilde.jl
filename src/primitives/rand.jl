@@ -68,7 +68,7 @@ end
 # variates of size `s` giving an array of size `(s..., sz...)`. Array variates
 # of differing sizes have no flat form and stay an array of variates.
 _stack_draws(xs::AbstractArray) = xs
-_stack_draws(xs::AbstractArray{<:AbstractArray}) = allequal(size, xs) ? stack(xs) : xs
+_stack_draws(xs::AbstractArray{<:AbstractArray}) = (!isempty(xs) && allequal(size, xs)) ? stack(xs) : xs
 function _stack_draws(xs::AbstractArray{<:NamedTuple{K}}) where {K}
     NamedTuple{K}(map(k -> _stack_field(xs, k), map(Val, K)))
 end
