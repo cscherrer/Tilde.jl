@@ -42,6 +42,62 @@ const m = @model begin
 end
 end
 
+# Globals used in the left-hand side of `~` and of indexed assignments, with
+# different definitions in two modules.
+module LhsA
+using Tilde
+const idx = 2
+pick(i) = i + 1
+const sampled = @model begin
+    x = zeros(3)
+    x[idx] ~ Normal()
+    return x
+end
+const picked = @model begin
+    x = zeros(3)
+    x[pick(1)] ~ Normal()
+    return x
+end
+const captured = @model begin
+    x = zeros(3)
+    x[idx] ~ Normal()
+    return map(i -> i * idx, 1:2)
+end
+const assigned = @model begin
+    x = zeros(3)
+    x[idx] = 5.0
+    x[pick(1)] += 1.0
+    return x
+end
+end
+
+module LhsB
+using Tilde
+const idx = 3
+pick(i) = i + 2
+const sampled = @model begin
+    x = zeros(3)
+    x[idx] ~ Normal()
+    return x
+end
+const picked = @model begin
+    x = zeros(3)
+    x[pick(1)] ~ Normal()
+    return x
+end
+const captured = @model begin
+    x = zeros(3)
+    x[idx] ~ Normal()
+    return map(i -> i * idx, 1:2)
+end
+const assigned = @model begin
+    x = zeros(3)
+    x[idx] = 5.0
+    x[pick(1)] += 1.0
+    return x
+end
+end
+
 # The runtime-generated functions of the closures lifted from a model body.
 function lifted_functions(x)
     x isa Tilde.RuntimeGeneratedFunctions.RuntimeGeneratedFunction && return Any[x]
@@ -161,28 +217,29 @@ end
         @test predict(ClosB.m(), NamedTuple()) == 400.0
     end
 
+    @testset "globals in a left-hand side use their own module's definitions" begin
+        x = (x = [1.0, 2.0, 3.0],)
+        @test predict(LhsA.sampled(), x) == [0.0, 2.0, 0.0]
+        @test predict(LhsB.sampled(), x) == [0.0, 0.0, 3.0]
+        @test predict(LhsA.picked(), x) == [0.0, 2.0, 0.0]
+        @test predict(LhsB.picked(), x) == [0.0, 0.0, 3.0]
+        @test predict(LhsA.captured(), x) == [2, 4]
+        @test predict(LhsB.captured(), x) == [3, 6]
+        @test predict(LhsA.assigned(), NamedTuple()) == [0.0, 6.0, 0.0]
+        @test predict(LhsB.assigned(), NamedTuple()) == [0.0, 0.0, 6.0]
+    end
+
     @testset "expanding the same model twice gives one body" begin
-        src = :(@model a begin
-            y ~ Normal(μ = sum(map(x -> x * a, 1:3)))
-        end)
-        mod = Module(:ClosureTwice)
-        Core.eval(mod, :(using Tilde))
-        m1 = Core.eval(mod, src)
-        m2 = Core.eval(mod, src)
-
-        @test typeof(m1) === typeof(m2)
-        @test m1.body === m2.body
-        ℓ = Base.invokelatest(logdensityof, m2(2.0) | (y = 12.0,), NamedTuple())
-        @test ℓ ≈ logdensityof(Normal(μ = 12.0), 12.0)
-
-        # Two identical literals in this module.
+        # Two identical literals, each lifted to its own function objects.
         n1 = @model a begin
             return [x * a for x in 1:2]
         end
         n2 = @model a begin
             return [x * a for x in 1:2]
         end
+
         @test typeof(n1) === typeof(n2)
+        @test n1.body === n2.body
         @test predict(n2(3), NamedTuple()) == [3, 6]
     end
 

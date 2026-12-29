@@ -191,39 +191,92 @@ function setreturn(ast, expr)
     return ast
 end
 
-function detilde(ast)
-    q = MLStyle.@match ast begin
-        :($x ~ $rhs)        => :($x = __SAMPLE__($rhs))
-        Expr(head, args...) => Expr(head, map(detilde, args)...)
-        x                   => x
+# Before scope resolution, `detilde` rewrites `~` statements and indexed
+# assignments, and after it `retilde` restores them:
+#
+#     x ~ d          =>  x = __SAMPLE__(d)
+#     x[i] ~ d       =>  x = __SAMPLE__(d, x[i])
+#     (x, lens) ~ d  =>  x = __SAMPLE__(d, (x, lens))
+#     x[i] = v       =>  __ASSIGN__(:(=), x[i], v)      (and `x[i] += v` etc.)
+#
+# JuliaVariables takes every name in an assignment's target to be a local that
+# the assignment binds. In `x[i] = v` that would make `i` local, and a global `i`
+# would then never be qualified with the model's module. In the rewritten forms
+# only the variable that the statement rebinds is a target, and the names that
+# select a part of it are read.
+detilde(x) = x
+
+function detilde(ast::Expr)
+    q = if ast.head === :call && length(ast.args) == 3 && ast.args[1] === :~
+        detilde_sample(detilde(ast.args[2]), detilde(ast.args[3]))
+    elseif ast.head in ASSIGNMENT_HEADS && length(ast.args) == 2 && is_indexed(ast.args[1])
+        Expr(:call, :__ASSIGN__, QuoteNode(ast.head), map(detilde, ast.args)...)
+    else
+        Expr(ast.head, map(detilde, ast.args)...)
     end
 
     MacroTools.flatten(q)
 end
 
-retilde(s::Symbol) = s
-retilde(s::Number) = s
-
-function retilde(v::JuliaVariables.Var)
-    ifelse(v.name == :__SAMPLE__, :__SAMPLE__, v)
+function detilde_sample(lhs, rhs)
+    x = sampled_variable(lhs)
+    x === lhs && return :($x = __SAMPLE__($rhs))
+    # Not a form `@model` knows; treat it as before.
+    x === nothing && return :($lhs = __SAMPLE__($rhs))
+    return :($x = __SAMPLE__($rhs, $lhs))
 end
 
-function retilde(ast)
-    MLStyle.@match ast begin
-        :($x = $v($rhs))    => begin
-            rx = retilde(x)
-            rv = retilde(v)
-            rrhs = retilde(rhs)
-            if rv == :__SAMPLE__
-                return :($rx ~ $rrhs)
-            else
-                return :($rx = $rv($rrhs))
-            end
-        end
-        Expr(head, args...) => Expr(head, map(retilde, args)...)
-        x                   => x
+const ASSIGNMENT_HEADS = (
+    :(=),
+    :(+=),
+    :(-=),
+    :(*=),
+    :(/=),
+    :(//=),
+    :(\=),
+    :(^=),
+    :(%=),
+    :(÷=),
+    :(&=),
+    :(|=),
+    :(⊻=),
+    :(<<=),
+    :(>>=),
+    :(>>>=),
+)
+
+is_indexed(lhs) = Meta.isexpr(lhs, :ref) || Meta.isexpr(lhs, :.)
+
+# The variable that `lhs ~ d` rebinds: `x` for `x`, `x[i]`, `x.a`, or an
+# opticized `(x, lens)`.
+sampled_variable(x::Symbol) = x
+sampled_variable(_) = nothing
+
+function sampled_variable(lhs::Expr)
+    is_indexed(lhs) && return sampled_variable(lhs.args[1])
+    Meta.isexpr(lhs, :tuple, 2) && return sampled_variable(lhs.args[1])
+    return nothing
+end
+
+retilde(x) = x
+
+function retilde(ast::Expr)
+    if ast.head === :(=) && length(ast.args) == 2 && is_marker_call(ast.args[2], :__SAMPLE__)
+        call = ast.args[2]
+        lhs = length(call.args) == 3 ? call.args[3] : ast.args[1]
+        return Expr(:call, :~, retilde(lhs), retilde(call.args[2]))
+    elseif is_marker_call(ast, :__ASSIGN__)
+        head, lhs, rhs = ast.args[2:4]
+        return Expr(head.value, retilde(lhs), retilde(rhs))
     end
+    return Expr(ast.head, map(retilde, ast.args)...)
 end
+
+is_marker_call(ex, name) = Meta.isexpr(ex, :call) && marker_name(ex.args[1]) === name
+
+marker_name(v::JuliaVariables.Var) = v.name
+marker_name(s::Symbol) = s
+marker_name(_) = nothing
 
 asfun(m::AbstractModel) = :(($(arguments(m)...),) -> $(Tilde.body(m)))
 
