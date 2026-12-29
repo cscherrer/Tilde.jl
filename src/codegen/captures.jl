@@ -51,12 +51,12 @@ is_opt_out(x) =
     @allow_boxed_captures closure
 
 In a `@model` body, let `closure` capture variables that are assigned after it
-is created, as a Julia closure does. Each such variable is kept in a `Ref`
-throughout its scope, so the closure and the rest of the body share it. Its
-first assignment creates the `Ref`, which keeps the type of that first value,
-and the closure is slower than one that captures values. A variable assigned by
-`~` cannot be kept in a `Ref`, so marking a closure that needs one is an
-`ArgumentError`.
+is created, as a Julia closure does. Each such variable is kept in a
+`Base.RefValue{Any}` throughout its scope, so the closure and the rest of the
+body share it, and, as in Julia's `Core.Box`, it may change type. Reading it is
+type-unstable, so this is slower than a closure that captures values. A
+variable assigned by `~` cannot be kept in a `Ref`, so marking a closure that
+needs one is an `ArgumentError`.
 
 `closure` is `args -> body`, `function (args) … end`, or a call with a `do`
 block. Outside a model, `@allow_boxed_captures` returns the closure unchanged.
@@ -133,11 +133,21 @@ struct CaptureSites
     closures::Vector{ClosureSite}
     assignments::Vector{AssignmentSite}
     models::Vector{NestedModelSite}
+    gotos::Vector{Expr}
 end
 
+# Throws an `ArgumentError` for the control flow that the rule cannot follow:
+# `for outer`, and `@goto` in a body with closures that capture local variables.
 function capture_sites(solved::Expr)
-    found = CaptureSites(ClosureSite[], AssignmentSite[], NestedModelSite[])
+    found = CaptureSites(ClosureSite[], AssignmentSite[], NestedModelSite[], Expr[])
     collect_sites!(found, solved, Expr[], Int[], Expr[])
+    if !isempty(found.gotos) && any(c -> !isempty(c.captured), found.closures)
+        throw(
+            ArgumentError(
+                "`@goto` is not supported in a model body with closures (lambdas, `do` blocks, local functions, comprehensions or generators) that capture local variables, because the capture check cannot follow its jumps. Write the loop with `for` or `while` instead.",
+            ),
+        )
+    end
     return found
 end
 
@@ -148,6 +158,8 @@ function collect_sites!(found::CaptureSites, x, nodes, path, scopes)
         push!(found.models, NestedModelSite(x, unique!(in_scope)))
     end
     x isa Expr || return
+    x.head === :outer && throw(outer_loop_error(x.args[1]))
+    x.head === :symbolicgoto && push!(found.gotos, x)
     if is_lambda(x)
         opted_out = !isempty(nodes) && is_opt_out(nodes[end])
         push!(found.closures, ClosureSite(Site(copy(nodes), copy(path)), captured_bindings(x, scopes), opted_out))
@@ -167,6 +179,15 @@ function collect_sites!(found::CaptureSites, x, nodes, path, scopes)
     pop!(nodes)
     scoped && pop!(scopes)
     return
+end
+
+# JuliaVariables takes the variable of `for outer v in …` to be a new local of
+# the loop, so the rule would miss that the loop assigns the outer `v`.
+function outer_loop_error(v)
+    name = v isa Var ? v.name : v
+    return ArgumentError(
+        "`for outer $name in …` is not supported in a model body, because the capture check cannot see that the loop assigns the outer `$name`. Use a plain `for` loop instead: give `last_$name` a value before the loop, and assign `last_$name = $name` in the loop body.",
+    )
 end
 
 # The same test as `lift`'s: the lambdas that `lift_closures` lifts.
@@ -227,7 +248,7 @@ struct Reassignment
     closure::ClosureSite
     assignment::AssignmentSite
     inside::Bool   # in the closure's body
-    later::Bool    # textually later than the closure's creation, or inside it
+    later::Bool    # in the closure's body, a later statement, or the same statement
     in_loop::Bool  # in a loop that also creates the closure, inside the variable's scope
 end
 
@@ -243,10 +264,13 @@ function reassignments(found::CaptureSites)
     return found_reassignments
 end
 
-# Whether the assignment `a` can run after the closure `c` is created: it is
-# textually later in an expression that holds both (but not in another branch
-# of the same `if`), or in the closure's body, or `c` is in the value that `a`
-# assigns, or both are in a loop inside the variable's scope, which runs `a`
+# Whether the assignment `a` can run after the closure `c` is created: it is in
+# the closure's body, or `c` is in the value that `a` assigns, or `a` is in a
+# later statement of a block that holds both, or both are in one statement,
+# whose evaluation order need not be its textual order (keyword arguments run
+# after positional ones, and the array of an indexed assignment after the
+# value), unless they are in different branches of an `if`, or `a` is in its
+# condition. Or both are in a loop inside the variable's scope, which runs `a`
 # again on its next iteration.
 function reassignment(c::ClosureSite, a::AssignmentSite)
     pc, pa = c.site.path, a.site.path
@@ -263,8 +287,13 @@ function reassignment(c::ClosureSite, a::AssignmentSite)
         true
     else
         holder = c.site.nodes[k+1]
-        ic, ia = pc[k+1], pa[k+1]
-        ia > ic && !(holder.head in (:if, :elseif) && ic > 1)
+        if holder.head === :block
+            pa[k+1] > pc[k+1]
+        elseif holder.head in (:if, :elseif)
+            pc[k+1] == 1
+        else
+            true
+        end
     end
     common = c.site.nodes[1:min(k + 1, length(pc))]
     in_loop = any(n -> n.head in (:for, :while), common[scope_depth(c.site, a.binding)+1:end])
@@ -277,30 +306,43 @@ end
 
 Throw a [`BoxedCaptureError`](@ref) if a closure in the scope-solved model body
 `solved` (see [`solve_model_body`](@ref)) captures a variable that can be
-assigned after the closure is created: textually later in an expression that
-holds the closure (but not in another branch of the same `if`), in the
-closure's body, or anywhere in a loop that creates the closure and is inside
-the variable's scope. Assignments by `~` count. Also throw one if a nested
-`@model` literal uses a local variable of the enclosing body, which the nested
-model would read as a global.
+assigned after the closure is created: in a later statement of a block that
+holds the closure, in the same statement (except in another branch of an `if`,
+or in its condition), in the closure's body, or anywhere in a loop that
+creates the closure and is inside the variable's scope. Assignments by `~`
+count. Also throw one if a nested `@model` literal uses a local variable of the
+enclosing body, which the nested model would read as a global.
+
+Throws an `ArgumentError` for `for outer`, and for `@goto` in a body with
+closures that capture local variables, whose effects the check cannot follow.
 """
 function check_captures(solved::Expr)
     found = capture_sites(solved)
     found_reassignments = reassignments(found)
-    if !isempty(found_reassignments)
-        by_tilde = filter(r -> assigned_by_tilde(found, binding(r)), found_reassignments)
-        if !isempty(by_tilde)
-            vars = binding_names(by_tilde)
-            throw(BoxedCaptureError(vars, tilde_reassignment_detail(vars, by_tilde)))
-        end
-        vars = binding_names(found_reassignments)
-        throw(BoxedCaptureError(vars, reassignment_detail(vars, found_reassignments)))
-    end
+    isempty(found_reassignments) || throw(reassignment_error(found, found_reassignments))
     for site in found.models
         vars = intersect(free_globals(site.model), site.in_scope)
         isempty(vars) || throw(BoxedCaptureError(vars, nested_model_detail(vars)))
     end
     return nothing
+end
+
+# One error, for the reassignments of one kind: by `~` first; then plain ones of
+# variables that `~` also assigns, which `@allow_boxed_captures` cannot keep in
+# a `Ref`; then the rest.
+function reassignment_error(found::CaptureSites, rs)
+    by_tilde = filter(r -> r.assignment.by_tilde, rs)
+    if !isempty(by_tilde)
+        vars = binding_names(by_tilde)
+        return BoxedCaptureError(vars, tilde_reassignment_detail(vars, by_tilde))
+    end
+    sampled = filter(r -> assigned_by_tilde(found, binding(r)), rs)
+    if !isempty(sampled)
+        vars = binding_names(sampled)
+        return BoxedCaptureError(vars, reassignment_detail(vars, sampled; opt_out = false))
+    end
+    vars = binding_names(rs)
+    return BoxedCaptureError(vars, reassignment_detail(vars, rs; opt_out = true))
 end
 
 assigned_by_tilde(found::CaptureSites, b::Binding) =
@@ -327,7 +369,9 @@ code_list(vars) = join(("`$v`" for v in vars), ", ", " and ")
 
 const CAPTURE_CONSEQUENCE = "Lambdas, `do` blocks, local functions, comprehensions and generators in a model capture the values of variables when they are created, so the closure would not see the new value, while a Julia closure would: the model would silently compute something else."
 
-function reassignment_detail(vars, rs)
+# `opt_out`: whether `@allow_boxed_captures` can keep the variables in a `Ref`,
+# which it cannot for a variable that `~` assigns.
+function reassignment_detail(vars, rs; opt_out::Bool)
     listed = code_list(vars)
     if length(vars) == 1
         when = if any(r -> r.inside, rs)
@@ -337,9 +381,17 @@ function reassignment_detail(vars, rs)
         else
             "in a later iteration of the loop that creates the closure"
         end
-        return "$listed is captured by a closure in this model and assigned $when. $CAPTURE_CONSEQUENCE To fix this, assign $listed only before the closure is created (give a later value a new name), or, if the closure must see every assignment, write it as `@allow_boxed_captures(closure)`, which keeps $listed in a `Ref` (slower)."
+        fix = "assign $listed only before the closure is created (give a later value a new name)"
+        return "$listed is captured by a closure in this model and assigned $when. $CAPTURE_CONSEQUENCE To fix this, " *
+               (opt_out ?
+                "$fix, or, if the closure must see every assignment, write it as `@allow_boxed_captures(closure)`, which keeps $listed in an untyped `Ref`, like Julia's `Core.Box` (slower)." :
+                "$fix. `@allow_boxed_captures` cannot be used for $listed, because it is also assigned by `~`.")
     end
-    return "$listed are captured by closures in this model and assigned after the closures are created. $CAPTURE_CONSEQUENCE To fix this, assign them only before the closures are created (give later values new names), or, if a closure must see every assignment, write it as `@allow_boxed_captures(closure)`, which keeps the variables it captures in `Ref`s (slower)."
+    fix = "assign them only before the closures are created (give later values new names)"
+    return "$listed are captured by closures in this model and assigned after the closures are created. $CAPTURE_CONSEQUENCE To fix this, " *
+           (opt_out ?
+            "$fix, or, if a closure must see every assignment, write it as `@allow_boxed_captures(closure)`, which keeps the variables it captures in untyped `Ref`s, like Julia's `Core.Box` (slower)." :
+            "$fix. `@allow_boxed_captures` cannot be used for $listed, because they are also assigned by `~`.")
 end
 
 function tilde_reassignment_detail(vars, rs)
@@ -378,12 +430,13 @@ end
 
 Apply each [`@allow_boxed_captures`](@ref) in the scope-solved model body
 `solved`, and remove the markers. Each variable that a marked closure captures,
-and that can be assigned after the closure is created, is kept in a `Ref`
-throughout its scope: its first assignment `v = x` becomes `v = Ref(x)`, other
-assignments become `v[] = …`, and reads become `v[]`. Throws an
-`ArgumentError` for a variable assigned by `~`, and for one whose first
-assignment is not a plain `v = x` that runs once, at the top level of its
-scope.
+and that can be assigned after the closure is created, is kept in a
+`Base.RefValue{Any}` throughout its scope, which may change type as Julia's
+`Core.Box` does: its first assignment `v = x` becomes
+`v = Base.RefValue{Any}(x)`, other assignments become `v[] = …`, and reads
+become `v[]`. Throws an `ArgumentError` for a variable assigned by `~`, and for
+one whose first assignment is not a plain `v = x` that runs once, at the top
+level of its scope.
 """
 function box_allowed_captures(solved::Expr)
     found = capture_sites(solved)
@@ -423,18 +476,31 @@ function ref_init(found::CaptureSites, b::Binding)
     return init
 end
 
+function is_boxed(v::Var, boxed, scopes)
+    v.is_global && return false
+    b = binding(v.name, scopes)
+    return b !== nothing && any(y -> y === b, boxed)
+end
+
 function box_variables(x, boxed, inits, scopes)
-    if x isa Var
-        b = x.is_global ? nothing : binding(x.name, scopes)
-        return b !== nothing && any(y -> y === b, boxed) ? Expr(:ref, x) : x
-    end
+    x isa Var && return is_boxed(x, boxed, scopes) ? Expr(:ref, x) : x
     x isa Expr || return x
     if any(init -> init === x, inits)
         value = box_variables(x.args[2], boxed, inits, scopes)
-        return Expr(:(=), x.args[1], Expr(:call, GlobalRef(Base, :Ref), value))
+        return Expr(:(=), x.args[1], Expr(:call, Base.RefValue{Any}, value))
     end
     # A declaration `local v` names the variable without reading it.
     x.head === :local && return Expr(:local, map(a -> a isa Var ? a : box_variables(a, boxed, inits, scopes), x.args)...)
+    # In `(; v)` and `f(; v)`, `v` is also the name of the field or keyword.
+    if x.head === :parameters
+        return Expr(
+            :parameters,
+            map(x.args) do a
+                a isa Var && is_boxed(a, boxed, scopes) ? Expr(:kw, a.name, Expr(:ref, a)) :
+                box_variables(a, boxed, inits, scopes)
+            end...,
+        )
+    end
     scoped = x.head === :scoped
     scoped && push!(scopes, x)
     args = map(a -> box_variables(a, boxed, inits, scopes), x.args)
