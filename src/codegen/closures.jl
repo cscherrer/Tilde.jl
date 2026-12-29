@@ -26,8 +26,18 @@ function new_lifted_function(mod::Module, fexpr::Expr)
     return RuntimeGeneratedFunctions.drop_expr(f)
 end
 
+struct _LiftedClosureSpec
+    params::Vector{BindingId}
+    capture_ids::Vector{BindingId}
+    arg_types::Vector{JNode}
+    body_jnode::JNode
+    rgf::RuntimeGeneratedFunctions.RuntimeGeneratedFunction
+end
+
 # Lift `[method fn_id sig [lambda lb args sparams body]]` into a `JNode`
-# `[call (value Closure) (value rgf) [call core.tuple cap_nodes...]]`.
+# `[:lifted_closure spec cap_nodes...]` that preserves the transparent lowered
+# lambda body for `L1Lambda` / P3 symbolic lowering while rendering as
+# `Closure(rgf, (caps...,))` in `m.body` and residual Level-3 codegen.
 function _lift_method_jnode(method_node::JNode, ls::LoweredSyntax)::JNode
     fn_id = method_node.children[1].val::BindingId
     fn_bm = ls.bindings[fn_id]
@@ -54,30 +64,41 @@ function _lift_method_jnode(method_node::JNode, ls::LoweredSyntax)::JNode
 
     raw_args = lifted_lam.children[2].children
     lam_arg_nodes = @view raw_args[2:end]
-    lam_arg_ids = BindingId[c.val::BindingId for c in lam_arg_nodes if c.head === :bindingid]
-
-    priority = BindingId[caps..., lam_arg_ids...]
-    sym_map = allocate_local_symbols(lifted_lam, ls.bindings, priority)
-
-    arg_syms = Any[]
+    param_ids = BindingId[]
+    next_bid = isempty(ls.bindings) ? 1 : (maximum(b.id for b in keys(ls.bindings)) + 1)
     for (idx, c) in enumerate(lam_arg_nodes)
         if c.head === :bindingid
-            push!(arg_syms, sym_map[c.val::BindingId])
+            push!(param_ids, c.val::BindingId)
         else
-            push!(arg_syms, Symbol("_unused_", idx))
+            ubid = BindingId(next_bid)
+            next_bid += 1
+            uname = Symbol("_unused_", idx)
+            ls.bindings[ubid] = BindingMeta(
+                ubid, uname, :argument, nothing, false, 0, false, true, false, false, true,
+            )
+            push!(param_ids, ubid)
         end
     end
 
+    priority = BindingId[caps..., param_ids...]
+    sym_map = allocate_local_symbols(lifted_lam, ls.bindings, priority)
+    arg_syms = Any[sym_map[pid] for pid in param_ids]
+
     # Argument type assertions from `sig_node = [call core.svec [function_type #fn] T1 T2 ...]`
     setup = Any[]
+    arg_type_nodes = JNode[]
     if sig_node.head === :call && length(sig_node.children) >= 2 + length(lam_arg_nodes)
+        has_non_any = false
         for (idx, asym) in enumerate(arg_syms)
             tnode = sig_node.children[2 + idx]
+            push!(arg_type_nodes, tnode)
             if !is_core(tnode, :Any)
+                has_non_any = true
                 tex = jnode_to_expr(tnode, ls.bindings, sym_map)
                 push!(setup, :($asym = $asym::$tex))
             end
         end
+        has_non_any || empty!(arg_type_nodes)
     end
 
     body_ex = _jblock_to_expr(lifted_body, ls.bindings, sym_map, LoopLabels(); value_pos = true)
@@ -92,22 +113,8 @@ function _lift_method_jnode(method_node::JNode, ls::LoweredSyntax)::JNode
     rgf = lifted_function(ls.mod, fexpr)
 
     cap_jnodes = JNode[JNode(:bindingid, c, JNode[], method_node.src) for c in caps]
-    tup_jnode = JNode(
-        :call,
-        nothing,
-        JNode[JNode(:core, :tuple, JNode[], method_node.src), cap_jnodes...],
-        method_node.src,
-    )
-    return JNode(
-        :call,
-        nothing,
-        JNode[
-            JNode(:value, Closure, JNode[], method_node.src),
-            JNode(:value, rgf, JNode[], method_node.src),
-            tup_jnode,
-        ],
-        method_node.src,
-    )
+    spec = _LiftedClosureSpec(param_ids, copy(caps), arg_type_nodes, lifted_body, rgf)
+    return JNode(:lifted_closure, spec, cap_jnodes, method_node.src)
 end
 
 function _extract_single_method(md_node::JNode)

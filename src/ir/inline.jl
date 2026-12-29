@@ -131,8 +131,14 @@ function _remap_l1_expr(ex::L1Expr, remap::Dict{BindingId,BindingId})::L1Expr
             Pair{Symbol,L1Expr}[k => _remap_l1_expr(v, remap) for (k, v) in ex.kwargs],
             L1Expr[_remap_l1_expr(a, remap) for a in ex.args],
         )
-    elseif ex isa L1Closure
-        return L1Closure(ex.rgf, L1Expr[_remap_l1_expr(c, remap) for c in ex.captures])
+    elseif ex isa L1Lambda
+        return L1Lambda(
+            BindingId[get(remap, p, p) for p in ex.params],
+            BindingId[get(remap, cid, cid) for cid in ex.capture_ids],
+            L1Expr[_remap_l1_expr(c, remap) for c in ex.captures],
+            _remap_l1_expr(ex.body, remap),
+            ex.fallback_rgf,
+        )
     elseif ex isa L1ShortCircuit
         return L1ShortCircuit(ex.op, _remap_l1_expr(ex.lhs, remap), _remap_l1_expr(ex.rhs, remap))
     elseif ex isa L1BlockExpr

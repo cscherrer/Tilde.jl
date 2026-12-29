@@ -87,9 +87,12 @@ struct L1Measure <: L1Expr
     args::Vector{L1Expr}
 end
 
-struct L1Closure <: L1Expr
-    rgf::RuntimeGeneratedFunctions.RuntimeGeneratedFunction
+struct L1Lambda <: L1Expr
+    params::Vector{BindingId}
+    capture_ids::Vector{BindingId}
     captures::Vector{L1Expr}
+    body::L1Expr
+    fallback_rgf::RuntimeGeneratedFunctions.RuntimeGeneratedFunction
 end
 
 struct L1ShortCircuit <: L1Expr
@@ -115,7 +118,10 @@ Base.:(==)(a::L1Call, b::L1Call) = a.fn == b.fn && a.args == b.args
 Base.:(==)(a::L1KwCall, b::L1KwCall) = a.fn == b.fn && a.kwargs == b.kwargs && a.args == b.args
 Base.:(==)(a::L1Measure, b::L1Measure) =
     a.head === b.head && a.fn == b.fn && a.kwargs == b.kwargs && a.args == b.args
-Base.:(==)(a::L1Closure, b::L1Closure) = same_body(a.rgf, b.rgf) && a.captures == b.captures
+Base.:(==)(a::L1Lambda, b::L1Lambda) =
+    a.params == b.params && a.capture_ids == b.capture_ids &&
+    a.captures == b.captures && a.body == b.body &&
+    same_body(a.fallback_rgf, b.fallback_rgf)
 Base.:(==)(a::L1ShortCircuit, b::L1ShortCircuit) = a.op === b.op && a.lhs == b.lhs && a.rhs == b.rhs
 Base.:(==)(a::L1Block, b::L1Block) = a.stmts == b.stmts
 Base.:(==)(a::L1BlockExpr, b::L1BlockExpr) = a.block == b.block && a.result == b.result
@@ -249,6 +255,9 @@ function build_l1_model(lifted_ls::LoweredSyntax)::L1Model
             foreach(scan_expr!, e.args)
         elseif e isa L1Tuple
             foreach(scan_expr!, e.args)
+        elseif e isa L1Lambda
+            foreach(scan_expr!, e.captures)
+            scan_expr!(e.body)
         elseif e isa L1ShortCircuit
             scan_expr!(e.lhs)
             scan_expr!(e.rhs)
@@ -707,15 +716,27 @@ function _jnode_to_l1_expr(node::JNode, bctx::_L1BuildCtx)::L1Expr
         return isempty(cs) ? L1Lit(nothing) : _jnode_to_l1_expr(cs[1], bctx)
     elseif h in (:(&&), :(||)) && length(cs) == 2
         return L1ShortCircuit(h, _jnode_to_l1_expr(cs[1], bctx), _jnode_to_l1_expr(cs[2], bctx))
+    elseif h === :lifted_closure
+        spec = node.val::_LiftedClosureSpec
+        caps = L1Expr[_jnode_to_l1_expr(c, bctx) for c in cs]
+        inner_bctx = _L1BuildCtx(bctx.bindings, nothing, nothing)
+        body_l1 = _strip_tail_l1_return(_jnode_to_l1_expr(spec.body_jnode, inner_bctx))
+        if !isempty(spec.arg_types)
+            setup_stmts = L1Stmt[]
+            for (pid, tnode) in zip(spec.params, spec.arg_types)
+                if !is_core(tnode, :Any)
+                    tex = _jnode_to_l1_expr(tnode, inner_bctx)
+                    assert_ex = L1Call(L1Global(GlobalRef(Core, :typeassert)), L1Expr[L1Var(pid), tex])
+                    push!(setup_stmts, L1Assign(pid, assert_ex, node.src))
+                end
+            end
+            if !isempty(setup_stmts)
+                body_l1 = L1BlockExpr(L1Block(setup_stmts), body_l1)
+            end
+        end
+        return L1Lambda(copy(spec.params), copy(spec.capture_ids), caps, body_l1, spec.rgf)
     elseif h === :call
-        # Lifted `Tilde.Closure(rgf, (cap1, cap2, ...))`
-        if length(cs) == 3 && is_val(cs[1], Closure) &&
-           cs[2].head === :value && cs[2].val isa RuntimeGeneratedFunctions.RuntimeGeneratedFunction &&
-           cs[3].head === :call && !isempty(cs[3].children) && is_core(cs[3].children[1], :tuple)
-            rgf = cs[2].val::RuntimeGeneratedFunctions.RuntimeGeneratedFunction
-            caps = L1Expr[_jnode_to_l1_expr(c, bctx) for c in @view cs[3].children[2:end]]
-            return L1Closure(rgf, caps)
-        elseif !isempty(cs) && is_core(cs[1], :tuple)
+        if !isempty(cs) && is_core(cs[1], :tuple)
             return L1Tuple(L1Expr[_jnode_to_l1_expr(c, bctx) for c in @view cs[2:end]])
         end
         return L1Call(_jnode_to_l1_expr(cs[1], bctx), L1Expr[_jnode_to_l1_expr(c, bctx) for c in @view cs[2:end]])
@@ -768,6 +789,16 @@ function _jnode_to_l1_expr(node::JNode, bctx::_L1BuildCtx)::L1Expr
     return L1BlockExpr(L1Block(stmts), L1Lit(nothing))
 end
 
+function _strip_tail_l1_return(ex::L1Expr)::L1Expr
+    if ex isa L1BlockExpr && !isempty(ex.block.stmts) &&
+       ex.block.stmts[end] isa L1Return && ex.result == L1Lit(nothing)
+        ret_val = (ex.block.stmts[end]::L1Return).val
+        prefix = ex.block.stmts[1:(end - 1)]
+        return isempty(prefix) ? ret_val : L1BlockExpr(L1Block(prefix), ret_val)
+    end
+    return ex
+end
+
 _is_stmt_only_jnode(n::JNode) =
     n.head in (:symbolicblock, :_while, :_do_while, :return, :break, :decl, :inbounds, :inbounds_pop) ||
     match_site_assign(n) !== nothing
@@ -799,7 +830,7 @@ function _collect_free_bindings_expr!(out::Set{BindingId}, ex::L1Expr)
             _collect_free_bindings_expr!(out, v)
         end
         foreach(a -> _collect_free_bindings_expr!(out, a), ex.args)
-    elseif ex isa L1Closure
+    elseif ex isa L1Lambda
         foreach(c -> _collect_free_bindings_expr!(out, c), ex.captures)
     elseif ex isa L1ShortCircuit
         _collect_free_bindings_expr!(out, ex.lhs)
@@ -900,7 +931,7 @@ TI.head(::L1Tuple) = :tuple
 TI.head(::L1Call) = :call
 TI.head(::L1KwCall) = :kwcall
 TI.head(e::L1Measure) = Symbol(:measure_, e.head)
-TI.head(::L1Closure) = :closure
+TI.head(::L1Lambda) = :lambda
 TI.head(e::L1ShortCircuit) = e.op
 TI.head(::L1BlockExpr) = :block_expr
 TI.head(::L1Block) = :block
@@ -934,7 +965,7 @@ end
 TI.children(e::L1Tuple) = e.args
 TI.children(e::L1Call) = L1Expr[e.fn, e.args...]
 TI.children(e::Union{L1KwCall,L1Measure}) = Any[e.fn, Any[k => v for (k, v) in e.kwargs]..., e.args...]
-TI.children(e::L1Closure) = Any[e.rgf, e.captures...]
+TI.children(e::L1Lambda) = Any[e.body, e.captures...]
 TI.children(e::L1ShortCircuit) = L1Expr[e.lhs, e.rhs]
 TI.children(e::L1BlockExpr) = Any[e.block, e.result]
 TI.children(b::L1Block) = b.stmts
@@ -954,6 +985,7 @@ TI.children(s::L1ExprStmt) = Any[s.expr]
 TI.metadata(s::L1Stmt) = s.src
 TI.metadata(s::L1For) = (src = s.src, inbounds = s.inbounds)
 TI.metadata(e::L1Measure) = e.head
+TI.metadata(e::L1Lambda) = (params = e.params, capture_ids = e.capture_ids, fallback_rgf = e.fallback_rgf)
 
 _default_src(md) = md isa SourceRef ? md : SourceRef(:unknown, 0)
 
@@ -991,8 +1023,8 @@ function TI.maketerm(::Type{<:L1Measure}, hd, ch, md)
     end
     return L1Measure(mhead, fn, kws, pos)
 end
-TI.maketerm(::Type{<:L1Closure}, _, ch, _) =
-    L1Closure(ch[1]::RuntimeGeneratedFunctions.RuntimeGeneratedFunction, L1Expr[c for c in @view ch[2:end]])
+TI.maketerm(::Type{<:L1Lambda}, _, ch, md) =
+    L1Lambda(md.params, md.capture_ids, L1Expr[c for c in @view ch[2:end]], ch[1]::L1Expr, md.fallback_rgf)
 TI.maketerm(::Type{<:L1ShortCircuit}, hd, ch, _) = L1ShortCircuit(hd::Symbol, ch[1]::L1Expr, ch[2]::L1Expr)
 TI.maketerm(::Type{<:L1BlockExpr}, _, ch, _) = L1BlockExpr(ch[1]::L1Block, ch[2]::L1Expr)
 TI.maketerm(::Type{<:L1Block}, _, ch, _) = L1Block(L1Stmt[c for c in ch])
