@@ -1,5 +1,5 @@
 using MeasureBase: GenContext, get_rng, ConstantRNG, rand_impl
-using MeasureBase: PowerMeasure, pwr_base, pwr_size, asnonstatic
+using MeasureBase: PowerMeasure, pwr_base, pwr_size, asnonstatic, SizeLike
 
 # `ctx` carries the RNG and the precision
 struct RandConfig{C<:GenContext} <: AbstractConfig
@@ -29,7 +29,8 @@ the return value instead of a point in the latent space.
 As for any measure, a batch of `N` draws is `rand(mc^N)`, and `rand(mc, N)`
 throws. The batch is a `NamedTuple` of batches: a scalar variable gives a
 `Vector` of length `N`, and an array variable of size `s` an array of size
-`(s..., N)`.
+`(s..., N)`. An array variable whose size differs between draws gives a
+`Vector` of arrays.
 """
 @inline function MeasureBase.rand_impl(ctx::GenContext, mc::ModelClosure)
     _draw_latents(ctx, mc)
@@ -54,14 +55,20 @@ function MeasureBase.rand_impl(ctx::GenContext, μ::PowerMeasure{<:ModelClosure}
     MeasureBase.batched_rand_impl(ctx, pwr_base(μ), asnonstatic(pwr_size(μ)))
 end
 
-function MeasureBase.batched_rand_impl(ctx::GenContext, mc::ModelClosure, sz::Dims)
-    _stack_draws(map(_ -> rand_impl(ctx, mc), CartesianIndices(sz)))
+function MeasureBase.batched_rand_impl(ctx::GenContext, mc::ModelClosure, sz::SizeLike)
+    _stack_draws(map(_ -> rand_impl(ctx, mc), CartesianIndices(asnonstatic(sz))))
+end
+
+# An empty batch size means a single variate
+function MeasureBase.batched_rand_impl(ctx::GenContext, mc::ModelClosure, ::Tuple{})
+    rand_impl(ctx, mc)
 end
 
 # An array of variates as one batch: a `NamedTuple` of batches, with array
-# variates of size `s` giving an array of size `(s..., sz...)`
+# variates of size `s` giving an array of size `(s..., sz...)`. Array variates
+# of differing sizes have no flat form and stay an array of variates.
 _stack_draws(xs::AbstractArray) = xs
-_stack_draws(xs::AbstractArray{<:AbstractArray}) = stack(xs)
+_stack_draws(xs::AbstractArray{<:AbstractArray}) = allequal(size, xs) ? stack(xs) : xs
 function _stack_draws(xs::AbstractArray{<:NamedTuple{K}}) where {K}
     NamedTuple{K}(map(k -> _stack_draws(map(x -> x[k], xs)), K))
 end

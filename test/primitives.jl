@@ -1,4 +1,5 @@
 # Tilde's primitives on MeasureBase 0.15's extension points.
+using MeasureBase: MeasureBase
 using StableRNGs
 
 @testset "Primitives" begin
@@ -76,6 +77,39 @@ using StableRNGs
 
         # As for any MeasureBase measure
         @test_throws ArgumentError rand(m(), 5)
+    end
+
+    @testset "batches with array sites of random size" begin
+        rag = @model begin
+            n ~ Poisson(3.0)
+            x ~ Normal()^(n + 1)
+        end
+        r = rand(StableRNG(1), rag()^4)
+        @test r.n isa Vector
+        @test length(r.x) == 4
+        @test all(x -> x isa Vector{Float64}, r.x)
+        @test length.(r.x) == r.n .+ 1
+        @test !allequal(length, r.x)
+    end
+
+    @testset "batched_rand_impl sizes" begin
+        m2 = @model begin
+            z ~ Normal()^3
+            p ~ Uniform()
+        end
+        ctx() = MeasureBase.GenContext{Float64}(StableRNG(1))
+
+        # An empty size is a single variate
+        one = MeasureBase.batched_rand_impl(ctx(), m2(), ())
+        @test one == MeasureBase.rand_impl(ctx(), m2())
+        @test one.z isa Vector{Float64}
+        @test one.p isa Float64
+
+        static_sz = (MeasureBase.static(4),)
+        rs = MeasureBase.batched_rand_impl(ctx(), m2(), static_sz)
+        @test rs == MeasureBase.batched_rand_impl(ctx(), m2(), (4,))
+        @test size(rs.z) == (3, 4)
+        @test size(rs.p) == (4,)
     end
 
     @testset "testvalue" begin
