@@ -2,10 +2,16 @@ struct Model{A,Tag,Id} <: AbstractModel{A,Tag,Id} end
 
 function Model(theModule::Module, args::Vector{Symbol}, body::Expr, ir = nothing)
     init_module!(theModule)
+    if ir === nothing
+        ls = box_allowed_captures(lower_model_syntax(theModule, args, body))
+        check_captures(ls)
+        lifted_ls, body = lift_closures(ls)
+        ir = build_l1_model(lifted_ls)
+    end
     A = NamedTuple{Tuple(args)}
     Tag = modtag(theModule)
     Id = register_body!(theModule, body)
-    ir === nothing || register_ir!(theModule, Id, ir)
+    register_ir!(theModule, Id, ir)
     return Model{A,Tag,Id}()
 end
 
@@ -55,25 +61,6 @@ toargs(vs::Vector{Symbol}) = Tuple(vs)
 toargs(vs::NTuple{N,Symbol} where {N}) = vs
 
 const RUNMODEL_RESERVED = (:_mc, :_cfg, :_ctx, :_pars, :_args, :_obs, :_params, :_MC, :_N, :_T)
-
-function check_reserved_names(args::Vector{Symbol}, solved::Expr)
-    for a in args
-        a in RUNMODEL_RESERVED && throw(
-            ArgumentError("`$a` is reserved for Tilde's code generator; choose another variable name"),
-        )
-    end
-    MacroTools.postwalk(solved) do x
-        if x isa JuliaVariables.Var && !x.is_global && x.name in RUNMODEL_RESERVED
-            throw(
-                ArgumentError(
-                    "`$(x.name)` is reserved for Tilde's code generator; choose another variable name",
-                ),
-            )
-        end
-        return x
-    end
-    return nothing
-end
 
 # What `@model` does with the unexpanded or macro-expanded body `ex`.
 function expand_model(

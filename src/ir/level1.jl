@@ -343,28 +343,71 @@ function _extract_l1_optic(base_id::BindingId, optic_node::JNode, bctx::_L1Build
 end
 
 # Promote a measure-position `L1Expr` into a structural `L1Measure` term where applicable.
+# Runs at `@model` macro time (in the live world age), resolving `const` `Model` globals
+# and tagging known non-model MeasureTheory / MeasureBase measure constructors.
 function _promote_to_l1_measure(ex::L1Expr)::L1Expr
     if ex isa L1KwCall
-        return L1Measure(:call, ex.fn, ex.kwargs, ex.args)
+        fn = _resolve_macro_time_callee(ex.fn)
+        mhead = _is_known_leaf_callee(fn) ? :leaf_call : :call
+        return L1Measure(mhead, fn, ex.kwargs, ex.args)
     elseif ex isa L1Call
-        name = _global_callee_name(ex.fn)
+        # Resolve qualified `Mod.sub` (`Base.getproperty(Mod, :sub)`) if `const` `Model` at macro time
+        fn = _resolve_macro_time_callee(ex.fn)
+        name = _global_callee_name(fn)
         if name === :^ && length(ex.args) == 2
-            return L1Measure(:power, ex.fn, Pair{Symbol,L1Expr}[], L1Expr[_promote_to_l1_measure(ex.args[1]), ex.args[2]])
+            return L1Measure(:power, fn, Pair{Symbol,L1Expr}[], L1Expr[_promote_to_l1_measure(ex.args[1]), ex.args[2]])
         elseif name === :For && !isempty(ex.args)
-            return L1Measure(:for, ex.fn, Pair{Symbol,L1Expr}[], ex.args)
+            return L1Measure(:for, fn, Pair{Symbol,L1Expr}[], ex.args)
         elseif name === :| && length(ex.args) == 2
-            return L1Measure(:condition, ex.fn, Pair{Symbol,L1Expr}[], L1Expr[_promote_to_l1_measure(ex.args[1]), ex.args[2]])
+            return L1Measure(:condition, fn, Pair{Symbol,L1Expr}[], L1Expr[_promote_to_l1_measure(ex.args[1]), ex.args[2]])
         elseif name === :(|>) && length(ex.args) == 2 && ex.args[2] isa L1Call &&
                _global_callee_name((ex.args[2]::L1Call).fn) === :iid
             iid_args = (ex.args[2]::L1Call).args
             return L1Measure(:iid, (ex.args[2]::L1Call).fn, Pair{Symbol,L1Expr}[], L1Expr[_promote_to_l1_measure(ex.args[1]), iid_args...])
         else
-            return L1Measure(:call, ex.fn, Pair{Symbol,L1Expr}[], ex.args)
+            mhead = _is_known_leaf_callee(fn) ? :leaf_call : :call
+            return L1Measure(mhead, fn, Pair{Symbol,L1Expr}[], ex.args)
         end
     elseif ex isa L1BlockExpr
         return L1BlockExpr(ex.block, _promote_to_l1_measure(ex.result))
     end
     return ex
+end
+
+function _resolve_macro_time_callee(fn::L1Expr)::L1Expr
+    if fn isa L1Global && isdefined(fn.ref.mod, fn.ref.name) && Base.isconst(fn.ref.mod, fn.ref.name)
+        val = Base.invokelatest(getglobal, fn.ref.mod, fn.ref.name)
+        val isa Model && return L1Lit(val)
+    elseif fn isa L1Call && length(fn.args) == 2 &&
+           fn.fn isa L1Global && fn.fn.ref == GlobalRef(Base, :getproperty) &&
+           fn.args[1] isa L1Global && fn.args[2] isa L1Lit && (fn.args[2]::L1Lit).val isa Symbol
+        gref = (fn.args[1]::L1Global).ref
+        prop = (fn.args[2]::L1Lit).val::Symbol
+        if isdefined(gref.mod, gref.name) && Base.isconst(gref.mod, gref.name)
+            submod = Base.invokelatest(getglobal, gref.mod, gref.name)
+            if submod isa Module && isdefined(submod, prop) && Base.isconst(submod, prop)
+                val = Base.invokelatest(getglobal, submod, prop)
+                val isa Model && return L1Lit(val)
+            end
+        end
+    end
+    return fn
+end
+
+function _is_known_leaf_callee(fn::L1Expr)::Bool
+    fn isa L1Global || return false
+    gref = fn.ref
+    if isdefined(gref.mod, gref.name)
+        val = try
+            Base.invokelatest(getglobal, gref.mod, gref.name)
+        catch
+            return false
+        end
+        if val isa Type && val <: AbstractMeasure && !(val <: AbstractConditionalModel)
+            return true
+        end
+    end
+    return false
 end
 
 function _global_callee_name(fn::L1Expr)
