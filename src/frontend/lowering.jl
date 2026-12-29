@@ -556,7 +556,13 @@ function lower_model_syntax(
 
     # `root_lambda.children[2]` is `[block #self#, arg1, arg2, ...]`
     raw_args = root_lambda.children[2].children
-    arg_ids = BindingId[c.val::BindingId for c in @view raw_args[2:end]]
+    arg_ids = BindingId[]
+    for c in @view raw_args[2:end]
+        c.head === :bindingid || throw(
+            ArgumentError("`_` (placeholder) cannot be used as a `@model` argument name$(_loc_suffix(init_src))"),
+        )
+        push!(arg_ids, c.val::BindingId)
+    end
 
     return LoweredSyntax(
         mod,

@@ -75,28 +75,34 @@ function check_reserved_names(args::Vector{Symbol}, solved::Expr)
     return nothing
 end
 
-# What `@model` does with the macro-expanded body `ex`.
-function expand_model(mod::Module, args::Vector{Symbol}, ex::Expr)
+# What `@model` does with the unexpanded or macro-expanded body `ex`.
+function expand_model(
+    mod::Module,
+    args::Vector{Symbol},
+    ex::Expr;
+    source::LineNumberNode = LineNumberNode(0, :unknown),
+)
     init_module!(mod)
-    solved = box_allowed_captures(solve_model_body(args, ex))
-    check_reserved_names(args, solved)
-    check_captures(solved)
-    return Model(mod, args, lift_closures(mod, solved))
+    ls = lower_model_syntax(mod, args, ex; source)
+    ls = box_allowed_captures(ls)
+    check_captures(ls)
+    _, lifted_expr = lift_closures(ls)
+    return Model(mod, args, lifted_expr)
 end
 
 macro model(vs::Expr, expr::Expr)
     @assert vs.head == :tuple
     @assert expr.head == :block
     ex = macroexpand(__module__, expr)
-    expand_model(__module__, Vector{Symbol}(vs.args), ex)
+    expand_model(__module__, Vector{Symbol}(vs.args), ex; source = __source__)
 end
 
 macro model(v::Symbol, expr::Expr)
     ex = macroexpand(__module__, expr)
-    expand_model(__module__, [v], ex)
+    expand_model(__module__, [v], ex; source = __source__)
 end
 
 macro model(expr::Expr)
     ex = macroexpand(__module__, expr)
-    expand_model(__module__, Vector{Symbol}(), ex)
+    expand_model(__module__, Vector{Symbol}(), ex; source = __source__)
 end
