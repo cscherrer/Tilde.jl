@@ -104,13 +104,13 @@ _as_nested(m::MeasureBase.PowerMeasure) =
 
 function measures(m::ModelClosure)
     m = copy(m)
-    measures(m, rand(FixedRNG(), m))
+    measures(m, testvalue(m))
 end
 
-# Call `rand(m.closure)` instead of `_rand(m)`
+# The observed variables need values too, so use the closure
 function measures(m::ModelPosterior)
     m = copy(m)
-    measures(m, rand(FixedRNG(), m.closure))
+    measures(m, testvalue(m.closure))
 end
 
 # Base.:|(m::AbstractMeasure, x) = Dirac(x)

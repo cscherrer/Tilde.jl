@@ -25,6 +25,10 @@ if enabled("captures")
     include("captures.jl")
 end
 
+if enabled("primitives")
+    include("primitives.jl")
+end
+
 enabled("core") && @testset "Tilde.jl" begin
     @testset "Unit tests" begin
         @testset "Linear model" begin
