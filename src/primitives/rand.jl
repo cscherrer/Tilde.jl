@@ -70,8 +70,11 @@ end
 _stack_draws(xs::AbstractArray) = xs
 _stack_draws(xs::AbstractArray{<:AbstractArray}) = allequal(size, xs) ? stack(xs) : xs
 function _stack_draws(xs::AbstractArray{<:NamedTuple{K}}) where {K}
-    NamedTuple{K}(map(k -> _stack_draws(map(x -> x[k], xs)), K))
+    NamedTuple{K}(map(k -> _stack_field(xs, k), map(Val, K)))
 end
+
+# The field name is in the type domain, so that each field's batch is inferred
+_stack_field(xs, ::Val{k}) where {k} = _stack_draws(map(x -> getfield(x, k), xs))
 
 ###############################################################################
 # tilde

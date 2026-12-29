@@ -112,6 +112,27 @@ using StableRNGs
         @test size(rs.p) == (4,)
     end
 
+    @testset "batch field types are inferred" begin
+        ms = m()^5
+        r = @inferred rand(StableRNG(1), ms)
+        @test r isa @NamedTuple{p::Vector{Float64}, x::Vector{Bool}}
+
+        mixed = @model begin
+            z ~ Normal()^3
+            p ~ Uniform()
+        end
+        ctx = MeasureBase.GenContext{Float64}(StableRNG(1))
+        T = only(
+            Base.return_types(
+                MeasureBase.batched_rand_impl,
+                typeof.((ctx, mixed(), (4,))),
+            ),
+        )
+        # Whether array sizes match is only known at run time
+        Z = Union{Matrix{Float64},Vector{Vector{Float64}}}
+        @test T <: NamedTuple{(:z, :p),<:Tuple{Z,Vector{Float64}}}
+    end
+
     @testset "testvalue" begin
         @test testvalue(m()) isa NamedTuple
         @test testvalue(m()) == testvalue(m())
