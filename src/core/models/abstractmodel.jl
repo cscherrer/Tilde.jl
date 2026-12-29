@@ -4,30 +4,23 @@
 # struct MixedVariate <: VariateForm end
 
 """
-    AbstractModel{A,B}
+    AbstractModel{A,Tag,Id}
 
-Gives an abstract type for all Tilde models
+Gives an abstract type for all Tilde models.
 
-Type variables ending in T are type-level representations used to reconstruct
-
-
-N gives the Names of arguments (each a Symbol)
-B gives the Body, as an Expr
-M gives the Module where the model is defined
+- `A` is `NamedTuple{names}`, giving the names of the arguments
+- `Tag` is a type defined in the model's module, so that `parentmodule(Tag)` is
+  that module
+- `Id` is the key of the model's body in that module's body cache
 """
-abstract type AbstractModel{A,B,M} <: AbstractTransitionKernel end
+abstract type AbstractModel{A,Tag,Id} end
 
 abstract type AbstractConditionalModel{M,Args,Obs} <: AbstractMeasure end
 
-argstype(::AbstractModel{A,B,M}) where {A,B,M} = A
+argstype(::AbstractModel{A}) where {A} = A
 
-bodytype(::AbstractModel{A,B,M}) where {A,B,M} = B
-
-getmodule(::Type{AMF}) where {A,B,M,AMF<:AbstractModel{A,B,M}} = from_type(M)
-getmodule(::AbstractModel{A,B,M}) where {A,B,M} = from_type(M)
-
-# getmoduletypencoding(::Type{AbstractModel{A,B}}) where  {M,A,O,AM<:AbstractModel{A,B}} = M
-# getmoduletypencoding(::AbstractModel{A,B}) where  {M,A,O,AM<:AbstractModel{A,B}} = M
+getmodule(::Type{<:AbstractModel{A,Tag}}) where {A,Tag} = parentmodule(Tag)
+getmodule(m::AbstractModel) = getmodule(typeof(m))
 
 argvalstype(::AbstractModel{A}) where {A} = A
 argvalstype(::Type{AM}) where {A,AM<:AbstractModel{A}} = A
@@ -39,5 +32,8 @@ obstype(::Type{<:AbstractModel}) = NamedTuple{(),Tuple{}}
 
 (m::AbstractModel{A})(args...) where {A} = m(A(args))
 
-body(::AbstractModel{A,B}) where {A,B} = from_type(B)
-body(::Type{AM}) where {A,B,AM<:AbstractModel{A,B}} = from_type(B)
+body(m::AbstractModel) = body(typeof(m))
+
+function body(::Type{<:AbstractModel{A,Tag,Id}}) where {A,Tag,Id}
+    lookup_body(parentmodule(Tag), Id)
+end

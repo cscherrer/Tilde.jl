@@ -90,28 +90,27 @@ end
     (xj, ctx)
 end
 
-function as(mdl::AbstractConditionalModel)
-    ms = measures(mdl)
-    as(map(as, ms))
-end
+as(mdl::AbstractConditionalModel) = _as_nested(measures(mdl))
 
-function as(nt::NamedTuple)
-    as(map(as, nt))
-end
+# `measures` returns a `NamedTuple` of measures, nested for submodels. This is a
+# separate function because adding these methods to `as` would be piracy.
+_as_nested(m) = as(m)
+_as_nested(nt::NamedTuple) = TV.as(map(_as_nested, nt))
 
-function as(transformations::NamedTuple{N,<:TV.NTransforms}) where {N}
-    TV.TransformTuple(transformations)
-end
+# `as` doesn't know about wrapped `Distribution`s, including inside a power
+_as_nested(m::MeasureBase.AsMeasure) = as(m.obj)
+_as_nested(m::MeasureBase.PowerMeasure) =
+    TV.as(Array, _as_nested(m.parent), length.(m.axes)...)
 
 function measures(m::ModelClosure)
     m = copy(m)
-    measures(m, rand(FixedRNG(), m))
+    measures(m, testvalue(m))
 end
 
-# Call `rand(m.closure)` instead of `_rand(m)`
+# The observed variables need values too, so use the closure
 function measures(m::ModelPosterior)
     m = copy(m)
-    measures(m, rand(FixedRNG(), m.closure))
+    measures(m, testvalue(m.closure))
 end
 
 # Base.:|(m::AbstractMeasure, x) = Dirac(x)

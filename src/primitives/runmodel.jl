@@ -23,7 +23,7 @@ function make_body(M, ast::Expr, argsT, obsT, parsT)
                 # varvals = Expr(:tuple, varnames...)
 
                 x = unsolve(x)
-                l = unsolve(l)
+                l = unsolve(l, M)
                 # q = quote
                 #     _vars = NamedTuple{$varnames}($varvals)
                 #     # @show _vars
@@ -36,15 +36,15 @@ function make_body(M, ast::Expr, argsT, obsT, parsT)
                 # X = to_type(unsolved_lhs)
                 # M = to_type(unsolve(rhs))
 
-                rhs = unsolve(rhs)
+                rhs = unsolve(rhs, M)
 
                 z_obs = if inkeys(sx, obsT)
                     # TODO: Even if `x` is observed, we may have `lens(x) == missing`
                     :($Observed{$qx}(_obs.$x))
-                elseif inkeys(sx, argsT)
-                    :($Unobserved{$qx}(_args.$x))
                 elseif inkeys(sx, parsT)
                     :($Unobserved{$qx}(_pars.$x))
+                elseif inkeys(sx, argsT)
+                    :($Unobserved{$qx}($x))
                 else
                     :($Unobserved{$qx}(missing))
                 end
@@ -84,20 +84,44 @@ function make_body(M, ast::Expr, argsT, obsT, parsT)
         end
     end
 
-    body = go(@q begin
-        $(solve_scope(opticize(ast)))
-    end) |> unsolve |> MacroTools.flatten
+    solved = solve_body(opticize(ast), RUNMODEL_LOCALS)
+    body = unsolve(go(solved), M) |> MacroTools.flatten
 
     body
 end
 
-function _get_gg_func_body(::GG.RuntimeFn{Args,Kwargs,Body}) where {Args,Kwargs,Body}
-    Body
-end
+# The names that `runmodel`'s generated code binds before the model body.
+const RUNMODEL_LOCALS = (:_mc, :_cfg, :_ctx, :_pars, :_args, :_obs)
 
-# function _get_gg_func_body(ex)
-#     error(ex)
-# end
+@inline _copy_site_arg(::Union{LogdensityConfig,InsupportConfig}, x) = x
+@inline _copy_site_arg(_, x) = rmap(_copy_arg, x)
+
+function load_argvals(argsT, obsT, parsT, paramnames)
+    argnames = keys(schema_shallow(argsT))
+    obsnames = keys(schema_shallow(obsT))
+    parnames = keys(schema_shallow(parsT))
+
+    loader = @q begin end
+    for k in argnames
+        rhs = if k in paramnames
+            if k in obsnames
+                :(_obs.$k)
+            elseif k in parnames
+                :(_pars.$k)
+            else
+                :($_copy_site_arg(_cfg, _args.$k))
+            end
+        else
+            :(_args.$k)
+        end
+        push!(loader.args, :(local $k = $rhs))
+    end
+
+    src -> (@q begin
+        $loader
+        $src
+    end) |> MacroTools.flatten
+end
 
 struct KnownVars{A,O,P}
     args::A
@@ -105,36 +129,47 @@ struct KnownVars{A,O,P}
     pars::P
 end
 
-@generated function runmodel(_cfg, _mc::MC, _pars::NamedTuple{N,T}, _ctx) where {MC,N,T}
-    _m = type2model(MC)
+# The type parameters share a scope with the model body, so they are named with a
+# leading underscore, like the other names bound here
+@generated function runmodel(
+    _cfg,
+    _mc::_MC,
+    _pars::NamedTuple{_N,_T},
+    _ctx,
+) where {_MC,_N,_T}
+    _m = type2model(_MC)
     M = getmodule(_m)
 
-    argsT = argvalstype(MC)
-    obsT = obstype(MC)
-    parsT = NamedTuple{N,T}
+    argsT = argvalstype(_MC)
+    obsT = obstype(_MC)
 
-    body = _m.body |> loadvals(argsT)
+    # A closure passed as an argument may keep a variable in a `Core.Box`
+    # (spec §5.4). This depends only on the types, so it costs nothing at run time.
+    boxed = boxed_argument_error(argsT)
+    boxed === nothing || return :(throw($boxed))
+
+    parsT = NamedTuple{_N,_T}
 
     paramnames = tuple(parameters(_m)...)
     paramvals = Expr(:tuple, paramnames...)
+    body = _m.body |> load_argvals(argsT, obsT, parsT, paramnames)
     argsT = schema(argsT)
     obsT = schema(obsT)
     parsT = schema(parsT)
     body = make_body(M, body, argsT, obsT, parsT)
 
-    q = MacroTools.flatten(@q function (_mc, _cfg, _ctx, _pars)
+    # Lambdas were lifted by `@model` and free globals qualified with `M` by
+    # `make_body`, so the body can be returned as it is.
+    q = MacroTools.flatten(@q begin
         _args = $argvals(_mc)
         _obs = $observations(_mc)
-        # _vars = KnownVars(_args, _obs, _pars)
         $body
         # If body doesn't have a return, default to `return ctx`
         _params = NamedTuple{$paramnames}($paramvals)
         return Tilde.retfun(_cfg, _params, _ctx)
     end)
 
-    q = from_type(_get_gg_func_body(mk_function(M, q))) |> MacroTools.flatten
-
-    pushfirst!(q.args, :($(Expr(:meta, :inline))))
+    pushfirst!(q.args, Expr(:meta, :inline))
 
     q
 end

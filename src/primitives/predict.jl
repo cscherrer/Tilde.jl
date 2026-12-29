@@ -1,5 +1,4 @@
 using Random: GLOBAL_RNG, AbstractRNG
-using TupleVectors
 export predict
 
 struct PredictConfig{T_rng,RNG,P} <: AbstractConfig

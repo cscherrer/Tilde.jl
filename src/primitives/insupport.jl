@@ -1,11 +1,8 @@
-import MeasureBase: insupport
-export insupport
-
 struct InsupportConfig <: AbstractConfig end
 
 @inline retfun(cfg::InsupportConfig, r, ctx) = ctx.insupport
 
-@inline function insupport(
+@inline function MeasureBase.insupportof(
     cm::AbstractConditionalModel{M,A,O},
     pars::NamedTuple{N,T};
 ) where {M,A,O,N,T}
@@ -22,8 +19,13 @@ end
 ) where {Z}
     z = value(z_obs)
     zj = lens(z)
-    # insupport(d, lens(x)) || return (x, ReturnNow(-Inf))
     xj = predict(FixedRNG(), d, zj)
-    @reset ctx.insupport = ctx.insupport && insupport(d, zj)
+    # `&&` also skips the checks after the first site out of support
+    @reset ctx.insupport = ctx.insupport && _site_insupport(insupportof(d, zj))
     (xj, ctx)
 end
+
+# Also converts static booleans. A measure without a fast support check counts
+# as in support; its log-density still handles points outside.
+@inline _site_insupport(ins) = ins == true
+@inline _site_insupport(::MeasureBase.NoFastInsupport) = true

@@ -1,141 +1,98 @@
-using Random: GLOBAL_RNG
-using TupleVectors: chainvec
+using MeasureBase: GenContext, get_rng, ConstantRNG, rand_impl
+using MeasureBase: PowerMeasure, pwr_base, pwr_size, asnonstatic, SizeLike
 
-struct RandConfig{T_rng,RNG} <: AbstractConfig
-    rng::RNG
-
-    RandConfig(::Type{T_rng}, rng::RNG) where {T_rng,RNG<:AbstractRNG} = new{T_rng,RNG}(rng)
+# `ctx` carries the RNG and the precision
+struct RandConfig{C<:GenContext} <: AbstractConfig
+    ctx::C
 end
 
-RandConfig(rng) = RandConfig(Float64, rng)
-RandConfig() = RandConfig(Float64, Random.GLOBAL_RNG)
-
-@inline function retfun(cfg::RandConfig, r, ctx)
-    ctx
-end
+@inline retfun(cfg::RandConfig, r, ctx) = ctx
 
 export rand
-EmptyNTtype = NamedTuple{(),Tuple{}} where {T<:Tuple}
 
 """
-    rand([rng=GLOBAL_RNG, T_rng=Float64,] mc::ModelClosure)
+    rand([rng::AbstractRNG], [T::Type{<:AbstractFloat}], mc::ModelClosure)
 
-Draw a sample from the model closure `mc`. There are two optional arguments:
-1. `rng` specifies an `AbstractRNG` to use for sampling
-2. `T_rng` specifies a type to pass to the inner call to `rand`. This makes it
-   easy to sample using types other than the default `Float64`.
+Draw a sample from the model closure `mc`, as a `NamedTuple` of its latent
+variables. `rng` is the random number generator, and `T` the floating-point
+precision (`Float64` by default). These are MeasureBase's `rand` methods for
+measures, which call `MeasureBase.rand_impl`.
 
-Note that `mc` must be a closure (a model with specified arguements). In
-particular, calling `rand` on a `ModelPosterior` (a closure with conditioning)
-is disallowed. To ignore the conditioning for some `post::ModelPosterior`, you
-can use `rand(post.closure)`.
+`mc` must be a closure (a model with specified arguments). Calling `rand` on a
+`ModelPosterior` (a closure with conditioning) throws. To ignore the
+conditioning of `post::ModelPosterior`, use `rand(post.closure)`.
 
-Also note that a model closure is considered to be a measure on its _latent
-space_. That is, any return value in the model is ignored by `rand`. Use
-`predict` if you want the return value instead of a point in the latent space.
+A model closure is considered to be a measure on its _latent space_. That is,
+any return value in the model is ignored by `rand`. Use `predict` if you want
+the return value instead of a point in the latent space.
+
+As for any measure, a batch of `N` draws is `rand(mc^N)`, and `rand(mc, N)`
+throws. The batch is a `NamedTuple` of batches: a scalar variable gives a
+`Vector` of length `N`, and an array variable of size `s` an array of size
+`(s..., N)`. An array variable whose size differs between draws gives a
+`Vector` of arrays.
 """
-@inline function Base.rand(rng::AbstractRNG, ::Type{T_rng}, mc::ModelClosure) where {T_rng}
-    cfg = RandConfig(T_rng, rng)
-    pars = NamedTuple()
-    ctx = NamedTuple()
-    runmodel(cfg, mc, pars, ctx)
+@inline function MeasureBase.rand_impl(ctx::GenContext, mc::ModelClosure)
+    _draw_latents(ctx, mc)
 end
+
+function MeasureBase.rand_impl(::GenContext, ::ModelPosterior)
+    throw(ArgumentError("`rand` does not allow conditioning. Use `predict`, or `rand(post.closure)`"))
+end
+
+# Test values of posteriors are draws of their latent variables
+function MeasureBase.testvalue(::Type{T}, post::ModelPosterior) where {T}
+    _draw_latents(GenContext{T}(ConstantRNG()), post)
+end
+
+@inline function _draw_latents(ctx::GenContext, m::AbstractConditionalModel)
+    runmodel(RandConfig(ctx), m, NamedTuple(), NamedTuple())
+end
+
+# Batches are variates of powers, `rand(mc^N)`. MeasureBase would draw the
+# variates of a power of a closure one by one into an array of `NamedTuple`s.
+function MeasureBase.rand_impl(ctx::GenContext, μ::PowerMeasure{<:ModelClosure})
+    MeasureBase.batched_rand_impl(ctx, pwr_base(μ), asnonstatic(pwr_size(μ)))
+end
+
+function MeasureBase.batched_rand_impl(ctx::GenContext, mc::ModelClosure, sz::SizeLike)
+    _stack_draws(map(_ -> rand_impl(ctx, mc), CartesianIndices(asnonstatic(sz))))
+end
+
+# An empty batch size means a single variate
+function MeasureBase.batched_rand_impl(ctx::GenContext, mc::ModelClosure, ::Tuple{})
+    rand_impl(ctx, mc)
+end
+
+# An array of variates as one batch: a `NamedTuple` of batches, with array
+# variates of size `s` giving an array of size `(s..., sz...)`. Array variates
+# of differing sizes have no flat form and stay an array of variates.
+_stack_draws(xs::AbstractArray) = xs
+_stack_draws(xs::AbstractArray{<:AbstractArray}) = (!isempty(xs) && allequal(size, xs)) ? stack(xs) : xs
+function _stack_draws(xs::AbstractArray{<:NamedTuple{K}}) where {K}
+    NamedTuple{K}(map(k -> _stack_field(xs, k), map(Val, K)))
+end
+
+# The field name is in the type domain, so that each field's batch is inferred
+_stack_field(xs, ::Val{k}) where {k} = _stack_draws(map(x -> getfield(x, k), xs))
 
 ###############################################################################
 # tilde
 
-@inline function tilde(
-    cfg::RandConfig{T_rng,RNG},
-    z_obs::Unobserved{Z},
-    lens,
-    d,
-    ctx,
-) where {Z,T_rng,RNG}
-    rng = cfg.rng
+@inline function tilde(cfg::RandConfig, z_obs::Unobserved{Z}, lens, d, ctx) where {Z}
     z = value(z_obs)
-    zj = rand(rng, T_rng, d)
+    zj = rand(cfg.ctx, d)
     new_z = set(z, Lens!!(lens), zj)
     ctx′ = mymerge(ctx, NamedTuple{(Z,)}((new_z,)))
-    xj = predict(rng, d, zj)
+    xj = predict(get_rng(cfg.ctx), d, zj)
     (xj, ctx′)
 end
 
-###############################################################################
-# Dispatch helpers
-
-@inline function Base.rand(m::ModelClosure; kwargs...)
-    rand(GLOBAL_RNG, Float64, m; kwargs...)
-end
-
-@inline function Base.rand(rng::AbstractRNG, m::ModelClosure; kwargs...)
-    rand(rng, Float64, m; kwargs...)
-end
-
-@inline function Base.rand(::Type{T_rng}, m::ModelClosure; kwargs...) where {T_rng}
-    rand(GLOBAL_RNG, T_rng, m; kwargs...)
-end
-
-@inline function Base.rand(m::ModelClosure, N; kwargs...)
-    rand(GLOBAL_RNG, Float64, m, N; kwargs...)
-end
-
-@inline function Base.rand(rng::AbstractRNG, m::ModelClosure, N; kwargs...)
-    rand(rng, Float64, m, N; kwargs...)
-end
-
-@inline function Base.rand(::Type{T_rng}, m::ModelClosure, N; kwargs...) where {T_rng}
-    rand(GLOBAL_RNG, T_rng, m, N; kwargs...)
-end
-
-###############################################################################
-# Specifying an Integer argument creates a TupleVector
-
-@inline function Base.rand(m::ModelClosure, N::Integer; kwargs...)
-    rand(GLOBAL_RNG, Float64, m, N; kwargs...)
-end
-
-@inline function Base.rand(rng::AbstractRNG, mc::ModelClosure, N::Integer, kwargs...)
-    rand(rng, Float64, mc, N; kwargs...)
-end
-
-@inline function Base.rand(
-    ::Type{T_rng},
-    mc::ModelClosure,
-    N::Integer;
-    kwargs...,
-) where {T_rng}
-    rand(GLOBAL_RNG, T_rng, mc, N; kwargs...)
-end
-
-"""
-    rand([rng=GLOBAL_RNG, T_rng=Float64,] mc::ModelClosure, N::Integer)
-
-Draw `N` samples from the model closure `mc`, packaging the result in a
-`TupleVector`. There are two optional arguments:
-1. `rng` specifies an `AbstractRNG` to use for sampling
-2. `T_rng` specifies a type to pass to the inner call to `rand`. This makes it
-   easy to sample using types other than the default `Float64`.
-
-Note that `mc` must be a closure (a model with specified arguements). In
-particular, calling `rand` on a `ModelPosterior` (a closure with conditioning)
-is disallowed. To ignore the conditioning for some `post::ModelPosterior`, you
-can use `rand(post.closure)`.
-
-Also note that a model closure is considered to be a measure on its _latent
-space_. That is, any return value in the model is ignored by `rand`. Use
-`predict` if you want the return value instead of a point in the latent space.
-"""
-@inline function Base.rand(
-    rng::AbstractRNG,
-    ::Type{T_rng},
-    mc::ModelClosure,
-    N::Integer,
-) where {T_rng}
-    r = chainvec(rand(rng, T_rng, mc), N)
-    for j in 2:N
-        @inbounds r[j] = rand(rng, T_rng, mc)
-    end
-    return r
+@inline function tilde(cfg::RandConfig, z_obs::Observed, lens, d, ctx)
+    zj = lens(value(z_obs))
+    xj = predict(get_rng(cfg.ctx), d, zj)
+    # TODO: account for cases where `xj == missing`
+    (xj, ctx)
 end
 
 ###############################################################################
@@ -143,54 +100,4 @@ end
 
 function Base.rand(::AbstractRNG, ::Type, m::AbstractModel, args...; kwargs...)
     @error "`rand` called on Model without arugments. Try `m(args)` or `m()` if the model has no arguments"
-end
-
-function Base.rand(::AbstractRNG, ::Type, m::ModelPosterior, args...; kwargs...)
-    @error "`rand` called on ModelPosterior. `rand` does not allow conditioning; try `predict`"
-end
-
-###############################################################################
-# Internal method allowing `ModelPosterior` 
-
-@inline function _rand(rng::AbstractRNG, ::Type{T_rng}, d) where {T_rng}
-    return rand(rng, T_rng, d)
-end
-
-@inline function _rand(
-    rng::AbstractRNG,
-    ::Type{T_rng},
-    mc::AbstractConditionalModel,
-) where {T_rng}
-    cfg = RandConfig(T_rng, rng)
-    pars = NamedTuple()
-    ctx = NamedTuple()
-    runmodel(cfg, mc, pars, ctx)
-end
-
-@inline function tilde(
-    cfg::RandConfig{T_rng,RNG},
-    z_obs::Observed{Z},
-    lens,
-    d,
-    ctx,
-) where {Z,T_rng,RNG}
-    rng = cfg.rng
-    r = _rand(rng, T_rng, d)
-    z = value(z_obs)
-    zj = lens(z)
-    xj = predict(rng, d, zj)
-    # TODO: account for cases where `xj == missing`
-    (xj, ctx)
-end
-
-@inline function _rand(m::AbstractConditionalModel; kwargs...)
-    _rand(GLOBAL_RNG, Float64, m; kwargs...)
-end
-
-@inline function _rand(rng::AbstractRNG, m::AbstractConditionalModel; kwargs...)
-    _rand(rng, Float64, m; kwargs...)
-end
-
-@inline function _rand(::Type{T_rng}, m::AbstractConditionalModel; kwargs...) where {T_rng}
-    _rand(GLOBAL_RNG, T_rng, m; kwargs...)
 end

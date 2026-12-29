@@ -1,193 +1,181 @@
+# Subsampled bouncy particle sampler for logistic regression with a categorical
+# covariate. Stochastic gradients come from a second model that visits a random
+# subset of the observations, with a control variate at the MAP estimate. Run
+# from this directory:
+#
+#     julia --project=. bouncy_ss.jl
 using Tilde
-using ProgressMeter
-using LinearAlgebra
-using Revise
-using Optim
-
-using ZigZagBoomerang
-const ZZB = ZigZagBoomerang
-using LinearAlgebra
-using DelimitedFiles
-using Random
+using Tilde: TV, as
+using MeasureBase: MeasureBase, AbstractMeasure, GenContext, insupportof, rand_impl
 using ForwardDiff
 using ForwardDiff: Dual
+using Optim: optimize, minimizer, ConjugateGradient
+using ZigZagBoomerang
+const ZZB = ZigZagBoomerang
 using ZigZagBoomerang.PDMats
-using MappedArrays
+using LinearAlgebra: dot, norm, normalize!
+using Random: Random, Xoshiro
+using Statistics: mean, cor
+
+include("common.jl")
+
+# `n` draws from a range, generated while iterating
 struct LazyRand{T,R}
     sampler::T
     n::Int
     rng::R
 end
-
-function Base.iterate(iter::LazyRand)
-    iter.n > 0 ? (rand(iter.rng, iter.sampler), iter.n - 1) : nothing
-end
-Base.iterate(iter::LazyRand, n) = n > 0 ? (rand(iter.rng, iter.sampler), n - 1) : nothing
-lazyrand(rng, r::UnitRange, n) = LazyRand(Random.SamplerRangeNDL(r), n, rng)
-lazyrand(r::UnitRange, n) = LazyRand(Random.SamplerRangeNDL(r), n, Random.GLOBAL_RNG)
+Base.iterate(iter::LazyRand, n = iter.n) =
+    n > 0 ? (rand(iter.rng, iter.sampler), n - 1) : nothing
 Base.length(iter::LazyRand) = iter.n
-N = 100000 # no. observations
-C = 400 # no. covariates
-Random.seed!(1)
-A = rand(1:C, N) # covariates selected at random
+lazyrand(rng, r::UnitRange, n) = LazyRand(Random.SamplerRangeNDL(r), n, rng)
+
+# `base` with its log-density multiplied by `w`
+struct Reweighted{M,W} <: AbstractMeasure
+    base::M
+    w::W
+end
+# Calls the inner hook: `logdensityof` here would recurse into the same generic
+# functions, inference gives up, and every observation is dispatched dynamically
+MeasureBase.logdensityof_impl(μ::Reweighted, x) =
+    μ.w * MeasureBase.logdensityof_impl(μ.base, x)
+MeasureBase.insupportof(μ::Reweighted, x) = insupportof(μ.base, x)
+MeasureBase.rand_impl(ctx::GenContext, μ::Reweighted) = rand_impl(ctx, μ.base)
 
 # The model we are interested in
-full_model = @model N1, C, A, y begin
+const full_model = @model N, C, A, y begin
     α ~ Normal()
     cc ~ Normal()^C
-    for i in 1:N1
+    for i in 1:N
         v = α + cc[A[i]]
         y[i] ~ Bernoulli(logitp = v)
     end
 end
 
-# This is an model which gives unbiased gradient estimates of the full model
-# by subsampling using MeasureTheory's `PowerWeightedMeasure`
-ss_model = @model N1, C, A, K, seed, y begin
-    # same prior
+# Same prior, but a random subset of `K` observations, each with weight `N / K`.
+# This gives unbiased gradient estimates of the full model.
+const ss_model = @model N, C, A, K, seed, y begin
     α ~ Normal()
     cc ~ Normal()^C
-    # but random subset of observations
-    for i in lazyrand(ZZB.Rng(seed), 1:N1, K)
+    for i in lazyrand(ZZB.Rng(seed), 1:N, K)
         v = α + cc[A[i]]
-        y[i] ~ Bernoulli(logitp = v)↑(N / K) # increase weight by power (N/K) 
+        y[i] ~ Reweighted(Bernoulli(logitp = v), N / K)
     end
 end
 
-¦(a, b) = Tilde.:|(a, b)
+# Data generated from the full model. `A` holds the covariate of each observation.
+function ss_data(; N = 100_000, C = 400, rng = Xoshiro(1))
+    A = rand(rng, 1:C, N)
+    truth = rand(rng, full_model(N, C, A, zeros(Int, N)))
+    return (; N, C, A, y = truth.y, truth)
+end
 
-# Helper function to make stochastic gradient and directional first and second derivatives
-# The sampler will run in the transformed parameter space
-function make_grads(full_model, ss_model, N1, C, A, MAP, ∇MAP, K, y)
-    post = full_model(N1, C, A, y) ¦ (; y)
-    as_post = as(post) # get transform from the full model
-    post1(seed) = ss_model(N1, C, A, K, seed, y) ¦ (; y)
-    obj(θ, seed) = -unsafe_logdensityof(post1(seed), transform(as_post, θ))
+struct CurvatureTag end
 
-    @inline function dneglogp(t, x, v) # two directional derivatives
+# The full negative log-density in the transformed space, and stochastic
+# versions of its gradient and of its first and second directional derivatives.
+# `MAP` and `∇MAP` (the full gradient there) define the control variate.
+function make_grads(data, K, MAP, ∇MAP)
+    (; N, C, A, y) = data
+    post = full_model(N, C, A, y) | (; y)
+    as_post = as(post)
+    full_obj(θ) = -logdensityof(post, TV.transform(as_post, θ))
+    ss_obj(θ, seed) = -logdensityof(
+        ss_model(N, C, A, K, seed, y) | (; y),
+        TV.transform(as_post, θ),
+    )
+
+    # Note: the second directional derivative estimates `v' (H_ss(x) - H_ss(MAP)) v`
+    # and omits the constant `v' H(MAP) v` curvature term at `MAP` (inherited from the
+    # pre-P1 subsampling script; P4 replaces this with an IR-derived estimator).
+    function dneglogp(t, x, v, args...) # two directional derivatives
         seed = hash(t)
-        f(t) = obj(x + t * v, seed) - obj(MAP + t * v, seed) # obj(MAP + t*v, seed) as control variate
-        u = ForwardDiff.derivative(f, Dual{:hSrkahPmmC}(0.0, 1.0)) # use forwarddiff for this
-        u.value - dot(∇MAP, v), u.partials[] # substract dot(∇MAP, v) for the control (should be zero for the MAP)
+        f(s) = ss_obj(x + s * v, seed) - ss_obj(MAP + s * v, seed)
+        u = ForwardDiff.derivative(f, Dual{CurvatureTag}(0.0, 1.0))
+        ForwardDiff.value(u) + dot(∇MAP, v), ForwardDiff.partials(u, 1)
     end
+
     y2 = copy(MAP)
-    function ∇neglogp!(y, t, x) # stochastic gradient with control variate
-        seed = hash(t)
-        f(x) = obj(x, seed)
-        ForwardDiff.gradient!(y, f, x) # could also try reverse diff
-        ForwardDiff.gradient!(y2, f, MAP) # control variate
-        y .-= y2 .- ∇MAP # substract debiased control
-        return
+    function ∇neglogp!(g, t, x, args...)
+        seed = hash(t) # the same subset at `x` and at `MAP`
+        f(θ) = ss_obj(θ, seed)
+        ForwardDiff.gradient!(g, f, x)
+        ForwardDiff.gradient!(y2, f, MAP)
+        g .-= y2 .- ∇MAP
+        return g
     end
-    dneglogp, ∇neglogp!
+
+    return (; as_post, full_obj, dneglogp, ∇neglogp!)
 end
 
-# Generate data from model
-y = zeros(Int, N)
-Random.seed!(1)
-data = rand(full_model(N, C, A, y)) # generated data
-post = full_model(N, C, A, y) ¦ (; y)
-as_post = as(post)
-d = C + 1 # number of parameters 
-
-# Find MAP
-obj(θ) = -logdensityof(post, transform(as_post, θ))
-#∇obj!(y, θ) = ReverseDiff.gradient!(y, obj, θ) # could also try
-∇obj!(y, θ) = ForwardDiff.gradient!(y, obj, θ)
-@time opt_result = optimize(obj, ∇obj!, zeros(d), ConjugateGradient())
-MAP = opt_result.minimizer
-∇MAP = zeros(d)
-∇obj!(∇MAP, MAP)
-
-# Sample
-K = 500 # number of observations sampled for stochastic gradient
-dneglogp, ∇neglogp! = make_grads(full_model, ss_model, N, C, A, MAP, ∇MAP, K, data.y)
-
-t0 = 0.0;
-n = 1000 # no of samples we want
-c = 10.0 # initial guess for the bound
-
-if norm(∇MAP) > 1e-4 # warn if not really a MAP (but valid anyway because we substract bias)
-    @warn "norm(∇MAP) = $(norm(∇MAP))"
+function find_map(data, K)
+    d = data.C + 1
+    full_obj = make_grads(data, K, zeros(d), zeros(d)).full_obj
+    ∇full!(g, θ) = ForwardDiff.gradient!(g, full_obj, θ)
+    MAP = minimizer(optimize(full_obj, ∇full!, zeros(d), ConjugateGradient()))
+    ∇MAP = ∇full!(zeros(d), MAP)
+    norm(∇MAP) > 1e-4 &&
+        @warn "not quite a MAP (the control variate is still unbiased)" norm(∇MAP)
+    return MAP, ∇MAP
 end
 
-x0 = copy(MAP)
-# Use diagonal mass matrix (with guesstimate of posterior variance from CLT)
-M = PDMats.PDiagMat([i == 1 ? 9 / N : 4 * (C / N) for i in 1:d])
-v0 = PDMats.unwhiten(M, normalize!(randn(length(x0))));
+function bouncy_ss_demo(; n = 1000, K = 500, N = 100_000, C = 400, seed = 1)
+    rng = Xoshiro(seed)
+    data = ss_data(; N, C, rng)
+    d = C + 1
+    MAP, ∇MAP = find_map(data, K)
+    F = make_grads(data, K, MAP, ∇MAP)
 
-# define BouncyParticle sampler (has two relevant parameters) 
-Z = BouncyParticle(
-    missing, # graphical structure 
-    MAP, # MAP estimate, unused
-    1.0, # momentum refreshment rate and sample saving rate 
-    0.9, # momentum correlation / only gradually change momentum in refreshment/momentum update
-    M, # metric (PDMat compatible object for momentum covariance)
-    missing, # legacy
-);
+    # Diagonal mass matrix, with a guess of the posterior variance from the CLT
+    M = PDMats.PDiagMat([i == 1 ? 9 / N : 4 * (C / N) for i in 1:d])
+    v0 = PDMats.unwhiten(M, normalize!(randn(rng, d)))
 
-sampler = ZZB.NotFactSampler(
-    Z,
-    (dneglogp, ∇neglogp!),
-    ZZB.LocalBound(c),
-    t0 => (x0, v0),
-    ZZB.Rng(ZZB.Seed()),
-    (),
-    (;
-        adapt = true, # adapt bound c
-        subsample = true, # keep only samples at refreshment times
-    ),
-);
+    Z = BouncyParticle(
+        missing, # graphical structure
+        MAP, # MAP estimate, unused
+        1.0, # momentum refreshment rate and sample saving rate
+        0.9, # momentum correlation between refreshments
+        M, # metric (momentum covariance)
+        missing, # legacy
+    )
 
-using TupleVectors: chainvec
-using Tilde.MeasureTheory: transform
+    # A function, so each run starts from the same state
+    make_sampler(zzb_seed) = ZZB.NotFactSampler(
+        Z,
+        (F.dneglogp, F.∇neglogp!),
+        ZZB.LocalBound(10.0), # initial guess for the bound
+        0.0 => (copy(MAP), copy(v0)),
+        ZZB.Rng(zzb_seed),
+        (),
+        (;
+            adapt = true, # adapt the bound
+            subsample = true, # keep only samples at refreshment times
+        ),
+    )
+    zzb_seed = (rand(rng, UInt64), rand(rng, UInt64))
 
-# ZigZag provides a iterative interface, this function collects n samples transformed back to the parameter space
-function collect_sampler(t, sampler, n; progress = true, progress_stops = 20)
-    if progress
-        prg = Progress(progress_stops, 1)
-    else
-        prg = missing
+    params(x) = TV.transform(F.as_post, x)
+
+    collect_samples(params, make_sampler(zzb_seed), 10) # compile before timing
+    elapsed = @elapsed begin
+        samples, info = collect_samples(params, make_sampler(zzb_seed), n)
     end
-    stops = ismissing(prg) ? 0 : max(prg.n - 1, 0) # allow one stop for cleanup
-    nstop = n / stops
+    draws = [[s.α; s.cc] for s in samples]
+    μ̂ = mean(draws)
 
-    x1 = transform(t, sampler.u0[2][1])
-    tv = chainvec(x1, n)
-    ϕ = iterate(sampler)
-    j = 1
-    local state
-    while ϕ !== nothing && j < n
-        j += 1
-        val, state = ϕ
-        tv[j] = transform(t, val[2])
-        ϕ = iterate(sampler, state)
-        if j > nstop
-            nstop += n / stops
-            next!(prg)
-        end
-    end
-    ismissing(prg) || ProgressMeter.finish!(prg)
-    tv, (; uT = state[1], acc = state[3][1], total = state[3][2], bound = state[4].c)
-end
-#collect_sampler(as(post), sampler, 10; progress=false); # warmup
+    esses = [ess(getindex.(draws, i)) for i in 1:d]
+    println("samples:            ", n)
+    println("sampling time:      ", round(elapsed; digits = 2), " s")
+    println("trajectory time:    ", round(info.time; digits = 1))
+    println("acceptance rate:    ", round(info.acceptance; digits = 3))
+    println("adapted bound:      ", round(info.bound; digits = 1))
+    println("ESS (min, mean):    ", round.(Int, (minimum(esses), mean(esses))))
+    println("min ESS per second: ", round(minimum(esses) / elapsed; digits = 2))
+    println("cor(μ̂, truth):      ", cor(μ̂, [data.truth.α; data.truth.cc]))
 
-elapsed_time = @elapsed @time begin
-    global bps_samples, info2
-    bps_samples2, info2 =
-        collect_sampler(as(post), sampler, n; progress = true, progress_stops = 500)
+    return (; samples, μ̂, elapsed)
 end
 
-using MCMCChains
-bps_chain2 = MCMCChains.Chains([bps_samples2.α bps_samples2.cc.data'])
-bps_chain2 = setinfo(bps_chain2, (; start_time = 0.0, stop_time = elapsed_time));
-ess_bps2 = MCMCChains.ess_rhat(bps_chain2).nt.ess_per_sec;
-
-μ̂2 = round.(mean(bps_chain2).nt[:mean], sigdigits = 4)
-ŝ2 = round.(vec(std([bps_samples2.α bps_samples2.cc.data'], dims = 1)), sigdigits = 4)
-println("μ̂ (BPS-SS) = ", μ̂2)
-
-@show info2.bound
-@show round(info2.acc / info2.total, sigdigits = 2)
-
-bps_chain2
+if abspath(PROGRAM_FILE) == @__FILE__
+    bouncy_ss_demo()
+end

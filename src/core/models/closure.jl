@@ -23,8 +23,8 @@ end
 
 model(c::ModelClosure) = c.model
 
-function (m::AbstractModel{A,B,M})(nt::NT) where {A,B,M,NT<:NamedTuple}
-    ModelClosure{Model{A,B,M},NT}(m, nt)
+function (m::AbstractModel{A,Tag,Id})(nt::NT) where {A,Tag,Id,NT<:NamedTuple}
+    ModelClosure{Model{A,Tag,Id},NT}(m, nt)
 end
 
 (mc::ModelClosure)(nt::NamedTuple) = ModelClosure(model(mc), mymerge(mc.argvals, nt))

@@ -1,14 +1,45 @@
+import Distributions as Dists
+using LinearAlgebra: Diagonal
 using Test
 using MeasureTheory
 import TransformVariables as TV
 using Aqua
 using Tilde
 
+# Test groups come from `Pkg.test(test_args = [...])`; no groups runs everything.
+const KNOWN_GROUPS = Set(["storage", "closures", "captures", "primitives", "zzb", "core"])
+const GROUPS = isempty(ARGS) ? nothing : Set(ARGS)
+if GROUPS !== nothing
+    unknown = setdiff(GROUPS, KNOWN_GROUPS)
+    isempty(unknown) || error("Unknown test group(s): $(join(sort!(collect(unknown)), ", "))")
+end
+enabled(g) = GROUPS === nothing || g in GROUPS
+
 Aqua.test_all(Tilde; ambiguities = false)
 
 include("examples-list.jl")
 
-@testset "Tilde.jl" begin
+if enabled("storage")
+    include("storage.jl")
+end
+
+if enabled("closures")
+    include("closures.jl")
+end
+
+if enabled("captures")
+    include("captures.jl")
+end
+
+if enabled("primitives")
+    include("primitives.jl")
+end
+
+if enabled("zzb")
+    include("zzb_ext.jl")
+end
+
+enabled("core") && @testset "Tilde.jl" begin
     @testset "Unit tests" begin
         @testset "Linear model" begin
             # include("linear-model.jl")
@@ -87,7 +118,7 @@ include("examples-list.jl")
     @testset "https://github.com/cscherrer/Soss.jl/issues/258#issuecomment-819035325" begin
         m1 = @model begin
             x1 ~ Tilde.Normal(0.0, 1.0)
-            x2 ~ Dists.MvNormal(fill(x1, 2), ones(2))
+            x2 ~ Dists.MvNormal(fill(x1, 2), Diagonal(ones(2)))
             return x2
         end
 
@@ -100,11 +131,12 @@ include("examples-list.jl")
 
         mm = m2(m = m1())
 
-        post = mm | (; y = 1.0)
+        # `μ` has length 2, so `y` does too
+        post = mm | (; y = [1.0, 1.0])
         t = as(post)
         @test t isa TV.TransformTuple
-        @test logdensityof(post, TV.transform(t, randn(t.dimension))) isa Real
-        @test basemeasure(mm | (y = 1.0,)) isa ProductMeasure
+        @test logdensityof(post, TV.transform(t, randn(TV.dimension(t)))) isa Real
+        @test basemeasure(post) isa ProductMeasure
         @test testvalue(mm) isa NamedTuple
     end
 

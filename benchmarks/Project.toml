@@ -1,13 +1,19 @@
 [deps]
+BenchmarkTools = "6e4b80f9-dd63-53aa-95a3-0cdb28fa8baf"
+Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
+LogExpFunctions = "2ab3a3ac-af41-5b50-aa03-7779005ae688"
+MeasureBase = "fa1605e6-acd5-459c-a1e6-7e635759db14"
+DelimitedFiles = "8bb1440f-4735-579b-a4ab-409b98df4dab"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
-MCMCChains = "c7f686f2-ff18-58e9-bc7b-31028e88f75d"
-MappedArrays = "dbb5928d-eab1-5f90-85c2-b9b0edb7c900"
+MeasureTheory = "eadaa1a4-d27c-401d-8699-e962e1bbc33b"
 Optim = "429524aa-4258-5aef-a3af-852621145aeb"
 Pathfinder = "b1d3bc72-d0e7-4279-b92f-7fa5d6d2d454"
-ProgressMeter = "92933f4c-e287-5a05-a399-4b506db050ca"
-Revise = "295af30f-e4ad-537b-8983-00126c2a3abe"
-SampleChainsDynamicHMC = "6d9fd711-e8b2-4778-9c70-c1dfb499d4c4"
 Tilde = "73a6ac3c-4b34-4cca-a813-308f7589d80d"
-TupleVectors = "615932cf-77b6-4358-adcd-5b7eba981d7e"
-UnicodePlots = "b8865327-cd53-5732-bb35-84acbb429228"
 ZigZagBoomerang = "36347407-b186-4a6a-8c98-4f4567861712"
+
+[sources]
+MeasureTheory = {url = "https://github.com/JuliaMath/MeasureTheory.jl", rev = "cs-dev"}
+Tilde = {path = ".."}

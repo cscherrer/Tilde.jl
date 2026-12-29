@@ -23,20 +23,21 @@ end
     end
 end
 
-using Tricks
-
 @inline function Accessors.set(o::O, l::Lens!!{typeof(identity)}, val::V) where {O,V}
     if ismutable(o) &&
-       static_hasmethod(iterate, Tuple{O}) &&
-       static_hasmethod(iterate, Tuple{V})
+       hasmethod(iterate, Tuple{O}) &&
+       hasmethod(iterate, Tuple{V})
         o .= val
     else
         val
     end
 end
 
+_can_setindex(o) = ismutable(o)
+_can_setindex(o::SubArray) = _can_setindex(parent(o))
+
 @inline function Accessors.set(o, l::Lens!!{<:IndexLens}, val)
-    if ismutable(o)
+    if _can_setindex(o)
         setindex!(o, val, l.pure.indices...)
     else
         Base.setindex(o, val, l.pure.indices...)
