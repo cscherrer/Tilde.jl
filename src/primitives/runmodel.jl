@@ -105,6 +105,12 @@ end
 
     argsT = argvalstype(MC)
     obsT = obstype(MC)
+
+    # A closure passed as an argument may keep a variable in a `Core.Box`
+    # (spec §5.4). This depends only on the types, so it costs nothing at run time.
+    boxed = boxed_argument_error(argsT)
+    boxed === nothing || return :(throw($boxed))
+
     parsT = NamedTuple{N,T}
 
     body = _m.body |> loadvals(argsT)

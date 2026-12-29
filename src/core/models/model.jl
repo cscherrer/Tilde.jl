@@ -55,7 +55,8 @@ toargs(vs::NTuple{N,Symbol} where {N}) = vs
 # What `@model` does with the macro-expanded body `ex`.
 function expand_model(mod::Module, args::Vector{Symbol}, ex::Expr)
     init_module!(mod)
-    solved = solve_model_body(args, ex)
+    solved = box_allowed_captures(solve_model_body(args, ex))
+    check_captures(solved)
     return Model(mod, args, lift_closures(mod, solved))
 end
 

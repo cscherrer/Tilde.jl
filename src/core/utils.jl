@@ -250,6 +250,7 @@ is_indexed(lhs) = Meta.isexpr(lhs, :ref) || Meta.isexpr(lhs, :.)
 # The variable that `lhs ~ d` rebinds: `x` for `x`, `x[i]`, `x.a`, or an
 # opticized `(x, lens)`.
 sampled_variable(x::Symbol) = x
+sampled_variable(v::JuliaVariables.Var) = v  # in a scope-solved body
 sampled_variable(_) = nothing
 
 function sampled_variable(lhs::Expr)

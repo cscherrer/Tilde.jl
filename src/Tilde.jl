@@ -44,6 +44,7 @@ for generated functions
 _unwrap_type(a::Type{<:Type}) = a.parameters[1]
 
 export model, Model, tilde, @model
+export @allow_boxed_captures, BoxedCaptureError
 
 # Methods are added by `TildeSampleChainsDynamicHMCExt`
 function sample end
@@ -64,6 +65,7 @@ include("core/models/model.jl")
 include("core/dependencies.jl")
 include("core/utils.jl")
 include("codegen/closures.jl")
+include("codegen/captures.jl")
 include("core/models/closure.jl")
 include("maybeobserved.jl")
 include("core/models/posterior.jl")

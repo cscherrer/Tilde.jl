@@ -9,9 +9,12 @@
 # `@model` runs these steps on the macro-expanded body:
 #
 #     solved = solve_model_body(args, ex)   # scope resolution
+#     solved = box_allowed_captures(solved) # see captures.jl
+#     check_captures(solved)
 #     lifted = lift_closures(mod, solved)
 #
-# A closure captures by value when it is created.
+# A closure captures by value when it is created, so `check_captures` rejects a
+# captured variable that can be assigned after that.
 
 """
     Closure(f, captures)

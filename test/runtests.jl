@@ -21,6 +21,10 @@ if enabled("closures")
     include("closures.jl")
 end
 
+if enabled("captures")
+    include("captures.jl")
+end
+
 enabled("core") && @testset "Tilde.jl" begin
     @testset "Unit tests" begin
         @testset "Linear model" begin
