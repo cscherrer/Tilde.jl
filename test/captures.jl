@@ -160,6 +160,107 @@ pass_through_kw(f; k = 0) = f
         end
     end
 
+    @testset "destructuring assignments count" begin
+        # Julia gives `(2, 3)`: the splat assigns the `s` that `f` captured.
+        splat = :(@model begin
+            s = (0,)
+            f = () -> s
+            (a, s...) = (1, 2, 3)
+            return f()
+        end)
+        @test (@test_throws BoxedCaptureError expand_unwrapped(splat)).value.vars == [:s]
+
+        nested = :(@model begin
+            s = 0
+            f = () -> s
+            ((a, s), c) = ((1, 2), 3)
+            return f()
+        end)
+        @test (@test_throws BoxedCaptureError expand_unwrapped(nested)).value.vars == [:s]
+
+        property = :(@model begin
+            s = 0
+            f = () -> s
+            (; s) = (s = 2,)
+            return f()
+        end)
+        @test (@test_throws BoxedCaptureError expand_unwrapped(property)).value.vars == [:s]
+
+        typed = :(@model begin
+            s = 0.0
+            f = () -> s
+            s::Float64 = 2.0
+            return f()
+        end)
+        @test (@test_throws BoxedCaptureError expand_unwrapped(typed)).value.vars == [:s]
+    end
+
+    @testset "a local function defined twice is rejected" begin
+        # Julia adds every method of a local function before the body runs, so
+        # the last definition wins for every call: Julia gives `(2, 2)`.
+        redefined = :(@model begin
+            g() = 1
+            a = g()
+            g() = 2
+            b = g()
+            return (a, b)
+        end)
+        err = (@test_throws ArgumentError expand_unwrapped(redefined)).value
+        @test occursin("`g`", sprint(showerror, err))
+        @test occursin("distinct names", sprint(showerror, err))
+
+        methods = :(@model begin
+            g(x) = 1
+            g(x, y) = 2
+            return g(0) + g(0, 0)
+        end)
+        @test (@test_throws ArgumentError expand_unwrapped(methods)).value isa ArgumentError
+
+        # Julia gives 2 here even though the `else` branch never runs.
+        branches = :(@model c begin
+            if c
+                g() = 1
+            else
+                g() = 2
+            end
+            return g()
+        end)
+        @test (@test_throws ArgumentError expand_unwrapped(branches)).value isa ArgumentError
+
+        # Julia: "cannot add method to a function argument".
+        argument = :(@model g begin
+            g() = 1
+            return g()
+        end)
+        err = (@test_throws ArgumentError expand_unwrapped(argument)).value
+        @test occursin("argument", sprint(showerror, err))
+    end
+
+    @testset "local functions that Julia also runs in order are accepted" begin
+        # One definition, then a plain assignment: Julia gives `(1, 5)` too.
+        reassigned = @model begin
+            g() = 1
+            a = g()
+            g = () -> 5
+            return (a, g())
+        end
+        @test predict(reassigned(), NamedTuple()) == (1, 5)
+
+        # The same name in two scopes names two functions.
+        scoped = @model begin
+            a = let
+                h() = 1
+                h()
+            end
+            b = let
+                h() = 2
+                h()
+            end
+            return (a, b)
+        end
+        @test predict(scoped(), NamedTuple()) == (1, 2)
+    end
+
     @testset "for outer is rejected" begin
         # Julia gives 3: the loop assigns the `i` that `f` captured.
         ex = :(@model begin

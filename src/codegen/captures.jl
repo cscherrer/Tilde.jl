@@ -119,8 +119,10 @@ end
 struct AssignmentSite
     site::Site
     binding::Binding
-    by_tilde::Bool
+    kind::Symbol  # `:assign`, `:tilde` (by `~`) or `:definition` (of a local function)
 end
+
+by_tilde(a::AssignmentSite) = a.kind === :tilde
 
 # A nested `@model` literal, which is a `Model` value once its macro has run, and
 # the names of the local variables in scope where it is.
@@ -136,8 +138,9 @@ struct CaptureSites
     gotos::Vector{Expr}
 end
 
-# Throws an `ArgumentError` for the control flow that the rule cannot follow:
-# `for outer`, and `@goto` in a body with closures that capture local variables.
+# Throws an `ArgumentError` for what the rule cannot follow: `for outer`,
+# `@goto` in a body with closures that capture local variables, and local
+# functions that lifting would not define as Julia does.
 function capture_sites(solved::Expr)
     found = CaptureSites(ClosureSite[], AssignmentSite[], NestedModelSite[], Expr[])
     collect_sites!(found, solved, Expr[], Int[], Expr[])
@@ -148,7 +151,36 @@ function capture_sites(solved::Expr)
             ),
         )
     end
+    check_local_functions(found)
     return found
+end
+
+# Lifting turns each definition of a local function `g` into `g = Closure(…)`,
+# which runs where the definition is. Julia instead adds every method of `g`
+# before its scope runs, so the last definition of a method applies to every
+# call, even one in a branch that never runs, and it rejects a method on an
+# argument. The two agree for a single definition of a name that is not an
+# argument (a later plain assignment to `g` rebinds it in both).
+function check_local_functions(found::CaptureSites)
+    definitions = filter(a -> a.kind === :definition, found.assignments)
+    for a in definitions
+        b = a.binding
+        if count(d -> d.binding === b, definitions) > 1
+            throw(
+                ArgumentError(
+                    "the local function `$(b.name)` is defined more than once in a model body. Julia adds every method of a local function before the body runs, so its last definition would apply to every call, but a model would apply each definition from where it appears. Give the definitions distinct names, or write a single definition that handles every case (for example with optional arguments, or an `if` on its arguments).",
+                ),
+            )
+        end
+        if b.name in b.scope.args[1].bound_inits
+            throw(
+                ArgumentError(
+                    "the local function `$(b.name)` has the name of an argument, loop variable or lambda argument, which Julia rejects (\"cannot add method to a function argument\"). Give the function another name.",
+                ),
+            )
+        end
+    end
+    return nothing
 end
 
 # `scopes` holds the enclosing `Expr(:scoped, …)`s, outermost first.
@@ -164,9 +196,9 @@ function collect_sites!(found::CaptureSites, x, nodes, path, scopes)
         opted_out = !isempty(nodes) && is_opt_out(nodes[end])
         push!(found.closures, ClosureSite(Site(copy(nodes), copy(path)), captured_bindings(x, scopes), opted_out))
     end
-    for (v, by_tilde) in assigned_vars(x)
+    for (v, kind) in assigned_vars(x)
         b = binding(v.name, scopes)
-        b === nothing || push!(found.assignments, AssignmentSite(Site(copy(nodes), copy(path)), b, by_tilde))
+        b === nothing || push!(found.assignments, AssignmentSite(Site(copy(nodes), copy(path)), b, kind))
     end
     scoped = x.head === :scoped
     scoped && push!(scopes, x)
@@ -216,25 +248,37 @@ function captured_bindings(lambda::Expr, scopes)
     return captured
 end
 
-# The local variables that `x` assigns, and whether by `~`. Indexed assignments
-# such as `x[i] = v` change a value without assigning the variable.
+# The local variables that `x` assigns, and how (see `AssignmentSite`).
+# Indexed assignments such as `x[i] = v` change a value without assigning the
+# variable.
 function assigned_vars(x::Expr)
     if x.head in ASSIGNMENT_HEADS && length(x.args) == 2
-        return [(v, false) for v in target_vars(x.args[1])]
+        return [(v, :assign) for v in target_vars(x.args[1])]
     elseif x.head === :call && length(x.args) == 3 && x.args[1] === :~
         v = sampled_variable(x.args[2])
-        return v isa Var && !v.is_global ? [(v, true)] : Tuple{Var,Bool}[]
-    elseif x.head === :function && Meta.isexpr(x.args[1], :call) && x.args[1].args[1] isa Var
-        return [(x.args[1].args[1], false)]
+        return v isa Var && !v.is_global ? [(v, :tilde)] : Tuple{Var,Symbol}[]
+    elseif x.head === :function
+        v = function_name(x)
+        return v isa Var && !v.is_global ? [(v, :definition)] : Tuple{Var,Symbol}[]
     end
-    return Tuple{Var,Bool}[]
+    return Tuple{Var,Symbol}[]
 end
 
+# The name of a named function: `function g(…) … end`, `g(…) = …` or
+# `function g end`.
+function function_name(x::Expr)
+    x.args[1] isa Var && return x.args[1]
+    Meta.isexpr(x.args[1], :call) && return x.args[1].args[1]
+    return nothing
+end
+
+# The variables in an assignment's target, including destructuring:
+# `(a, (b, c)) = …`, `(a, b...) = …`, `(; a, b) = …` and `a::T = …`.
 target_vars(v::Var) = v.is_global ? Var[] : [v]
 target_vars(_) = Var[]
 
 function target_vars(ex::Expr)
-    ex.head === :(::) && return target_vars(ex.args[1])
+    ex.head in (:(::), :...) && return target_vars(ex.args[1])
     ex.head in (:tuple, :parameters) || return Var[]
     return reduce(vcat, map(target_vars, ex.args); init = Var[])
 end
@@ -280,7 +324,7 @@ function reassignment(c::ClosureSite, a::AssignmentSite)
     end
     inside = k == length(pc) && k < length(pa)
     # `lift_function` rejects a `~` inside a lambda, with a better message.
-    inside && a.by_tilde && return nothing
+    inside && by_tilde(a) && return nothing
     later = if k == length(pc)
         inside
     elseif k == length(pa)
@@ -314,7 +358,9 @@ count. Also throw one if a nested `@model` literal uses a local variable of the
 enclosing body, which the nested model would read as a global.
 
 Throws an `ArgumentError` for `for outer`, and for `@goto` in a body with
-closures that capture local variables, whose effects the check cannot follow.
+closures that capture local variables, whose effects the check cannot follow;
+and for a local function defined more than once in a scope, or with the name of
+an argument, which lifting would not define as Julia does.
 """
 function check_captures(solved::Expr)
     found = capture_sites(solved)
@@ -331,10 +377,10 @@ end
 # variables that `~` also assigns, which `@allow_boxed_captures` cannot keep in
 # a `Ref`; then the rest.
 function reassignment_error(found::CaptureSites, rs)
-    by_tilde = filter(r -> r.assignment.by_tilde, rs)
-    if !isempty(by_tilde)
-        vars = binding_names(by_tilde)
-        return BoxedCaptureError(vars, tilde_reassignment_detail(vars, by_tilde))
+    sampling = filter(r -> by_tilde(r.assignment), rs)
+    if !isempty(sampling)
+        vars = binding_names(sampling)
+        return BoxedCaptureError(vars, tilde_reassignment_detail(vars, sampling))
     end
     sampled = filter(r -> assigned_by_tilde(found, binding(r)), rs)
     if !isempty(sampled)
@@ -346,7 +392,7 @@ function reassignment_error(found::CaptureSites, rs)
 end
 
 assigned_by_tilde(found::CaptureSites, b::Binding) =
-    any(a -> a.binding === b && a.by_tilde, found.assignments)
+    any(a -> a.binding === b && by_tilde(a), found.assignments)
 
 binding_names(rs) = unique!(Symbol[binding(r).name for r in rs])
 
@@ -454,7 +500,7 @@ end
 # The assignment of `b` that creates its `Ref`: the first one.
 function ref_init(found::CaptureSites, b::Binding)
     assignments = filter(a -> a.binding === b, found.assignments)
-    if any(a -> a.by_tilde, assignments)
+    if any(by_tilde, assignments)
         throw(
             ArgumentError(
                 "`@allow_boxed_captures` cannot keep `$(b.name)` in a `Ref`, because `$(b.name)` is assigned by `~`; don't capture `$(b.name)` in the closure, or create the closure after the last `~` that assigns it",
