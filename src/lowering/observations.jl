@@ -10,8 +10,8 @@ Lower a Level-1 `L1Model` into a [`ModelSemantics`](@ref) separating the symboli
 algebraic measure fragment (`while`, mutating `setindex!`, non-factorizable loops)
 are preserved in `residual_stmts` (`has_residual = true`).
 """
-function lower_model_semantics(ir::L1Model)::ModelSemantics
-    ctx = LoweringContext(ir)
+function lower_model_semantics(ir::L1Model; in_generated::Bool = false)::ModelSemantics
+    ctx = LoweringContext(ir; in_generated)
     ret_expr = nothing
     saw_return = false
 

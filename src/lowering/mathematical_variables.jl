@@ -16,9 +16,10 @@ struct LoweringContext
     stages::Vector{Pair{Symbol,Any}}
     pending_init_site::Base.RefValue{Any}
     residual_stmts::Vector{L1Stmt}
+    in_generated::Bool
 end
 
-function LoweringContext(ir::L1Model)
+function LoweringContext(ir::L1Model; in_generated::Bool = false)
     vars = Dict{BindingId,MTS.Variable}()
     env = Dict{BindingId,Any}()
     arg_vars = Dict{Symbol,MTS.Variable}()
@@ -41,6 +42,7 @@ function LoweringContext(ir::L1Model)
         Pair{Symbol,Any}[],
         Ref{Any}(nothing),
         L1Stmt[],
+        in_generated,
     )
 end
 
@@ -57,6 +59,7 @@ function _child_lowering_ctx(ctx::LoweringContext, sub_env::Dict{BindingId,Any} 
         ctx.stages,
         ctx.pending_init_site,
         ctx.residual_stmts,
+        ctx.in_generated,
     )
 end
 

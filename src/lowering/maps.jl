@@ -8,6 +8,41 @@ const _PURE_FOLDABLE_FNS = Set{Any}([
     Base.OneTo, Colon(),
 ])
 
+# World-age-safe symbol table for `@generated` staging without `invokelatest`
+const _KNOWN_STAGE_GLOBALS = Dict{Symbol,Any}(
+    :+ => (+), :- => (-), :* => (*), :/ => (/), :^ => (^),
+    :exp => exp, :log => log, :sqrt => sqrt, :inv => inv, :abs => abs, :abs2 => abs2,
+    :length => Base.length, :size => Base.size, :eachindex => Base.eachindex,
+    :axes => Base.axes, :first => Base.first, :last => Base.last,
+    :OneTo => Base.OneTo, :(:) => Colon(),
+    :getindex => Base.getindex, :getproperty => Base.getproperty, :getfield => Core.getfield,
+    :tuple => Core.tuple, :apply_type => Core.apply_type, :NamedTuple => Core.NamedTuple,
+    :typeassert => Core.typeassert,
+    :zeros => Base.zeros, :ones => Base.ones, :view => Base.view, :sum => Base.sum,
+    :dot => MeasureTheory.LinearAlgebra.dot,
+    :logistic => MeasureTheory.LogExpFunctions.logistic,
+    :log1pexp => MeasureTheory.LogExpFunctions.log1pexp,
+    :loggamma => MeasureTheory.SpecialFunctions.loggamma,
+    :logbeta => MeasureTheory.SpecialFunctions.logbeta,
+    :Lebesgue => MeasureBase.Lebesgue, :Counting => MeasureBase.Counting,
+    :Dirac => MeasureBase.Dirac, :weightedmeasure => MeasureBase.weightedmeasure,
+    :ℝ => MeasureBase.ℝ, :ℤ => MeasureBase.ℤ,
+    :For => MeasureTheory.For, :iid => iid,
+    :Normal => MeasureTheory.Normal, :HalfNormal => MeasureTheory.HalfNormal,
+    :Cauchy => MeasureTheory.Cauchy, :HalfCauchy => MeasureTheory.HalfCauchy,
+    :StudentT => MeasureTheory.StudentT, :HalfStudentT => MeasureTheory.HalfStudentT,
+    :Laplace => MeasureTheory.Laplace, :Uniform => MeasureTheory.Uniform,
+    :Beta => MeasureTheory.Beta, :BetaPrime => MeasureTheory.BetaPrime,
+    :Dirichlet => MeasureTheory.Dirichlet, :Gumbel => MeasureTheory.Gumbel,
+    :Exponential => MeasureTheory.Exponential, :MvNormal => MeasureTheory.MvNormal,
+    :InverseGamma => MeasureTheory.InverseGamma, :Bernoulli => MeasureTheory.Bernoulli,
+    :Poisson => MeasureTheory.Poisson, :Binomial => MeasureTheory.Binomial,
+    :Multinomial => MeasureTheory.Multinomial, :LKJCholesky => MeasureTheory.LKJCholesky,
+    :NegativeBinomial => MeasureTheory.NegativeBinomial, :BetaBinomial => MeasureTheory.BetaBinomial,
+    :Gamma => MeasureTheory.Gamma, :SnedecorF => MeasureTheory.SnedecorF,
+    :ScaledInvChiSq => MeasureTheory.ScaledInvChiSq, :NormalInvChiSq => MeasureTheory.NormalInvChiSq,
+)
+
 function _canonicalize_index_domain(dom)
     if dom isa Base.OneTo
         return 1:length(dom)
@@ -71,6 +106,10 @@ function lower_l1_expr(ex::L1Expr, ctx::LoweringContext)
         return math_var!(ctx, ex.id)
     elseif ex isa L1Global
         gref = ex.ref
+        if ctx.in_generated
+            haskey(_KNOWN_STAGE_GLOBALS, gref.name) && return _KNOWN_STAGE_GLOBALS[gref.name]
+            return gref
+        end
         if isdefined(gref.mod, gref.name) && Base.isconst(gref.mod, gref.name)
             return Base.invokelatest(getglobal, gref.mod, gref.name)
         end
