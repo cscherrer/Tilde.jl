@@ -45,10 +45,7 @@ jobs:
         continue-on-error: true
         with:
           files: lcov.info
-  # Doctests run inside `Pkg.test()` via `test/doctests.jl`. The legacy Soss-era
-  # `docs/make.jl` build is gated off until the Documenter site is ported.
   docs:
-    if: false
     name: Documentation
     runs-on: ubuntu-latest
     steps:
@@ -56,8 +53,14 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: '~1.14.0-0'
+      - uses: julia-actions/cache@v2
       - uses: julia-actions/julia-buildpkg@v1
-      - uses: julia-actions/julia-docdeploy@v1
+      - name: Build documentation
+        run: |
+          julia --project=docs -e '
+            using Pkg
+            Pkg.instantiate()
+            include("docs/make.jl")
+          '
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }}

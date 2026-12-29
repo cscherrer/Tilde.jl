@@ -1,6 +1,28 @@
 [deps]
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+InteractiveUtils = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Literate = "98b081ad-f1c9-55d3-8b20-4c87d4299306"
+MeasureBase = "fa1605e6-acd5-459c-a1e6-7e635759db14"
+MeasureTheory = "eadaa1a4-d27c-401d-8699-e962e1bbc33b"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
-Tilde = "8ce77f84-9b61-11e8-39ff-d17a774bf41c"
+SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 StableRNGs = "860ef19b-820b-49d6-a774-d7a799459cd3"
+Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
+Tilde = "73a6ac3c-4b34-4cca-a813-308f7589d80d"
+ZigZagBoomerang = "36347407-b186-4a6a-8c98-4f4567861712"
+
+[sources]
+MeasureTheory = {url = "https://github.com/JuliaMath/MeasureTheory.jl", rev = "cas"}
+Tilde = {path = ".."}
+
+[compat]
+Documenter = "1"
+ForwardDiff = "1"
+Literate = "2"
+MeasureBase = "0.15"
+MeasureTheory = "0.20"
+StableRNGs = "1"
+ZigZagBoomerang = "0.13.1"
+julia = "1.14"

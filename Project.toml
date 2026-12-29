@@ -28,7 +28,7 @@ TildeSampleChainsDynamicHMCExt = "SampleChainsDynamicHMC"
 TildeZigZagBoomerangExt = ["ZigZagBoomerang", "ForwardDiff"]
 
 [sources]
-MeasureTheory = {path = "../MeasureTheory.jl-cas"}
+MeasureTheory = {url = "https://github.com/JuliaMath/MeasureTheory.jl", rev = "cas"}
 
 [compat]
 Accessors = "0.1"
