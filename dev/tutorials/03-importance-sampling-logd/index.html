@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Importance Sampling via Radon–Nikodym · Tilde.jl</title><meta name="title" content="Importance Sampling via Radon–Nikodym · Tilde.jl"/><meta property="og:title" content="Importance Sampling via Radon–Nikodym · Tilde.jl"/><meta property="twitter:title" content="Importance Sampling via Radon–Nikodym · Tilde.jl"/><meta name="description" content="Documentation for Tilde.jl."/><meta property="og:description" content="Documentation for Tilde.jl."/><meta property="twitter:description" content="Documentation for Tilde.jl."/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Tilde.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><a class="tocitem" href="../../getting-started/">Getting Started</a></li><li><span class="tocitem">Showcase Tutorials</span><ul><li><a class="tocitem" href="../01-programs-as-measures/">Programs as Measure Algebra</a></li><li><a class="tocitem" href="../02-exact-conditioning-and-collapse/">Exact Conditioning &amp; Collapse</a></li><li class="is-active"><a class="tocitem" href>Importance Sampling via Radon–Nikodym</a><ul class="internal"><li><a class="tocitem" href="#Symbolic-Cancellation-of-Shared-(Even-Improper!)-Priors"><span>Symbolic Cancellation of Shared (Even Improper!) Priors</span></a></li><li><a class="tocitem" href="#Self-Normalized-Importance-Sampling-with-Shared-Nuisance-Structure"><span>Self-Normalized Importance Sampling with Shared Nuisance Structure</span></a></li></ul></li><li><a class="tocitem" href="../04-sticky-and-sparse-pdmp/">Sticky &amp; Sparse Graphical PDMPs</a></li><li><a class="tocitem" href="../05-zero-overhead-julia/">Plain Julia Without Compromise</a></li></ul></li><li><a class="tocitem" href="../../compiler-ir/">Compiler &amp; Measure IR</a></li><li><a class="tocitem" href="../../api/">API Reference</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Showcase Tutorials</a></li><li class="is-active"><a href>Importance Sampling via Radon–Nikodym</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Importance Sampling via Radon–Nikodym</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl/blob/main/docs/literate/03-importance-sampling-logd.jl" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Importance-Sampling-via-Radon–Nikodym-Derivatives"><a class="docs-heading-anchor" href="#Importance-Sampling-via-Radon–Nikodym-Derivatives">Importance Sampling via Radon–Nikodym Derivatives</a><a id="Importance-Sampling-via-Radon–Nikodym-Derivatives-1"></a><a class="docs-heading-anchor-permalink" href="#Importance-Sampling-via-Radon–Nikodym-Derivatives" title="Permalink"></a></h1><p>Importance sampling is fundamentally an application of the Radon–Nikodym
+derivative: to estimate expectations under a target measure <span>$\mu$</span> using draws
+from a proposal measure <span>$\nu$</span> (<span>$\mu \ll \nu$</span>), each draw <span>$x_i \sim \nu$</span> carries
+log-weight</p><p class="math-container">\[\log w(x_i) = \log \frac{d\mu}{d\nu}(x_i) = \text{logdensity\_rel}(\mu, \nu, x_i).\]</p><p>Computing <span>$\log p_\mu(x) - \log p_\nu(x)$</span> naively wastes work on every factor
+shared between <span>$\mu$</span> and <span>$\nu$</span>, and fails outright when shared nuisance
+coordinates carry improper reference measures such as <code>Lebesgue()</code>.</p><pre><code class="language-julia hljs">using Tilde
+import MeasureTheory.Symbolic as MTS
+using Random: Xoshiro
+using Statistics: mean</code></pre><h2 id="Symbolic-Cancellation-of-Shared-(Even-Improper!)-Priors"><a class="docs-heading-anchor" href="#Symbolic-Cancellation-of-Shared-(Even-Improper!)-Priors">Symbolic Cancellation of Shared (Even Improper!) Priors</a><a id="Symbolic-Cancellation-of-Shared-(Even-Improper!)-Priors-1"></a><a class="docs-heading-anchor-permalink" href="#Symbolic-Cancellation-of-Shared-(Even-Improper!)-Priors" title="Permalink"></a></h2><p>Suppose our target posterior has an improper flat intercept <code>α ~ Lebesgue()</code>, a
+weakly informative slope <code>β ~ Normal(0.0, 10.0)</code>, and an observation
+<code>y ~ Normal(α + β, 1.0)</code>. We construct a proposal sharing <code>α ~ Lebesgue()</code> (or
+a proper shared nuisance prior) while proposing <code>β</code> near the data:</p><pre><code class="language-julia hljs">target_model = @model y_obs begin
+    α ~ Lebesgue()
+    β ~ Normal(0.0, 10.0)
+    y ~ Normal(α + β, 1.0)
+end
+
+proposal_model = @model begin
+    α ~ Lebesgue()
+    β ~ Normal(2.0, 1.2)
+end
+
+target_post = target_model(2.5) | (y = 2.5,)
+proposal_mc = proposal_model()</code></pre><pre><code class="nohighlight hljs">ModelClosure given
+    arguments    ()
+    observations ()
+@model begin
+        local α
+        local β
+        α ~ Lebesgue()
+        β ~ Normal(2.0, 1.2)
+    end
+
+</code></pre><p>Inspecting <code>symbolic_logdensity_rel</code> shows that <code>MeasureTheory.Symbolic</code>
+cancels the improper <code>α ~ Lebesgue()</code> factor symbolically, leaving only the
+observation likelihood and the <code>β</code> relative log-density:</p><pre><code class="language-julia hljs">pt_sym = MTS.variable(:tr)
+symbolic_logdensity_rel(target_post, proposal_mc, pt_sym)</code></pre><pre><code class="nohighlight hljs">+(LogDensity(Normal(μ = +(tr#121.α, tr#121.β), σ = 1.0), 2.5), LogDensityRel(Normal(μ = 0.0, σ = 10.0), Normal(μ = 2.0, σ = 1.2), tr#121.β))</code></pre><p>Tilde compiles <code>logdensity_rel(target_post, proposal_mc, x)</code> via a <code>@generated</code>
+function into flat, closure-free machine code with <strong>zero heap allocations</strong>:</p><pre><code class="language-julia hljs">_rel_alloc(μ, ν, x) = @allocated logdensity_rel(μ, ν, x)
+probe = (α = 0.5, β = 2.0)
+logdensity_rel(target_post, proposal_mc, probe)
+(
+    value = logdensity_rel(target_post, proposal_mc, probe),
+    allocated_bytes = _rel_alloc(target_post, proposal_mc, probe),
+)</code></pre><pre><code class="nohighlight hljs">(value = -3.059202069404764, allocated_bytes = 0)</code></pre><h2 id="Self-Normalized-Importance-Sampling-with-Shared-Nuisance-Structure"><a class="docs-heading-anchor" href="#Self-Normalized-Importance-Sampling-with-Shared-Nuisance-Structure">Self-Normalized Importance Sampling with Shared Nuisance Structure</a><a id="Self-Normalized-Importance-Sampling-with-Shared-Nuisance-Structure-1"></a><a class="docs-heading-anchor-permalink" href="#Self-Normalized-Importance-Sampling-with-Shared-Nuisance-Structure" title="Permalink"></a></h2><p>Now take a proper two-parameter model where <code>α ~ Cauchy(0.0, 2.0)</code> is shared
+between target and proposal — Tilde never evaluates the Cauchy log-density
+when weighting samples:</p><pre><code class="language-julia hljs">is_target = @model begin
+    α ~ Cauchy(0.0, 2.0)
+    β ~ Normal(0.0, 3.0)
+    y ~ Normal(0.2 * α + β, 0.5)
+end
+
+is_proposal = @model begin
+    α ~ Cauchy(0.0, 2.0)
+    β ~ Normal(1.3, 0.6)
+end
+
+post_is = is_target() | (y = 1.5,)
+prop_is = is_proposal()
+
+symbolic_logdensity_rel(post_is, prop_is, pt_sym)</code></pre><pre><code class="nohighlight hljs">+(LogDensity(Normal(μ = +(*(0.2, tr#121.α), tr#121.β), σ = 0.5), 1.5), LogDensityRel(Normal(μ = 0.0, σ = 3.0), Normal(μ = 1.3, σ = 0.6), tr#121.β))</code></pre><pre><code class="language-julia hljs">rng = Xoshiro(2026)
+N = 4_000
+draws = [rand(rng, prop_is) for _ in 1:N]
+log_ws = [logdensity_rel(post_is, prop_is, d) for d in draws]
+max_lw = maximum(log_ws)
+ws = exp.(log_ws .- max_lw)
+ws ./= sum(ws)
+
+ess_is = 1.0 / sum(abs2, ws)
+β_mean_is = sum(w * d.β for (w, d) in zip(ws, draws))
+
+(
+    posterior_mean_β = round(β_mean_is; digits = 3),
+    effective_sample_size = round(ess_is; digits = 1),
+    alloc_per_weight_bytes = _rel_alloc(post_is, prop_is, draws[1]),
+)</code></pre><pre><code class="nohighlight hljs">(posterior_mean_β = 1.377, effective_sample_size = 1414.4, alloc_per_weight_bytes = 0)</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../02-exact-conditioning-and-collapse/">« Exact Conditioning &amp; Collapse</a><a class="docs-footer-nextpage" href="../04-sticky-and-sparse-pdmp/">Sticky &amp; Sparse Graphical PDMPs »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Tuesday 29 December 2026 20:52">Tuesday 29 December 2026</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
