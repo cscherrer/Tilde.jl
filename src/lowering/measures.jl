@@ -1,0 +1,145 @@
+# Lowering of measure constructors and composition of stochastic trace stages
+# into `MeasureTheory.Symbolic` measure expressions (`NamedProduct`, `Joint`,
+# `IndexedProduct`, `Power`, `LogWeight`, `Scale`, `SymPushforward`).
+
+function _construct_sym_measure(fn_val, kws_val::Vector{Pair{Symbol,Any}}, args_val::Vector{Any})
+    if fn_val === MeasureBase.Lebesgue || fn_val === MeasureTheory.Lebesgue
+        return isempty(args_val) ? MTS.LebesgueTerm(MeasureBase.ℝ) : MTS.LebesgueTerm(args_val[1])
+    elseif fn_val === MeasureBase.Counting || fn_val === MeasureTheory.Counting
+        return isempty(args_val) ? MTS.CountingTerm(MeasureBase.ℤ) : MTS.CountingTerm(args_val[1])
+    elseif fn_val === MeasureBase.Dirac || fn_val === MeasureTheory.Dirac
+        return MTS.DiracTerm(args_val[1])
+    elseif fn_val === MeasureBase.weightedmeasure && length(args_val) == 2
+        return MTS.LogWeight(args_val[1], MTS.tosym(args_val[2]))
+    elseif fn_val isa Type && fn_val <: MeasureBase.ParameterizedMeasure
+        # Let MeasureTheory's `@parameterized` constructors expand positional arguments
+        # (e.g. `Normal(m, s)` -> `(μ = m, σ = s)`, `Beta(a, b)` -> `(α = a, β = b)`)
+        # directly on `SymTerm`s, falling back to raw `MTS.Dist` if a constructor guards types.
+        try
+            if isempty(kws_val)
+                return MTS.tosym(fn_val(args_val...))
+            else
+                nt = NamedTuple{Tuple(kv.first for kv in kws_val)}(Tuple(kv.second for kv in kws_val))
+                return MTS.tosym(fn_val(args_val...; nt...))
+            end
+        catch
+            sym_kws = MTS.KwArg[MTS.KwArg(kv.first, kv.second) for kv in kws_val]
+            return MTS.Dist(fn_val, sym_kws, args_val)
+        end
+    elseif fn_val isa Type && fn_val <: AbstractMeasure
+        if !any(a -> a isa MTS.SymTerm, args_val) && !any(kv -> kv.second isa MTS.SymTerm, kws_val)
+            if isempty(kws_val)
+                return MTS.tosym(fn_val(args_val...))
+            else
+                nt = NamedTuple{Tuple(kv.first for kv in kws_val)}(Tuple(kv.second for kv in kws_val))
+                return MTS.tosym(fn_val(args_val...; nt...))
+            end
+        end
+        sym_kws = MTS.KwArg[MTS.KwArg(kv.first, kv.second) for kv in kws_val]
+        return MTS.Dist(fn_val, sym_kws, args_val)
+    end
+    return MTS.SymCall(fn_val, args_val)
+end
+
+function lower_l1_measure(ex::L1Expr, ctx::LoweringContext)
+    if ex isa L1Measure
+        if ex.head === :power && length(ex.args) == 2
+            base_m = lower_l1_measure(ex.args[1], ctx)
+            dims_m = lower_l1_expr(ex.args[2], ctx)
+            return MTS.Power(base_m, dims_m)
+        elseif ex.head === :iid && !isempty(ex.args)
+            base_m = lower_l1_measure(ex.args[1], ctx)
+            dim_vals = Any[lower_l1_expr(a, ctx) for a in @view ex.args[2:end]]
+            dims_m = length(dim_vals) == 1 ? dim_vals[1] : MTS.tosym(Tuple(dim_vals))
+            return MTS.Power(base_m, dims_m)
+        elseif ex.head === :for && length(ex.args) >= 2
+            fn_ex = ex.args[1]
+            k_sym = if fn_ex isa L1Lambda
+                lower_l1_lambda(fn_ex, ctx; measure_body = true)
+            else
+                f_val = lower_l1_expr(fn_ex, ctx)
+                f_val isa MTS.SymTerm ? f_val : MTS.OpaqueMap(f_val)
+            end
+            raw_inds = Any[lower_l1_expr(a, ctx) for a in @view ex.args[2:end]]
+            ind_sym = if length(raw_inds) == 1
+                idx1 = raw_inds[1]
+                idx1 isa Integer ? (1:idx1) : _canonicalize_index_domain(idx1)
+            else
+                MTS.tosym(Tuple(raw_inds))
+            end
+            return MTS.IndexedProduct(ind_sym, k_sym)
+        elseif ex.head === :condition && length(ex.args) == 2
+            base_m = lower_l1_measure(ex.args[1], ctx)
+            obs_m = lower_l1_expr(ex.args[2], ctx)
+            return MTS.Conditioned(base_m, :value, obs_m)
+        else
+            fn_val = lower_l1_expr(ex.fn, ctx)
+            kws_val = Pair{Symbol,Any}[k => lower_l1_expr(v, ctx) for (k, v) in ex.kwargs]
+            args_val = Any[lower_l1_expr(a, ctx) for a in ex.args]
+            if isempty(kws_val) && fn_val === (*) && length(args_val) == 2
+                return MTS.Scale(args_val[1], MTS.tosym(args_val[2]))
+            end
+            return _construct_sym_measure(fn_val, kws_val, args_val)
+        end
+    elseif ex isa L1Call || ex isa L1KwCall || ex isa L1BlockExpr || ex isa L1Var || ex isa L1Lit
+        val = lower_l1_expr(ex, ctx)
+        return MTS.tosym(val)
+    end
+    return MTS.tosym(lower_l1_expr(ex, ctx))
+end
+
+function _referenced_trace_fields!(out::Set{Symbol}, t, trace_var::MTS.Variable)
+    if t isa MTS.GetField && t.obj === trace_var
+        push!(out, t.field)
+        return out
+    elseif t isa MTS.SymTerm && TI.isexpr(t)
+        for a in TI.arguments(t)
+            _referenced_trace_fields!(out, a, trace_var)
+        end
+    end
+    return out
+end
+
+function _referenced_trace_fields(t, trace_var::MTS.Variable)::Set{Symbol}
+    return _referenced_trace_fields!(Set{Symbol}(), t, trace_var)
+end
+
+# Partition ordered `(site_sym => sym_measure)` stages into topological levels
+# and fold with `MTS.Joint(..., :merge)`. Purely independent models yield a single
+# flat `MTS.NamedProduct`; dependent stages yield left-nested `:merge` `Joint`s.
+function _combine_trace_stages(stages::Vector{Pair{Symbol,Any}}, trace_var::MTS.Variable)
+    isempty(stages) && return MTS.NamedProduct((), Any[])
+
+    available = Set{Symbol}()
+    levels = Vector{Vector{Pair{Symbol,Any}}}()
+    cur_level = Pair{Symbol,Any}[]
+
+    for (sym, μ) in stages
+        refs = _referenced_trace_fields(μ, trace_var)
+        # Also check if `trace_var` appears in any non-GetField way
+        raw_has_tr = trace_var in MTS.freevars(μ)
+        if !isempty(cur_level) && (!issubset(refs, available) || (raw_has_tr && isempty(refs)))
+            push!(levels, cur_level)
+            for (s_prev, _) in cur_level
+                push!(available, s_prev)
+            end
+            cur_level = Pair{Symbol,Any}[sym => μ]
+        else
+            push!(cur_level, sym => μ)
+        end
+    end
+    !isempty(cur_level) && push!(levels, cur_level)
+
+    function level_to_np(lvl::Vector{Pair{Symbol,Any}})
+        return MTS.NamedProduct(Tuple(kv.first for kv in lvl), Any[kv.second for kv in lvl])
+    end
+
+    acc = level_to_np(levels[1])
+    for lvl in @view levels[2:end]
+        tr_step = MTS.variable(:tr)
+        np_raw = level_to_np(lvl)
+        np_sub = MTS.substitute(np_raw, trace_var => tr_step)
+        acc = MTS.Joint(acc, MTS.Lambda(tr_step, np_sub), :merge)
+    end
+    return acc
+end

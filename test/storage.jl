@@ -85,16 +85,16 @@ function run_julia(env, code; errors = stderr)
     readchomp(pipeline(ignorestatus(cmd); stderr = errors))
 end
 
-# A temporary environment holding this Tilde and the probe packages in `pkgs`.
+# A temporary environment holding this Tilde (plus its local MeasureTheory/Metatheory checkouts) and `pkgs`.
 function probe_env(pkgs...)
     env = mktempdir()
-    paths = [pkgdir(Tilde), pkgs...]
+    mt_mod = MeasureTheory.Symbolic.Metatheory
+    paths = [pkgdir(mt_mod), pkgdir(MeasureTheory), pkgdir(Tilde), pkgs...]
     run_julia(
         env,
         """
         using Pkg
         Pkg.develop([Pkg.PackageSpec(path = path) for path in $(repr(paths))])
-        Pkg.add(url = "https://github.com/JuliaMath/MeasureTheory.jl", rev = "release-0.20")
         """,
     )
     return env

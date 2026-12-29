@@ -1,2 +1,4 @@
 build/
 site/
+Manifest.toml
+src/tutorials/

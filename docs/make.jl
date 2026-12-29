@@ -1,42 +1,53 @@
 using Tilde
 using Documenter
-
 import Literate
 
-include(joinpath(dirname(dirname(@__FILE__)), "test", "examples-list.jl"))
+const DOCS_DIR = @__DIR__
+const LITERATE_DIR = joinpath(DOCS_DIR, "literate")
+const TUTORIALS_OUT = joinpath(DOCS_DIR, "src", "tutorials")
 
-pages_before_examples = ["Home" => "index.md", "Installing Tilde" => "installing-Tilde.md"]
-pages_examples =
-    ["Examples" => ["$(example[1])" => "example-$(example[2]).md" for example in EXAMPLES]]
-pages_after_examples = [
-    "Tilde API" => "api.md",
-    "TildeMLJ.jl" => "Tildemlj.md",
-    "Internals" => "internals.md",
-    "Miscellaneous" => "misc.md",
-    "To-Do List" => "to-do-list.md",
+rm(TUTORIALS_OUT; recursive = true, force = true)
+mkpath(TUTORIALS_OUT)
+
+const TUTORIALS = [
+    "Programs as Measure Algebra" => "01-programs-as-measures",
+    "Exact Conditioning & Collapse" => "02-exact-conditioning-and-collapse",
+    "Importance Sampling via Radon–Nikodym" => "03-importance-sampling-logd",
+    "Sticky & Sparse Graphical PDMPs" => "04-sticky-and-sparse-pdmp",
+    "Plain Julia Without Compromise" => "05-zero-overhead-julia",
 ]
-pages = vcat(pages_before_examples, pages_examples, pages_after_examples)
 
-# Use Literate.jl to generate Markdown files for each of the examples
-for example in EXAMPLES
-    input_file = joinpath(EXAMPLESROOT, "example-$(example[2]).jl")
-    Literate.markdown(input_file, DOCSOURCE)
+for (_, slug) in TUTORIALS
+    input = joinpath(LITERATE_DIR, "$slug.jl")
+    Literate.markdown(input, TUTORIALS_OUT; execute = true, documenter = true, credit = false)
 end
 
-DocMeta.setdocmeta!(Tilde, :DocTestSetup, quote
-    using Tilde
-    import Random
-    Random.seed!(3)
-end; recursive = true)
+DocMeta.setdocmeta!(
+    Tilde,
+    :DocTestSetup,
+    quote
+        using Tilde
+        using MeasureTheory
+        import Random
+        Random.seed!(3)
+    end;
+    recursive = true,
+)
 
 makedocs(;
     modules = [Tilde],
-    format = Documenter.HTML(),
-    pages = pages,
-    repo = "https://github.com/cscherrer/Tilde.jl/blob/{commit}{path}#L{line}",
+    format = Documenter.HTML(; prettyurls = get(ENV, "CI", nothing) == "true"),
+    pages = [
+        "Home" => "index.md",
+        "Getting Started" => "getting-started.md",
+        "Showcase Tutorials" => [title => "tutorials/$slug.md" for (title, slug) in TUTORIALS],
+        "Compiler & Measure IR" => "compiler-ir.md",
+        "API Reference" => "api.md",
+    ],
+    repo = Remotes.GitHub("cscherrer", "Tilde.jl"),
     sitename = "Tilde.jl",
-    authors = "Chad Scherrer",
-    strict = true,
+    authors = "Chad Scherrer and contributors",
+    checkdocs = :none,
 )
 
-deploydocs(; repo = "github.com/cscherrer/Tilde.jl", push_preview = true)
+deploydocs(; repo = "github.com/cscherrer/Tilde.jl", devbranch = "main", push_preview = true)

@@ -103,7 +103,6 @@ include("distributions/iid.jl")
 
 include("primitives/rand.jl")
 include("primitives/logdensity.jl")
-# include("primitives/logdensity_rel.jl")
 include("primitives/insupport.jl")
 
 # include("primitives/testparams.jl")
@@ -116,6 +115,14 @@ include("ir/inline.jl")
 include("ir/level2.jl")
 include("ir/level3.jl")
 include("primitives/runmodel.jl")
+
+include("lowering/mathematical_variables.jl")
+include("lowering/maps.jl")
+include("lowering/measures.jl")
+include("lowering/loops.jl")
+include("lowering/observations.jl")
+include("lowering/integrate.jl")
+include("primitives/logdensity_rel.jl")
 
 include("transforms/utils.jl")
 

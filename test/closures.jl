@@ -186,6 +186,39 @@ end
         end
 
         @test logdensityof(m(), rand(m())) isa Float64
+
+        # Level 1 IR preserves transparent `L1Lambda` (params, captures, body, and fallback_rgf)
+        ir = Tilde.model_ir(m)
+        site = only(s for s in ir.body.stmts if s isa Tilde.L1Site)
+        @test site.measure isa Tilde.L1Measure
+        @test site.measure.head === :for
+        lam = site.measure.args[1]
+        @test lam isa Tilde.L1Lambda
+        @test length(lam.params) == 1
+        @test ir.bindings[lam.params[1]].name === :j
+        @test isempty(lam.captures)
+        @test lam.body isa Tilde.L1KwCall
+
+        # Zero-allocation ForwardDiff.Dual logdensity on `d^n` and `For`
+        m_pow_for = @model (xs, n) begin
+            μ ~ Normal()
+            y ~ Normal(μ, 1.0)^n
+            z ~ For(1:n) do i
+                Normal(μ + xs[i], 1.0)
+            end
+        end
+        xs_pf = collect(1.0:20.0)
+        obs_pf = (y = zeros(20), z = zeros(20))
+        post_pf = m_pow_for(xs_pf, 20) | obs_pf
+        dual_μ = Tilde.MeasureTheory.Symbolic !== nothing ? nothing : nothing
+        import ForwardDiff
+        dval = ForwardDiff.Dual(0.5, 1.0)
+        @test logdensityof(post_pf, (μ = dval,)) ≈
+              logdensityof(Normal(), dval) +
+              sum(logdensityof(Normal(dval, 1.0), 0.0) for _ in 1:20) +
+              sum(logdensityof(Normal(dval + xs_pf[i], 1.0), 0.0) for i in 1:20)
+        alloc_pf = @allocated logdensityof(post_pf, (μ = dval,))
+        @test alloc_pf == 0
     end
 
     @testset "multi-iterator comprehension" begin

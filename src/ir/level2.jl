@@ -223,6 +223,8 @@ function _collect_expr_assigns!(assigns::Set{BindingId}, ex::L1Expr)
             _collect_expr_assigns!(assigns, v)
         end
         foreach(a -> _collect_expr_assigns!(assigns, a), ex.args)
+    elseif ex isa L1Lambda
+        foreach(c -> _collect_expr_assigns!(assigns, c), ex.captures)
     elseif ex isa L1ShortCircuit
         _collect_expr_assigns!(assigns, ex.lhs)
         _collect_expr_assigns!(assigns, ex.rhs)

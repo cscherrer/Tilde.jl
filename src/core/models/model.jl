@@ -6,7 +6,7 @@ function Model(theModule::Module, args::Vector{Symbol}, body::Expr, ir = nothing
         ls = box_allowed_captures(lower_model_syntax(theModule, args, body))
         check_captures(ls)
         lifted_ls, body = lift_closures(ls)
-        ir = build_l1_model(lifted_ls)
+        ir = canonicalize_l1_measures(build_l1_model(lifted_ls))
     end
     A = NamedTuple{Tuple(args)}
     Tag = modtag(theModule)
@@ -74,7 +74,7 @@ function expand_model(
     ls = box_allowed_captures(ls)
     check_captures(ls)
     lifted_ls, lifted_expr = lift_closures(ls)
-    ir = build_l1_model(lifted_ls)
+    ir = canonicalize_l1_measures(build_l1_model(lifted_ls))
     return Model(mod, args, lifted_expr, ir)
 end
 

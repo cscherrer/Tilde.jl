@@ -501,6 +501,14 @@ function jnode_to_expr(
         return Expr(:(=), jnode_to_expr(cs[1], bindings, sym_map, loops), jnode_to_expr(cs[2], bindings, sym_map, loops))
     elseif h === :block
         return _jblock_to_expr(node, bindings, sym_map, loops; value_pos = true)
+    elseif h === :lifted_closure
+        spec = node.val
+        return Expr(
+            :call,
+            Closure,
+            spec.rgf,
+            Expr(:tuple, Any[jnode_to_expr(c, bindings, sym_map, loops) for c in cs]...),
+        )
     elseif h === :call
         if !isempty(cs) && is_core(cs[1], :tuple)
             return Expr(:tuple, Any[jnode_to_expr(c, bindings, sym_map, loops) for c in @view cs[2:end]]...)

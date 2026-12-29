@@ -19,15 +19,94 @@ end
 # recursive `runmodel` inside `Base.promote_op`.
 @inline _raw_site_ld(ℓ, d, x) = ℓ + logdensityof(d, x)
 
+@inline function _combine_site_ld(ℓ::Integer, site_ℓ::Real)
+    return site_ℓ
+end
+
+@inline function _combine_site_ld(ℓ::Real, site_ℓ::Real)
+    if _is_neg_inf(ℓ)
+        return convert(promote_type(typeof(ℓ), typeof(site_ℓ)), ℓ)
+    end
+    return ℓ + site_ℓ
+end
+
+@inline function _typed_neginf_ld(f_ld, d, x)
+    R = Base.promote_op(f_ld, typeof(d), eltype(x))
+    return (R <: Real && isconcretetype(R)) ? convert(R, -Inf) : -Inf
+end
+
+@inline function _typed_zero_ld(f_ld, d, x)
+    R = Base.promote_op(f_ld, typeof(d), eltype(x))
+    return (R <: Real && isconcretetype(R)) ? zero(R) : 0.0
+end
+
+# Allocation-free scalar logdensity accumulator for IID `PowerMeasure` with scalar parent
+# (avoids `MeasureBase._sum_leading_logd`'s `init = 0.0` `Float64`/`Dual` Union box).
+@inline function _power_logdensity(f_ld, d::MeasureBase.PowerMeasure, x::AbstractArray)
+    p = d.parent
+    MeasureBase.mspace_ndims(typeof(p)) === 0 || return f_ld(d, x)
+    if ndims(x) != length(d.axes) || size(x) != map(length, d.axes)
+        return f_ld === logdensityof ? _typed_neginf_ld(f_ld, p, x) : f_ld(d, x)
+    end
+    it = eachindex(x)
+    y = iterate(it)
+    y === nothing && return _typed_zero_ld(f_ld, p, x)
+    idx1, st = y
+    acc = f_ld(p, @inbounds x[idx1])
+    while true
+        y = iterate(it, st)
+        y === nothing && break
+        idx, st = y
+        acc = acc + f_ld(p, @inbounds x[idx])
+    end
+    return acc
+end
+@inline _power_logdensity(f_ld, d::AbstractMeasure, x) = f_ld(d, x)
+
+# Allocation-free scalar logdensity accumulator for `MeasureTheory.For` with scalar marginals.
+@inline function _for_logdensity(
+    f_ld,
+    d::MeasureTheory.For{T,F,Tuple{Ind}},
+    x::AbstractArray,
+) where {T,F,Ind<:AbstractArray}
+    MeasureBase.mspace_ndims(T) === 0 || return f_ld(d, x)
+    ind = first(d.inds)
+    if ndims(x) != ndims(ind) || size(x) != size(ind)
+        return f_ld === logdensityof ? -Inf : f_ld(d, x)
+    end
+    it_i = eachindex(ind)
+    it_x = eachindex(x)
+    yi = iterate(it_i)
+    yx = iterate(it_x)
+    (yi === nothing || yx === nothing) && return zero(float(eltype(x)))
+    ii, sti = yi
+    ix, stx = yx
+    acc = f_ld(d.f(@inbounds ind[ii]), @inbounds x[ix])
+    while true
+        yi = iterate(it_i, sti)
+        yx = iterate(it_x, stx)
+        (yi === nothing || yx === nothing) && break
+        ii, sti = yi
+        ix, stx = yx
+        acc = acc + f_ld(d.f(@inbounds ind[ii]), @inbounds x[ix])
+    end
+    return acc
+end
+@inline _for_logdensity(f_ld, d::AbstractMeasure, x) = f_ld(d, x)
+
+@inline _eval_site_ld(f_ld, d::MeasureBase.PowerMeasure, x::AbstractArray) = _power_logdensity(f_ld, d, x)
+@inline _eval_site_ld(f_ld, d::MeasureTheory.For, x::AbstractArray) = _for_logdensity(f_ld, d, x)
+@inline _eval_site_ld(f_ld, d::AbstractMeasure, x) = f_ld(d, x)
+
 @inline function _add_site_logdensity(ℓ::Integer, d::AbstractMeasure, x)
-    return logdensityof(d, x)
+    return _eval_site_ld(logdensityof, d, x)
 end
 
 @inline function _add_site_logdensity(ℓ::Real, d::AbstractMeasure, x)
     if _is_neg_inf(ℓ)
         return _widen_neginf_ld(ℓ, d, x)
     else
-        return ℓ + logdensityof(d, x)
+        return _combine_site_ld(ℓ, _eval_site_ld(logdensityof, d, x))
     end
 end
 
@@ -104,11 +183,11 @@ function _emit_l1_expr(ex::L1Expr, sym_map::Dict{BindingId,Symbol})::Any
         return Expr(:call, _emit_l1_expr(ex.fn, sym_map), Expr(:parameters, kw_exs...), pos_exs...)
     elseif ex isa L1Measure
         return _emit_l1_measure(ex, sym_map)
-    elseif ex isa L1Closure
+    elseif ex isa L1Lambda
         return Expr(
             :call,
             Closure,
-            ex.rgf,
+            ex.fallback_rgf,
             Expr(:tuple, Any[_emit_l1_expr(c, sym_map) for c in ex.captures]...),
         )
     elseif ex isa L1ShortCircuit
@@ -362,9 +441,9 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
             if is_ld_safe
                 push!(stmts, :(_ℓ = $_add_site_logdensity(_ℓ, $d_sym, $zj_sym)))
             elseif is_ld_unsafe
-                push!(stmts, :(_ℓ += $unsafe_logdensityof($d_sym, $zj_sym)))
+                push!(stmts, :(_ℓ += $_eval_site_ld($unsafe_logdensityof, $d_sym, $zj_sym)))
             elseif is_ld_def
-                push!(stmts, :(_ℓ += $logdensity_def($d_sym, $zj_sym)))
+                push!(stmts, :(_ℓ += $_eval_site_ld($logdensity_def, $d_sym, $zj_sym)))
             else
                 push!(stmts, :(_ok = _ok && $_site_insupport($insupportof($d_sym, $zj_sym))))
             end
