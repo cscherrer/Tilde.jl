@@ -91,7 +91,6 @@ end
     zj = lens(z)
     xj = predict(FixedRNG(), d, zj)
     # insupport(d, lens(x)) || return (x, ReturnNow(-Inf))
-    pred = predict(FixedRNG(), d, zj)
     @reset ctx.ℓ += logdensity_def(d, zj)
     (xj, ctx)
 end

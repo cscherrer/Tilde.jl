@@ -1,4 +1,5 @@
 import Distributions as Dists
+using LinearAlgebra: Diagonal
 using Test
 using MeasureTheory
 import TransformVariables as TV
@@ -6,7 +7,12 @@ using Aqua
 using Tilde
 
 # Test groups come from `Pkg.test(test_args = [...])`; no groups runs everything.
+const KNOWN_GROUPS = Set(["storage", "closures", "captures", "primitives", "zzb", "core"])
 const GROUPS = isempty(ARGS) ? nothing : Set(ARGS)
+if GROUPS !== nothing
+    unknown = setdiff(GROUPS, KNOWN_GROUPS)
+    isempty(unknown) || error("Unknown test group(s): $(join(sort!(collect(unknown)), ", "))")
+end
 enabled(g) = GROUPS === nothing || g in GROUPS
 
 Aqua.test_all(Tilde; ambiguities = false)
@@ -112,7 +118,7 @@ enabled("core") && @testset "Tilde.jl" begin
     @testset "https://github.com/cscherrer/Soss.jl/issues/258#issuecomment-819035325" begin
         m1 = @model begin
             x1 ~ Tilde.Normal(0.0, 1.0)
-            x2 ~ Dists.MvNormal(fill(x1, 2), ones(2))
+            x2 ~ Dists.MvNormal(fill(x1, 2), Diagonal(ones(2)))
             return x2
         end
 

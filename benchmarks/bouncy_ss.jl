@@ -85,6 +85,9 @@ function make_grads(data, K, MAP, ∇MAP)
         TV.transform(as_post, θ),
     )
 
+    # Note: the second directional derivative estimates `v' (H_ss(x) - H_ss(MAP)) v`
+    # and omits the constant `v' H(MAP) v` curvature term at `MAP` (inherited from the
+    # pre-P1 subsampling script; P4 replaces this with an IR-derived estimator).
     function dneglogp(t, x, v, args...) # two directional derivatives
         seed = hash(t)
         f(s) = ss_obj(x + s * v, seed) - ss_obj(MAP + s * v, seed)

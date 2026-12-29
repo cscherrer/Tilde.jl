@@ -5,7 +5,7 @@ using LinearAlgebra: dot
 using Statistics: mean, var
 
 # Bayesian logistic regression on `lr.data`
-model_lr = @model (At, y, σ) begin
+const model_lr = @model (At, y, σ) begin
     d, n = size(At)
     θ ~ Normal(σ = σ)^d
     for j in 1:n

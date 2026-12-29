@@ -117,7 +117,7 @@ function is_closed_module(mod::Module)
     try
         ccall(:jl_check_top_level_effect, Cvoid, (Any, Cstring), mod, "@model")
     catch err
-        err isa ErrorException || rethrow()
+        (err isa ErrorException && occursin("closed module", err.msg)) || rethrow()
         return true
     end
     return false

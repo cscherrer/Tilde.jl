@@ -66,7 +66,9 @@ Available when ZigZagBoomerang and ForwardDiff are loaded. Returns a
 Further arguments to `dneglogp` and `∇neglogp!` are ignored. The functions share
 preallocated buffers, so use a separate `pdmp_functions(post)` for each thread.
 `∂neglogp` and `dneglogp` don't allocate after the first call, provided the
-model's density doesn't and its array parameters are unconstrained.
+model's density doesn't and its array parameters are unconstrained. Unconstrained
+array parameters are passed to `post` as `SubArray` views of the input vector,
+so the model body must not retain references to them beyond the density call.
 """
 function pdmp_functions end
 export pdmp_functions

@@ -72,7 +72,7 @@ zzb_directional_allocs(F, x, v) = @allocated F.dneglogp(0.0, x, v)
         g = -ForwardDiff.gradient(H.ℓ, z)
         @test H.∂neglogp(z, 3) ≈ g[3]
         zzb_partial_allocs(H, z, 3)
-        # `logdensityof` on a model with a submodel allocates, even on `Float64`
+        # `logdensityof` on a model with a submodel allocates until P2 inlines concrete submodels
         @test_broken zzb_partial_allocs(H, z, 3) == 0
     end
 

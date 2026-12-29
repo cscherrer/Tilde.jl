@@ -52,10 +52,32 @@ end
 toargs(vs::Vector{Symbol}) = Tuple(vs)
 toargs(vs::NTuple{N,Symbol} where {N}) = vs
 
+const RUNMODEL_RESERVED = (:_mc, :_cfg, :_ctx, :_pars, :_args, :_obs, :_params, :_MC, :_N, :_T)
+
+function check_reserved_names(args::Vector{Symbol}, solved::Expr)
+    for a in args
+        a in RUNMODEL_RESERVED && throw(
+            ArgumentError("`$a` is reserved for Tilde's code generator; choose another variable name"),
+        )
+    end
+    MacroTools.postwalk(solved) do x
+        if x isa JuliaVariables.Var && !x.is_global && x.name in RUNMODEL_RESERVED
+            throw(
+                ArgumentError(
+                    "`$(x.name)` is reserved for Tilde's code generator; choose another variable name",
+                ),
+            )
+        end
+        return x
+    end
+    return nothing
+end
+
 # What `@model` does with the macro-expanded body `ex`.
 function expand_model(mod::Module, args::Vector{Symbol}, ex::Expr)
     init_module!(mod)
     solved = box_allowed_captures(solve_model_body(args, ex))
+    check_reserved_names(args, solved)
     check_captures(solved)
     return Model(mod, args, lift_closures(mod, solved))
 end

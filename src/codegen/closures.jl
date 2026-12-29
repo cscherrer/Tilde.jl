@@ -108,7 +108,7 @@ Lift every lambda in the scope-solved model body `solved` (see
 [`solve_model_body`](@ref)) to a `RuntimeGeneratedFunction` cached in `mod`, and
 return the body as a plain expression. Each lambda becomes
 
-    Closure(RuntimeGeneratedFunction(mod, mod, :((caps..., args...) -> body)), (caps...,))
+    Closure(RuntimeGeneratedFunction(mod, mod, :((caps..., args...) -> body); opaque_closures = false), (caps...,))
 
 where `caps` are the local variables it captures, and a named local function `f`
 becomes `f = Closure(…)`. Free globals inside a lifted body become
@@ -122,9 +122,19 @@ lift_closures(mod::Module, solved::Expr) = unsolve(lift(mod, solved))
 
 lift(::Module, x) = x
 
+is_unscoped_method_lhs(lhs) =
+    Meta.isexpr(lhs, :where) ||
+    (Meta.isexpr(lhs, :(::)) && (Meta.isexpr(lhs.args[1], :call) || Meta.isexpr(lhs.args[1], :where)))
+
 function lift(mod::Module, ex::Expr)
     if ex.head === :function && length(ex.args) == 2 && Meta.isexpr(ex.args[2], :scoped)
         return lift_function(mod, ex.args[1], ex.args[2])
+    elseif ex.head === :function || (ex.head === :(=) && length(ex.args) == 2 && is_unscoped_method_lhs(ex.args[1]))
+        throw(
+            ArgumentError(
+                "a local function in a model body takes only a name and arguments, not a return type, `where` clause or qualified name: `$(unsolve(ex.args[1]))`",
+            ),
+        )
     end
     return Expr(ex.head, map(a -> lift(mod, a), ex.args)...)
 end

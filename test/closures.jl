@@ -300,5 +300,17 @@ end
         err = expansion_error(ex)
         @test err isa ArgumentError
         @test occursin("fact", sprint(showerror, err))
+
+        ret_typed = :(@model begin
+            g()::Int = 1
+            return g()
+        end)
+        @test expansion_error(ret_typed) isa ArgumentError
+
+        where_fn = :(@model begin
+            g(x::T) where {T} = 1
+            return g(1)
+        end)
+        @test expansion_error(where_fn) isa ArgumentError
     end
 end

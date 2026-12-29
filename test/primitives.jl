@@ -195,4 +195,32 @@ end
     pars = (; M = 0.0, MC = [0.0, 0.0])
     @test logdensityof(post, pars) ≈ 4 * logdensityof(Normal(), 0.0)
     @test keys(rand(m(2, 0.0))) == (:M, :MC, :x)
+
+    for bad in (:(@model _ctx begin x ~ Normal() end), :(@model begin _pars ~ Normal() end))
+        err = try
+            macroexpand(@__MODULE__, bad)
+            nothing
+        catch e
+            e isa LoadError ? e.error : e
+        end
+        @test err isa ArgumentError
+        @test occursin("reserved", sprint(showerror, err))
+    end
+end
+
+@testset "submodel logdensityof value" begin
+    inner = @model begin
+        β ~ Normal()^3
+    end
+    outer = @model inner begin
+        s ~ Normal()
+        a ~ inner()
+        y ~ Normal(μ = s + sum(a.β))
+    end
+    post = outer(inner = inner) | (y = 1.0,)
+    pars = (s = 0.2, a = (β = [0.1, 0.2, 0.3],))
+    @test logdensityof(post, pars) ≈
+          logdensityof(Normal(), 0.2) +
+          logdensityof(Normal()^3, pars.a.β) +
+          logdensityof(Normal(μ = 0.8), 1.0)
 end
