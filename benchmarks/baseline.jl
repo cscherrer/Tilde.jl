@@ -24,6 +24,7 @@ function lr_logdensity_hand(θ, At, y, σ)
 end
 
 struct HandTag end
+struct RawTag end
 
 # Gradient and partial derivative of the hand-written density, with the same
 # ForwardDiff techniques and preallocation as `pdmp_functions`
@@ -37,6 +38,24 @@ function hand_derivatives(At, y, σ, dim)
         checkbounds(x, i)
         for j in eachindex(buffer, x)
             buffer[j] = Dual{HandTag}(x[j], Float64(i == j))
+        end
+        ForwardDiff.partials(neglogp(buffer), 1)
+    end
+    return (; ∇neglogp!, ∂neglogp)
+end
+
+# The same for the Tilde posterior without `TV.transform_and_logjac`, which
+# `pdmp_functions` includes and the hand-written density doesn't need
+function raw_derivatives(post, dim)
+    neglogp(θ) = -logdensityof(post, (; θ))
+    config = ForwardDiff.GradientConfig(neglogp, zeros(dim))
+    ∇neglogp!(g, x) = ForwardDiff.gradient!(g, neglogp, x, config)
+
+    buffer = Vector{Dual{RawTag,Float64,1}}(undef, dim)
+    function ∂neglogp(x, i)
+        checkbounds(x, i)
+        for j in eachindex(buffer, x)
+            buffer[j] = Dual{RawTag}(x[j], Float64(i == j))
         end
         ForwardDiff.partials(neglogp(buffer), 1)
     end
@@ -61,10 +80,11 @@ function baseline_benchmarks()
     post = model_lr(At, y, σ) | (; y)
     F = Tilde.pdmp_functions(post)
     H = hand_derivatives(At, y, σ, F.dim)
+    R = raw_derivatives(post, F.dim)
 
     x = randn(Xoshiro(1), F.dim)
     pars = (; θ = x)
-    g_tilde, g_hand = zero(x), zero(x)
+    g_tilde, g_hand, g_raw = zero(x), zero(x), zero(x)
 
     check_agreement(
         "logdensity",
@@ -79,6 +99,9 @@ function baseline_benchmarks()
     )
     check_agreement("partial", F.∂neglogp(x, 7), H.∂neglogp(x, 7); rtol = 1e-10)
     check_agreement("partial vs gradient", F.∂neglogp(x, 7), g_hand[7]; rtol = 1e-10)
+
+    check_agreement("raw gradient", R.∇neglogp!(g_raw, x), g_hand; rtol = 1e-10)
+    check_agreement("raw partial", R.∂neglogp(x, 7), H.∂neglogp(x, 7); rtol = 1e-10)
 
     # The control variate of the stochastic gradient is at zero, since its cost
     # doesn't depend on where it is, and finding the MAP is slow
@@ -106,37 +129,38 @@ function baseline_benchmarks()
         logdensity_tilde = ℓ_tilde,
         logdensity_hand = ℓ_hand,
         gradient_tilde = median(@benchmark $(F.∇neglogp!)($g_tilde, 0.0, $x)),
+        gradient_tilde_raw = median(@benchmark $(R.∇neglogp!)($g_raw, $x)),
         gradient_hand = median(@benchmark $(H.∇neglogp!)($g_hand, $x)),
         partial_tilde = median(@benchmark $(F.∂neglogp)($x, 7)),
+        partial_tilde_raw = median(@benchmark $(R.∂neglogp)($x, 7)),
         partial_hand = median(@benchmark $(H.∂neglogp)($x, 7)),
         ss_gradient = median(@benchmark $(S.∇neglogp!)($g_ss, 1.0, $x_ss)),
         gap_logdensity = time(ℓ_tilde) / time(ℓ_hand),
     )
 end
 
-# The notes paragraph of the results file. Numbers from `results` are current;
-# the others were measured once and are dated.
+# The notes paragraph of the results file. It quotes only numbers from `results`.
 function baseline_notes(results)
+    ratio(a, b) = round(time(results[a]) / time(results[b]); digits = 2)
     name = argmax((:logdensity, :gradient, :partial)) do k
         time(results[Symbol(k, :_tilde)]) / time(results[Symbol(k, :_hand)])
     end
-    tilde = time(results[Symbol(name, :_tilde)])
-    hand = time(results[Symbol(name, :_hand)])
+    tilde, hand = Symbol(name, :_tilde), Symbol(name, :_hand)
     cause =
         name === :logdensity ?
-        "Hypothesis (not measured in this run): the per-site `-Inf` branch." :
-        "Hypothesis (not measured): the cost is in how ForwardDiff duals pass " *
-        "through the generated model body and the MeasureTheory densities."
+        "Hypothesis (not measured): the cause is the per-site `-Inf` branch." :
+        "Hypothesis (not measured): most of the rest is in how ForwardDiff duals " *
+        "pass through the generated model body and the MeasureTheory densities."
     return string(
         "The biggest Tilde vs hand-written gap is the ", name, " (",
-        BenchmarkTools.prettytime(tilde), " vs ", BenchmarkTools.prettytime(hand),
-        ", ", round(tilde / hand; digits = 2), "×). ", cause, " ",
-        "In a one-off A/B on 2026-12-28 with the per-site `-Inf` branch removed, ",
-        "the branch cost about 0.9 μs of `logdensity_tilde` (essentially the ",
-        "whole logdensity gap then) and nothing on the gradient. ",
-        "`ss_gradient` has no hand-written pair. ",
-        "`gradient_tilde` varies between Julia processes (76 to 87 μs over the ",
-        "runs of 2026-12-28, `gradient_hand` 63 to 64 μs), so compare several.",
+        BenchmarkTools.prettytime(time(results[tilde])), " vs ",
+        BenchmarkTools.prettytime(time(results[hand])), ", ", ratio(tilde, hand), "×). ",
+        "`gradient_tilde` and `partial_tilde` include `TV.transform_and_logjac`, ",
+        "which the hand-written and `logdensity` entries don't. Without it (the ",
+        "`_raw` entries) the ratios to hand-written are ",
+        ratio(:gradient_tilde_raw, :gradient_hand), "× for the gradient and ",
+        ratio(:partial_tilde_raw, :partial_hand), "× for the partial. ", cause,
+        " `ss_gradient` has no hand-written pair.",
     )
 end
 

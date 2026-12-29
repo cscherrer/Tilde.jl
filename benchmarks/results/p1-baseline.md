@@ -7,14 +7,16 @@
 
 | entry | median time | memory (bytes) | allocations |
 |---|---:|---:|---:|
-| `logdensity_tilde` | 17.614 μs | 0 | 0 |
-| `logdensity_hand` | 16.832 μs | 0 | 0 |
-| `gradient_tilde` | 77.186 μs | 0 | 0 |
-| `gradient_hand` | 63.109 μs | 0 | 0 |
-| `partial_tilde` | 18.605 μs | 0 | 0 |
-| `partial_hand` | 16.110 μs | 0 | 0 |
-| `ss_gradient` | 1.118 ms | 2939536 | 896 |
+| `logdensity_tilde` | 17.673 μs | 0 | 0 |
+| `logdensity_hand` | 16.872 μs | 0 | 0 |
+| `gradient_tilde` | 78.298 μs | 0 | 0 |
+| `gradient_tilde_raw` | 76.365 μs | 0 | 0 |
+| `gradient_hand` | 64.071 μs | 0 | 0 |
+| `partial_tilde` | 18.616 μs | 0 | 0 |
+| `partial_tilde_raw` | 18.626 μs | 0 | 0 |
+| `partial_hand` | 16.091 μs | 0 | 0 |
+| `ss_gradient` | 1.137 ms | 2939536 | 896 |
 
 `gap_logdensity` (`logdensity_tilde / logdensity_hand`): 1.05
 
-The biggest Tilde vs hand-written gap is the gradient (77.186 μs vs 63.109 μs, 1.22×). Hypothesis (not measured): the cost is in how ForwardDiff duals pass through the generated model body and the MeasureTheory densities. In a one-off A/B on 2026-12-28 with the per-site `-Inf` branch removed, the branch cost about 0.9 μs of `logdensity_tilde` (essentially the whole logdensity gap then) and nothing on the gradient. `ss_gradient` has no hand-written pair. `gradient_tilde` varies between Julia processes (76 to 87 μs over the runs of 2026-12-28, `gradient_hand` 63 to 64 μs), so compare several.
+The biggest Tilde vs hand-written gap is the gradient (78.298 μs vs 64.071 μs, 1.22×). `gradient_tilde` and `partial_tilde` include `TV.transform_and_logjac`, which the hand-written and `logdensity` entries don't. Without it (the `_raw` entries) the ratios to hand-written are 1.19× for the gradient and 1.16× for the partial. Hypothesis (not measured): most of the rest is in how ForwardDiff duals pass through the generated model body and the MeasureTheory densities. `ss_gradient` has no hand-written pair.

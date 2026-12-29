@@ -136,22 +136,26 @@ function bouncy_ss_demo(; n = 1000, K = 500, N = 100_000, C = 400, seed = 1)
         missing, # legacy
     )
 
-    sampler = ZZB.NotFactSampler(
+    # A function, so each run starts from the same state
+    make_sampler(zzb_seed) = ZZB.NotFactSampler(
         Z,
         (F.dneglogp, F.∇neglogp!),
         ZZB.LocalBound(10.0), # initial guess for the bound
-        0.0 => (copy(MAP), v0),
-        ZZB.Rng((rand(rng, UInt64), rand(rng, UInt64))),
+        0.0 => (copy(MAP), copy(v0)),
+        ZZB.Rng(zzb_seed),
         (),
         (;
             adapt = true, # adapt the bound
             subsample = true, # keep only samples at refreshment times
         ),
     )
+    zzb_seed = (rand(rng, UInt64), rand(rng, UInt64))
 
+    params(x) = TV.transform(F.as_post, x)
+
+    collect_samples(params, make_sampler(zzb_seed), 10) # compile before timing
     elapsed = @elapsed begin
-        samples, info =
-            collect_samples(x -> TV.transform(F.as_post, x), sampler, n)
+        samples, info = collect_samples(params, make_sampler(zzb_seed), n)
     end
     draws = [[s.α; s.cc] for s in samples]
     μ̂ = mean(draws)
