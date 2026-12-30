@@ -519,7 +519,7 @@ end
 
 Construct a decomposable independent product `(; x = left, y = right)` of two
 measures or probabilistic circuits, supporting generative sampling, factorized
-`logdensityof`, `basemeasure`, `as`, decomposable [`marginal_measure`](@ref), and
+`logdensityof`, `basemeasure`, `as`, decomposable [`marginal`](@ref), and
 distributive factorization via [`simplify_circuit`](@ref).
 """
 independent(left, right) =
@@ -629,8 +629,10 @@ function marginalize_circuit(m::CircuitMixture, keep::Symbol)
     return CircuitMixture(m.weights, [marginalize_circuit(c, keep) for c in m.components])
 end
 
-marginal_measure(c::Union{CircuitProduct,CircuitMixture}, keep::Symbol; kwargs...) =
-    marginalize_circuit(c, keep)
+function marginal(c::Union{CircuitProduct,CircuitMixture}, site; kwargs...)
+    site isa Symbol || throw(ArgumentError("Circuit marginal expects a Symbol coordinate, got $site"))
+    return marginalize_circuit(c, site)
+end
 
 ###############################################################################
 # 6. Markov chains, autoregressive sequence generators & kernel interpolation

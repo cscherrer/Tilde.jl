@@ -1,7 +1,7 @@
 # Value-preserving pushforward measure (`MappedMeasure`) supporting arbitrary
 # Julia codomains (functions, measures, `missing`, tuples, numbers), exact/MC
 # decision queries (`expectation`, `prob_of`, `quantile_of`), and closed-form
-# posterior pushforwards over random functions (`posterior_return`).
+# linear-Gaussian basis-function marginalization (dispatched via `marginal`).
 
 """
     MappedMeasure(f, origin)
@@ -359,39 +359,15 @@ function _try_exact_gaussian_function_posterior(
     )
 end
 
-"""
-    posterior_return(post::ModelPosterior, site::Symbol)
-
-Extract the posterior measure over the **return value** of submodel site `site`
-(for example, the posterior measure over functions `f ~ random_line()` inside
-`noisy_observations(functions = random_line(), x = x, σ = 0.2) | (y = y,)`).
-"""
-function posterior_return(post::ModelPosterior, site::Symbol)
-    av = argvals(post)
-    # Locate the submodel closure bound to `site` if passed as an argument or in `measures`
-    sub_mc = nothing
-    ir = model_ir(model(post))::L1Model
-    for st in ir.body.stmts
-        if st isa L1Site && st.path == SitePath(site)
-            if st.measure isa L1Var
-                aname = ir.bindings[(st.measure::L1Var).id].name
-                if haskey(av, aname) && getproperty(av, aname) isa ModelClosure
-                    sub_mc = getproperty(av, aname)::ModelClosure
-                end
-            elseif st.measure isa L1Lit && (st.measure::L1Lit).val isa ModelClosure
-                sub_mc = (st.measure::L1Lit).val::ModelClosure
-            end
+function marginal(μ::AbstractMeasure, site)
+    if site isa Symbol && μ isa MeasureBase.ProductMeasure
+        ms = MeasureBase.marginals(μ)
+        if ms isa NamedTuple && haskey(ms, site)
+            return getproperty(ms, site)
         end
     end
-
-    if sub_mc !== nothing
-        exact_fn_post = _try_exact_gaussian_function_posterior(post, site, sub_mc)
-        exact_fn_post !== nothing && return exact_fn_post
-        norm_p = normalized_posterior(post)
-        return MappedMeasure(tr -> predict(FixedRNG(), sub_mc, getproperty(tr, site)), norm_p)
-    end
-    return marginal_posterior(post, site)
+    return MappedMeasure(nt -> _extract_site_val(nt, site), μ)
 end
 
 export MappedMeasure, mapped_measure
-export expectation, prob_of, quantile_of, posterior_return
+export expectation, prob_of, quantile_of

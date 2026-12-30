@@ -4,7 +4,7 @@
 # the classic **1986 Space Shuttle Challenger O-ring thermal-distress dataset**
 # ($N = 23$ pre-accident flights), propagating full parameter uncertainty into the
 # $31^\circ\text{F}$ launch-morning forecast and checking regime calibration via
-# [`posterior_predictive`](@ref).
+# [`predictive`](@ref).
 
 using Tilde
 using CairoMakie #hide
@@ -150,13 +150,13 @@ end #hide
 #
 # Evaluating `logistic_prob(d.α + d.β * standardize_temp(31.0))` across posterior
 # draws propagates full parameter uncertainty into the $31^\circ\text{F}$ launch
-# forecast, while [`posterior_predictive`](@ref) checks model calibration across
+# forecast, while [`predictive`](@ref) checks model calibration across
 # cold ($\le 65^\circ\text{F}$), moderate ($66\text{--}72^\circ\text{F}$), and
 # warm ($\ge 73^\circ\text{F}$) launches:
 
 p_31_draws = [logistic_prob(d.α + d.β * standardize_temp(31.0)) for d in draws_logit]
 p_75_draws = [logistic_prob(d.α + d.β * standardize_temp(75.0)) for d in draws_logit]
-y_rep_logit = posterior_predictive(post_logit, draws_logit);
+y_rep_logit = predictive(post_logit, draws_logit);
 
 (
     p_distress_at_31F_90ci = round.(quantile(p_31_draws, [0.05, 0.50, 0.95]); digits = 4),

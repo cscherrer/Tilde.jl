@@ -171,7 +171,7 @@ function cas_composability_demo(; n_reg = 10_000, seed = 42)
         ],
     )
     factored_circuit = simplify_circuit(raw_circuit)
-    marg_x_circuit = marginal_measure(factored_circuit, :x)
+    marg_x_circuit = marginal(factored_circuit, :x)
 
     # 19. Language models as composable kernels: local vs global mixture & prequential MDL
     lm1 = ctx -> Categorical( ctx[end] == 1 ? [0.8, 0.15, 0.05] : [0.1, 0.7, 0.2] )

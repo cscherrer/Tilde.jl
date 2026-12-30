@@ -3,7 +3,7 @@
 # Demonstrates:
 #   5. Random functions (`random_line`, `random_quadratic`, `random_fourier_series`)
 #      paired with an agnostic `noisy_observations` model, exact posterior function
-#      measures (`posterior_return`), and feeding posterior functions into downstream models.
+#      measures (`marginal(..., :f)`), and feeding posterior functions into downstream models.
 #   6. Algebraic composition of random functions (`add_functions`, `multiply_functions`,
 #      `compose_functions`, `shift_functions`, `differentiate_functions`).
 #   7. Models returning probability measures (`random_coin`, `random_normal`, `random_mixture`).
@@ -91,7 +91,7 @@ function random_functions_and_measures_demo(; seed = 42)
     x_obs = collect(range(-2.0, 2.0; length = 30))
     y_obs = 1.25 .- 0.75 .* x_obs .+ 0.08 .* randn(rng, length(x_obs))
 
-    posterior_fns = posterior_return(
+    posterior_fns = marginal(
         noisy_observations(functions = random_line(), x = x_obs, σ = 0.08) | (y = y_obs,),
         :f,
     )
@@ -104,11 +104,11 @@ function random_functions_and_measures_demo(; seed = 42)
     future_sample = predict(rng, future_obs)
 
     # Same `noisy_observations` works unchanged on quadratic and Fourier priors
-    quad_post_fns = posterior_return(
+    quad_post_fns = marginal(
         noisy_observations(functions = random_quadratic(), x = x_obs, σ = 0.1) | (y = y_obs,),
         :f,
     )
-    fourier_post_fns = posterior_return(
+    fourier_post_fns = marginal(
         noisy_observations(functions = random_fourier(), x = x_obs, σ = 0.1) | (y = sin.(2π .* x_obs),),
         :f,
     )

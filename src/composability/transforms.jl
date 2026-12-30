@@ -4,7 +4,7 @@
 # - Functional sequential inference: type-stable `bayesian_update` (for `foldl` & `accumulate`)
 # - Bayesian kernel inversion & chaining: `invert`, `chain_kernels`, `compose_kernels`, `push_kernel`
 # - Submodel marginalization & Rao–Blackwellization: `CompoundNormal`, `collapse`
-# - Posterior predictive replication & Box's-loop PPCs: `posterior_predictive`
+# - Predictive measures & refactoring: `predictive` (dispatching on `Model`, `ModelClosure`, and `ModelPosterior`)
 # - Compilation plan explanation: `explain_logdensity`
 
 import LinearAlgebra
@@ -25,14 +25,22 @@ end
 
 """
     predictive(m::Model, sites::Symbol...) -> Model
+    predictive(mc::ModelClosure; new_args...) -> AbstractMeasure
+    predictive(post::ModelPosterior[, draws]; joint::Bool = false, n_draws::Int = 1_500, rng = Random.Xoshiro(0), new_args...) -> AbstractMeasure
 
-Transform a Tilde `Model` by promoting the stochastic sites `sites` into explicit
-model arguments and dropping their `~` sampling statements, returning a new
-first-class `Model` representing the downstream simulator given `sites`.
+Construct a downstream simulator or predictive measure via multiple dispatch:
 
-Note: `predictive` is a syntactic/structural refactoring (turning random sites into
-inputs without conditioning upstream latents on `sites`' likelihoods), distinct
-from Bayesian conditioning `mc | obs`.
+1. **Unapplied `Model`** (`predictive(m, :α, :β, :σ)`): promotes stochastic `sites`
+   into explicit model arguments and drops their `~` statements, returning a new
+   `Model` simulator (a syntactic refactoring distinct from Bayesian conditioning `|`).
+2. **Unconditioned `ModelClosure`** (`predictive(mc; new_args...)`): returns the
+   **prior predictive measure** over `mc`'s return value (or observation site),
+   optionally overriding arguments via `new_args...`.
+3. **Conditioned `ModelPosterior`** (`predictive(post[, draws]; joint = false, new_args...)`):
+   returns the first-class **posterior predictive measure** over replicated data `y_rep`
+   (or over `(; θ, y_rep)` when `joint = true` for Gelman–Meng–Stern realized discrepancy
+   checks `T(y_rep, θ) >= T(y_obs, θ)`), collapsing analytically to closed forms such as
+   `BetaBinomial` or `Normal` whenever conjugate.
 """
 function predictive(m::Model, sites::Symbol...)
     ir = model_ir(m)::L1Model
@@ -127,10 +135,13 @@ end
 
 """
     prior(m::Model, sites::Symbol...) -> Model
+    prior(mc::ModelClosure, sites::Symbol...) -> ModelClosure
+    prior(post::ModelPosterior[, sites::Symbol...]) -> ModelClosure
 
-Extract the minimal upstream submodel of `m` required to generate `sites`,
-retaining only the model arguments and ancestor statements (including array-populating
-loops) on which `sites` depend and returning a `NamedTuple` `(; s₁, s₂, ...)` of `sites`.
+Extract the minimal upstream submodel required to generate `sites` (or all
+unobserved latent sites of `post::ModelPosterior` when `sites` are omitted),
+retaining only ancestor statements and required arguments and returning a
+`NamedTuple` `(; s₁, s₂, ...)`.
 """
 function prior(m::Model, sites::Symbol...)
     ir = model_ir(m)::L1Model
@@ -189,6 +200,16 @@ function prior(m::Model, sites::Symbol...)
     nt_ret_ex = Expr(:tuple, Expr(:parameters, target_list...))
     disp_body = Expr(:block, upstream_ast.args..., Expr(:return, nt_ret_ex))
     return Model(getmodule(m), kept_arg_syms, disp_body, new_ir)
+end
+
+prior(mc::ModelClosure, sites::Symbol...) = prior(model(mc), sites...)(argvals(mc))
+prior(post::ModelPosterior, sites::Symbol...) = prior(model(post), sites...)(argvals(post))
+function prior(post::ModelPosterior)
+    m = model(post)
+    ir = model_ir(m)::L1Model
+    obs_keys = keys(observations(post))
+    latent_sites = Symbol[s for s in ir.sites if !(s in obs_keys)]
+    return prior(m, latent_sites...)(argvals(post))
 end
 
 """
@@ -666,7 +687,7 @@ function invert(channel, source)
                 return MTS.simplify(MTS.Marginal(norm_y, :x))
             end
         end
-        return marginal_posterior(mc | (y = y,), :x)
+        return marginal(mc | (y = y,), :x)
     end
 end
 
@@ -867,13 +888,13 @@ function collapse(m::Model, site::Symbol)
         obs_nt = y_obs isa NamedTuple ? y_obs :
                  (only_out !== nothing ? NamedTuple{(only_out,)}((y_obs,)) :
                   throw(ArgumentError("Pass observed NamedTuple for multi-output model reconstruction")))
-        return marginal_posterior(m(nt) | obs_nt, site)
+        return marginal(m(nt) | obs_nt, site)
     end
     return (CollapsedModel(m, site, marg_fn_gen, rec_fn_gen), rec_fn_gen)
 end
 
 ###############################################################################
-# 6. Posterior predictive replication (`y_rep`) & Box's-loop predictive checks
+# 6. Predictive measures (`y_rep`) & Box's-loop predictive checks (`predictive`)
 
 struct EmpiricalDrawsMeasure{V<:AbstractVector} <: AbstractMeasure
     draws::V
@@ -888,21 +909,21 @@ Base.rand(rng::Random.AbstractRNG, e::EmpiricalDrawsMeasure) =
     e.draws[rand(rng, 1:length(e.draws))]
 Base.rand(e::EmpiricalDrawsMeasure) = rand(Random.default_rng(), e)
 
-struct PosteriorPredictiveMeasure{Joint,P<:AbstractMeasure,S<:Model,A<:NamedTuple,OK} <: AbstractMeasure
-    param_posterior::P
+struct PredictiveMeasure{Joint,P<:AbstractMeasure,S<:Model,A<:NamedTuple,OK} <: AbstractMeasure
+    param_measure::P
     simulator::S
     pred_args::A
     obs_keys::OK
     has_return::Bool
 end
 
-MeasureBase.massof(::PosteriorPredictiveMeasure) = 1.0
+MeasureBase.massof(::PredictiveMeasure) = 1.0
 
-function _draw_posterior_predictive(
+function _draw_predictive(
     rng::Random.AbstractRNG,
-    pp::PosteriorPredictiveMeasure{Joint},
+    pp::PredictiveMeasure{Joint},
 ) where {Joint}
-    θ_nt = rand(rng, pp.param_posterior)
+    θ_nt = rand(rng, pp.param_measure)
     sim_mc = pp.simulator(merge(pp.pred_args, θ_nt))
     y_rep = if pp.has_return
         predict(rng, sim_mc)
@@ -914,20 +935,20 @@ function _draw_posterior_predictive(
     return Joint ? (; θ = θ_nt, y_rep = y_rep) : y_rep
 end
 
-@inline MeasureBase.rand_impl(ctx::MeasureBase.GenContext, pp::PosteriorPredictiveMeasure) =
-    _draw_posterior_predictive(MeasureBase.get_rng(ctx), pp)
-Base.rand(rng::Random.AbstractRNG, ::Type, pp::PosteriorPredictiveMeasure) =
-    _draw_posterior_predictive(rng, pp)
-Base.rand(rng::Random.AbstractRNG, pp::PosteriorPredictiveMeasure) =
-    _draw_posterior_predictive(rng, pp)
-Base.rand(pp::PosteriorPredictiveMeasure) = _draw_posterior_predictive(Random.default_rng(), pp)
-Base.rand(rng::Random.AbstractRNG, pp::PosteriorPredictiveMeasure, n::Integer) =
-    [_draw_posterior_predictive(rng, pp) for _ in 1:n]
-Base.rand(pp::PosteriorPredictiveMeasure, n::Integer) = rand(Random.default_rng(), pp, n)
+@inline MeasureBase.rand_impl(ctx::MeasureBase.GenContext, pp::PredictiveMeasure) =
+    _draw_predictive(MeasureBase.get_rng(ctx), pp)
+Base.rand(rng::Random.AbstractRNG, ::Type, pp::PredictiveMeasure) =
+    _draw_predictive(rng, pp)
+Base.rand(rng::Random.AbstractRNG, pp::PredictiveMeasure) =
+    _draw_predictive(rng, pp)
+Base.rand(pp::PredictiveMeasure) = _draw_predictive(Random.default_rng(), pp)
+Base.rand(rng::Random.AbstractRNG, pp::PredictiveMeasure, n::Integer) =
+    [_draw_predictive(rng, pp) for _ in 1:n]
+Base.rand(pp::PredictiveMeasure, n::Integer) = rand(Random.default_rng(), pp, n)
 
-function Base.show(io::IO, pp::PosteriorPredictiveMeasure{Joint}) where {Joint}
+function Base.show(io::IO, pp::PredictiveMeasure{Joint}) where {Joint}
     mode = Joint ? "joint = true" : "y_rep"
-    print(io, "PosteriorPredictiveMeasure(", mode, ", args = ", keys(pp.pred_args), ")")
+    print(io, "PredictiveMeasure(", mode, ", args = ", keys(pp.pred_args), ")")
 end
 
 # 1D stepping-out + shrinkage slice update along ray `u_cur + s * dir`
@@ -1158,7 +1179,7 @@ function _sample_mixed_or_discrete(
     disc_supps = Vector{Vector{Any}}()
     for s in latent_sites
         mm = try
-            marginal_measure(prior_all, s)
+            marginal(prior_all, s)
         catch
             nothing
         end
@@ -1301,7 +1322,7 @@ end
 
 Draw `nsamples` typed posterior `NamedTuple` samples from `post` (or prior trace
 draws from `mc`) without boilerplate:
-- **Exact analytical sampling**: when `normalized_posterior(post)` admits a closed-form
+- **Exact analytical sampling**: when `normalize(post)` admits a closed-form
   representation (conjugate Beta–Binomial, Dirichlet–Categorical, Normal–Normal, or
   multivariate affine-Gaussian DAG), draws `nsamples` exact i.i.d. samples.
 - **Continuous posteriors**: transforms constrained parameters automatically via
@@ -1328,7 +1349,7 @@ function sample(
 
     # 1. Exact analytical posterior fast path
     exact_np = try
-        np = normalized_posterior(post)
+        np = LinearAlgebra.normalize(post)
         rand(FixedRNG(), np)
         np
     catch
@@ -1372,6 +1393,12 @@ sample(rng::Random.AbstractRNG, mc::ModelClosure, nsamples::Integer = 1_000) =
 sample(mc::ModelClosure, nsamples::Integer = 1_000) =
     sample(Random.default_rng(), mc, nsamples)
 
+sample(rng::Random.AbstractRNG, μ::AbstractMeasure, nsamples::Integer = 1_000) =
+    [rand(rng, μ) for _ in 1:Int(nsamples)]
+
+sample(μ::AbstractMeasure, nsamples::Integer = 1_000) =
+    sample(Random.default_rng(), μ, nsamples)
+
 function _sample_posterior_draws_fallback(
     post::ModelPosterior,
     latent_sites::Vector{Symbol},
@@ -1381,23 +1408,19 @@ function _sample_posterior_draws_fallback(
     return EmpiricalDrawsMeasure(sample(rng, post, n_draws))
 end
 
-"""
-    posterior_predictive(post::ModelPosterior; joint::Bool = false, n_draws::Int = 1_500, rng = Random.Xoshiro(0), new_args...)
-    posterior_predictive(post::ModelPosterior, posterior_draws::AbstractVector{<:NamedTuple}; joint::Bool = false, new_args...)
+function predictive(mc::ModelClosure; new_args...)
+    mc_eval = isempty(new_args) ? mc : model(mc)(merge(argvals(mc), values(new_args)))
+    ir = model_ir(model(mc_eval))::L1Model
+    if ir.has_return
+        return return_measure(mc_eval; collapse = true)
+    elseif length(ir.sites) == 1
+        return marginal(mc_eval, ir.sites[1])
+    else
+        return mc_eval
+    end
+end
 
-Construct the first-class **posterior predictive measure** over replicated data `y_rep`
-(or over `(; θ, y_rep)` when `joint = true`, supporting Gelman–Meng–Stern parameter-dependent
-discrepancy checks `T(y_rep, θ) >= T(y_obs, θ)`):
-- With no keyword overrides, replicates `y_rep` in-sample at `argvals(post)` for
-  posterior predictive model criticism.
-- With keyword overrides (e.g. `posterior_predictive(post; x = x_test)` or
-  `posterior_predictive(demand_history; n = 200)`), evaluates out-of-sample / counterfactual
-  predictions using the posterior conditioned on `observations(post)`.
-- Automatically collapses to an exact closed-form measure (such as `BetaBinomial`
-  or `Normal`) when `joint = false` and `MeasureTheory.Symbolic` discovers an exact
-  conjugate predictive law!
-"""
-function posterior_predictive(
+function predictive(
     post::ModelPosterior,
     posterior_draws::AbstractVector{<:NamedTuple};
     joint::Bool = false,
@@ -1410,7 +1433,7 @@ function posterior_predictive(
     latent_sites = Symbol[s for s in ir.sites if !(s in obs_keys)]
     sim = isempty(latent_sites) ? m : predictive(m, latent_sites...)
     pred_args = isempty(new_args) ? argvals(post) : merge(argvals(post), values(new_args))
-    return PosteriorPredictiveMeasure{joint,EmpiricalDrawsMeasure{typeof(posterior_draws)},typeof(sim),typeof(pred_args),typeof(obs_keys)}(
+    return PredictiveMeasure{joint,EmpiricalDrawsMeasure{typeof(posterior_draws)},typeof(sim),typeof(pred_args),typeof(obs_keys)}(
         EmpiricalDrawsMeasure(posterior_draws),
         sim,
         pred_args,
@@ -1419,7 +1442,7 @@ function posterior_predictive(
     )
 end
 
-function posterior_predictive(
+function predictive(
     post::ModelPosterior;
     joint::Bool = false,
     n_draws::Int = 1_500,
@@ -1440,7 +1463,7 @@ function posterior_predictive(
 
     # Try exact closed-form parameter posterior first
     exact_param_post = try
-        np = normalized_posterior(post)
+        np = LinearAlgebra.normalize(post)
         # Verify `np` is actually samplable (not an unmaterializable weighted symbolic measure)
         rand(FixedRNG(), np)
         np
@@ -1475,7 +1498,7 @@ function posterior_predictive(
                  exact_param_post :
                  _sample_posterior_draws_fallback(post, latent_sites, n_draws, rng)
 
-    return PosteriorPredictiveMeasure{joint,typeof(param_post),typeof(sim),typeof(pred_args),typeof(obs_keys)}(
+    return PredictiveMeasure{joint,typeof(param_post),typeof(sim),typeof(pred_args),typeof(obs_keys)}(
         param_post,
         sim,
         pred_args,
@@ -1548,5 +1571,4 @@ export predictive, prior, compose_models, intervene
 export bayesian_update
 export push_kernel, chain_kernels, compose_kernels, invert
 export CompoundNormal, collapse
-export posterior_predictive
 export explain_logdensity

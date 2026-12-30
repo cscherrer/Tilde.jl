@@ -82,15 +82,17 @@ end
         @test isapprox(MeasureBase.paramsof(rm).σ, sqrt(1.0 + 0.1^2 + 0.2^2); rtol = 1e-13)
 
         # Joint distribution of intermediate and final observations
-        jm = joint_marginal(m_self, (:x, :y), :y)
+        jm = marginal(m_self, (:x, :y), :y)
         @test jm isa MvNormal
         @test isapprox(Matrix(MeasureBase.paramsof(jm).Σ), [1.01 1.01; 1.01 1.05]; rtol = 1e-12)
 
         # Posteriors over original latent (:x, :x) and first sensor reading (:x, :y)
         y_val = 0.9
         post = m_self | (y = y_val,)
-        p_x0 = marginal_posterior(post, (:x, :x))
-        p_x1 = marginal_posterior(post, (:x, :y))
+        p_x0 = marginal(post, (:x, :x))
+        p_x1 = marginal(post, (:x, :y))
+        p_joint_post = marginal(post, (:x, :x), (:x, :y))
+        @test p_joint_post isa MvNormal
         @test isapprox(MeasureBase.paramsof(p_x0).μ, y_val * (1.0 / 1.05); rtol = 1e-12)
         @test isapprox(MeasureBase.paramsof(p_x0).σ, sqrt(1.0 - 1.0 / 1.05); rtol = 1e-12)
         @test isapprox(MeasureBase.paramsof(p_x1).μ, y_val * (1.01 / 1.05); rtol = 1e-12)
@@ -192,7 +194,7 @@ end
               logdensityof(return_measure(reg(xs, 1.0, 2.0, 0.5)), y_vec)
     end
 
-    @testset "5 & 6. Random functions, posterior_return, and function algebra" begin
+    @testset "5 & 6. Random functions, marginal(..., :f), and function algebra" begin
         rline = @model begin
             α ~ Normal(0.0, 2.0)
             β ~ Normal(0.0, 2.0)
@@ -214,7 +216,9 @@ end
 
         xs = collect(range(-1.5, 1.5; length = 25))
         ys = 2.0 .- 0.5 .* xs
-        post_fns = posterior_return(nobs(functions = rline(), x = xs, σ = 0.05) | (y = ys,), :f)
+        prior_fns = marginal(nobs(functions = rline(), x = xs, σ = 0.05), :f)
+        @test isfinite(rand(Xoshiro(11), prior_fns)(1.0))
+        post_fns = marginal(nobs(functions = rline(), x = xs, σ = 0.05) | (y = ys,), :f)
         f_samples = rand(Xoshiro(12), post_fns, 150)
         mean_pred = sum(f(2.0) for f in f_samples) / length(f_samples)
         @test isapprox(mean_pred, 1.0; atol = 0.06)
@@ -409,7 +413,7 @@ end
         rec_post = recon((μ = 1.2, τ = 0.6, σ = 0.9, n = 4), yg)
         @test isapprox(
             MeasureBase.paramsof(rec_post).μ,
-            MeasureBase.paramsof(marginal_posterior(grp(1.2, 0.6, 0.9, 4) | (y = yg,), :θ)).μ;
+            MeasureBase.paramsof(marginal(grp(1.2, 0.6, 0.9, 4) | (y = yg,), :θ)).μ;
             rtol = 1e-12,
         )
 
@@ -424,7 +428,7 @@ end
         c_simp = simplify_circuit(c_raw)
         @test c_simp isa Tilde.CircuitProduct
         @test logdensityof(c_raw, (x = 0.4, y = 0.9)) ≈ logdensityof(c_simp, (x = 0.4, y = 0.9))
-        @test logdensityof(marginal_measure(c_simp, :y), 0.9) ≈ logdensityof(Exponential(1.5), 0.9)
+        @test logdensityof(marginal(c_simp, :y), 0.9) ≈ logdensityof(Exponential(1.5), 0.9)
 
         # 19. Language models: local vs global sequence mixtures & foldl prequential MDL
         k1 = ctx -> Categorical(ctx[end] == 1 ? [0.9, 0.1] : [0.2, 0.8])
@@ -481,7 +485,7 @@ end
         @test gp_proj.measure isa MvNormal
     end
 
-    @testset "Edge cases, MeasureBase contracts, AD, type stability & posterior_predictive" begin
+    @testset "Edge cases, MeasureBase contracts, AD, type stability & predictive" begin
         # (a) `@inferred` type stability of `accumulate(bayesian_update(...), ...)` (never Vector{Any}!)
         t_beta = @inferred accumulate(bayesian_update(p -> Bernoulli(p)), [true, false, true]; init = Beta(2.0, 2.0))
         @test eltype(t_beta) <: Beta
@@ -544,14 +548,15 @@ end
         end
         @test logdensityof(m_an(1.0) | (y = 1.2,), (;)) ≈ logdensityof(Normal(1.0, sqrt(1.25)), 1.2)
 
-        # (e) Nested `normalized_posterior` trace hierarchy + `logdensityof` + `posterior_return` scalar fallback
+        # (e) Nested `normalize` trace hierarchy + `logdensityof` + `marginal` scalar fallback
         m_nest = observe(prior = observe(prior = Normal(0.0, 1.0), sensor = x -> Normal(x, 0.1)), sensor = x -> Normal(x, 0.2))
         p_nest = m_nest | (y = 0.85,)
-        np_nest = normalized_posterior(p_nest)
+        np_nest = normalize(p_nest)
         dr_nest = rand(Xoshiro(1), np_nest)
         @test dr_nest isa NamedTuple && dr_nest.x isa NamedTuple
         @test isfinite(logdensityof(np_nest, dr_nest))
         @test isfinite(logdensityof(p_nest, dr_nest))
+        @test marginal(np_nest, (:x, :x)) isa Normal
 
         rline_m = @model begin
             α ~ Normal(0.0, 1.0)
@@ -563,7 +568,7 @@ end
             y ~ Normal(f(x0), 0.2)
             return y
         end
-        pf_scalar = posterior_return(scalar_fn_obs(rline_m(), 1.5) | (y = 2.0,), :f)
+        pf_scalar = marginal(scalar_fn_obs(rline_m(), 1.5) | (y = 2.0,), :f)
         @test isfinite(rand(Xoshiro(2), pf_scalar)(1.5))
 
         # (f) `parameterize` non-`:y` sites, `prior` preserving `L1SetIndex`, `intervene` scope guard, `invert` transforming source
@@ -628,7 +633,7 @@ end
             y ~ Normal(x + c, 1.0)
             return y
         end
-        @test marginal_posterior(m_dirac_dag() | (y = 5.0,), :x) isa Normal
+        @test marginal(m_dirac_dag() | (y = 5.0,), :x) isa Normal
 
         m_grid2d = @model begin
             z ~ For(3, 4) do i, j
@@ -684,13 +689,16 @@ end
             rtol = 1e-12,
         )
 
-        # (i) `posterior_predictive` (`y_rep` exact conjugate collapse, Box's loop PPC, and `joint = true`)
+        # (i) `predictive` multiple dispatch (`ModelClosure` prior predictive, `ModelPosterior` `y_rep`, and `joint = true`)
         coin_ppc = @model (a, b, n) begin
             p ~ Beta(a, b)
             k ~ Binomial(n, p)
             return k
         end
-        pp_bb = posterior_predictive(coin_ppc(2.0, 6.0, 20) | (k = 5,); n = 200)
+        @test predictive(coin_ppc(2.0, 6.0, 20)) == BetaBinomial(20, 2.0, 6.0)
+        @test predictive(coin_ppc(2.0, 6.0, 20); n = 50) == BetaBinomial(50, 2.0, 6.0)
+        @test prior(coin_ppc(2.0, 6.0, 20) | (k = 5,)) isa Tilde.ModelClosure
+        pp_bb = predictive(coin_ppc(2.0, 6.0, 20) | (k = 5,); n = 200)
         @test pp_bb == BetaBinomial(200, 7.0, 21.0)
 
         y_zi = [0, 0, 0, 0, 0, 0, 0, 0, 3, 4, 2, 5, 3, 4, 0, 0, 4, 3, 2, 5]
@@ -705,13 +713,13 @@ end
             y ~ zero_inflate(Poisson(exp(logλ)), p0)^n
             return y
         end
-        pp_plain = posterior_predictive(m_plain_p(length(y_zi)) | (y = y_zi,); n_draws = 500, rng = Xoshiro(7))
-        pp_zip = posterior_predictive(m_zip_p(length(y_zi)) | (y = y_zi,); n_draws = 500, rng = Xoshiro(8))
+        pp_plain = predictive(m_plain_p(length(y_zi)) | (y = y_zi,); n_draws = 500, rng = Xoshiro(7))
+        pp_zip = predictive(m_zip_p(length(y_zi)) | (y = y_zi,); n_draws = 500, rng = Xoshiro(8))
         zf(v) = count(==(0), v) / length(v)
         @test prob_of(r -> zf(r) >= zf(y_zi), pp_plain; rng = Xoshiro(9), n_draws = 500) < 0.02
         @test 0.1 < prob_of(r -> zf(r) >= zf(y_zi), pp_zip; rng = Xoshiro(10), n_draws = 500) < 0.9
 
-        pp_j = posterior_predictive(m_plain_p(length(y_zi)) | (y = y_zi,); joint = true, n_draws = 200, rng = Xoshiro(11))
+        pp_j = predictive(m_plain_p(length(y_zi)) | (y = y_zi,); joint = true, n_draws = 200, rng = Xoshiro(11))
         dj = rand(Xoshiro(12), pp_j)
         @test haskey(dj, :θ) && haskey(dj, :y_rep)
 

@@ -245,7 +245,7 @@ end #hide
 # Combining [`mixture`](@ref) and [`independent`](@ref) builds decomposable
 # probabilistic circuits where [`simplify_circuit`](@ref) factors shared components
 # $w(\mu_1 \otimes \nu) + (1-w)(\mu_2 \otimes \nu) = (w\mu_1 + (1-w)\mu_2) \otimes \nu$
-# and [`marginal_measure`](@ref) extracts $O(1)$ coordinate marginals:
+# and [`marginal`](@ref) extracts $O(1)$ coordinate marginals:
 
 circuit = mixture(
     [0.35, 0.65],
@@ -256,7 +256,7 @@ circuit = mixture(
 )
 
 simplified = simplify_circuit(circuit)
-x_marginal = marginal_measure(simplified, :x)
+x_marginal = marginal(simplified, :x)
 
 let #hide
     fig = Figure(size = (880, 320), figure_padding = 15) #hide
@@ -266,7 +266,7 @@ let #hide
     ax1 = Axis(fig[1, 1]; title = "2D Joint Density of Factored Probabilistic Circuit", titlesize = 12.5, xlabel = "x", ylabel = "y") #hide
     contourf!(ax1, xg, yg, zmat; levels = 14, colormap = :Blues) #hide
     ax2 = Axis(fig[1, 2]; title = "Exact O(1) Extracted Marginal over x", titlesize = 12.5, xlabel = "x", ylabel = "Marginal density p(x)") #hide
-    lines!(ax2, xg, [exp(logdensityof(x_marginal, x)) for x in xg]; color = :steelblue, linewidth = 2.6, label = "marginal_measure(simplified, :x)") #hide
+    lines!(ax2, xg, [exp(logdensityof(x_marginal, x)) for x in xg]; color = :steelblue, linewidth = 2.6, label = "marginal(simplified, :x)") #hide
     axislegend(ax2; position = :lt, labelsize = 9.5) #hide
     fig #hide
 end #hide

@@ -69,14 +69,14 @@ end #hide
 
 # ### Conditioning to Obtain a Posterior Over Functions
 #
-# Conditioning `noisy_observations` on data `y_data` and calling [`posterior_return`](@ref)
+# Conditioning `noisy_observations` on data `y_data` and calling [`marginal`](@ref)`(post, :f)`
 # produces a **posterior measure over functions** — which can immediately be
 # passed back into `noisy_observations` at new inputs `new_x`:
 
 x_grid = collect(range(-1.5, 1.5; length = 25))
 y_data = 1.4 .- 0.8 .* x_grid .+ 0.06 .* randn(Xoshiro(10), length(x_grid))
 
-posterior_functions = posterior_return(
+posterior_functions = marginal(
     noisy_observations(functions = random_line(), x = x_grid, σ = 0.06) | (y = y_data,),
     :f,
 )
@@ -117,7 +117,7 @@ end #hide
 # [`compose_functions`](@ref), [`shift_functions`](@ref), [`scale_functions`](@ref),
 # and [`differentiate_functions`](@ref) — compose random functions directly.
 # Adding a linear trend and Fourier seasonality stays affine-Gaussian (admitting
-# exact closed-form `posterior_return`), while multiplying or differentiating
+# exact closed-form `marginal(post, :f)`), while multiplying or differentiating
 # random functions remains seamlessly executable:
 #
 # > *A mathematical optimization should increase the set of efficiently executable
@@ -127,7 +127,7 @@ signal   = add_functions(random_line(), random_fourier_series())
 ts_times = collect(range(0.0, 2.0; length = 40))
 ts_obs   = sin.(2π .* ts_times) .+ 0.5 .* ts_times
 
-ts_post_fns = posterior_return(
+ts_post_fns = marginal(
     noisy_observations(functions = signal, x = ts_times, σ = 0.1) | (y = ts_obs,),
     :f,
 )

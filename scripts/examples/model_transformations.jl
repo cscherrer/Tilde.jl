@@ -84,7 +84,7 @@ function model_transformations_demo(; seed = 42)
         return k
     end)(2.0, 6.0, 20) | (k = 5,)
 
-    predictive_demand = posterior_predictive(demand_history; n = 200)
+    predictive_demand = predictive(demand_history; n = 200)
 
     inventory = @model (demand, stock) begin
         d ~ demand

@@ -174,11 +174,11 @@ end #hide
 # ## 4. Posterior Predictive Check (`y_rep`)
 #
 # Is School A's observed $+28$ unexpectedly extreme under partial pooling?
-# Replicating datasets via [`posterior_predictive`](@ref) shows that once
+# Replicating datasets via [`predictive`](@ref) shows that once
 # sampling noise $\sigma_j \in [9, 18]$ is included, replicated maxima $\ge 28$
 # occur routinely:
 
-y_rep_schools = posterior_predictive(post_schools, draws_schools)
+y_rep_schools = predictive(post_schools, draws_schools)
 
 (
     pval_max_ge_28 = round(

@@ -45,8 +45,8 @@ m_nested = observe(
 post_nested = m_nested | (y = 1.2,)
 (
     collapsed_return = return_measure(m_nested),
-    posterior_latent = marginal_posterior(post_nested, (:x, :x)),
-    posterior_sensor1 = marginal_posterior(post_nested, (:x, :y)),
+    posterior_latent = marginal(post_nested, (:x, :x)),
+    posterior_sensor1 = marginal(post_nested, (:x, :y)),
 )
 
 # Plotting `observe` across Gaussian and bimodal mixture priors alongside the
@@ -77,8 +77,8 @@ let #hide
         ylabel = "Posterior density", #hide
     ) #hide
     xg2 = range(-2.2, 2.8; length = 260) #hide
-    p_x0 = marginal_posterior(post_nested, (:x, :x)) #hide
-    p_y1 = marginal_posterior(post_nested, (:x, :y)) #hide
+    p_x0 = marginal(post_nested, (:x, :x)) #hide
+    p_y1 = marginal(post_nested, (:x, :y)) #hide
     lines!(ax2, xg2, [exp(logdensityof(Normal(0.0, 1.0), x)) for x in xg2]; color = (:black, 0.45), linestyle = :dash, linewidth = 1.8, label = "Prior x₀ ~ Normal(0, 1)") #hide
     lines!(ax2, xg2, [exp(logdensityof(p_x0, x)) for x in xg2]; color = :steelblue, linewidth = 2.5, label = "Origin latent (:x, :x) | y") #hide
     lines!(ax2, xg2, [exp(logdensityof(p_y1, x)) for x in xg2]; color = :darkorange, linewidth = 2.5, label = "Sensor 1 (:x, :y) | y") #hide

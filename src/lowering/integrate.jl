@@ -1,8 +1,8 @@
 # Query-directed extraction, trace-vs-return execution planning, concrete
-# MeasureBase integration (`return_measure`, `marginal_measure`, `posterior_measure`,
-# `normalized_posterior`, `LinearAlgebra.normalize`, `log_evidence`, `massof`,
-# `normalize_and_mass`), link canonicalization on `L1Model`, and closure-free
-# staged Julia code emission from `MeasureTheory.Symbolic` expressions.
+# MeasureBase integration (`trace_measure`, `return_measure`, `marginal`,
+# `LinearAlgebra.normalize`, `log_evidence`, `massof`, `normalize_and_mass`),
+# link canonicalization on `L1Model`, and closure-free staged Julia code
+# emission from `MeasureTheory.Symbolic` expressions.
 
 import LinearAlgebra
 
@@ -790,26 +790,89 @@ function return_measure(
             end
         end
     end
-    norm_p = normalized_posterior(post; theories)
+    norm_p = _normalize_posterior(post; theories)
     ret_f_sym = _bind_model_args(sem.return_map, sem, post)
     obs = observations(post)
     ret_fn = MTS.materialize(ret_f_sym)
     return MappedMeasure(lat_nt -> ret_fn(_to_flat_stage_nt(sem, lat_nt, obs)), norm_p)
 end
 
-"""
-    marginal_measure(mc::ModelClosure, site; indices = nothing, theories = MTS.DEFAULT_THEORY_NAMES)
+_extract_site_val(nt, s::Symbol) = getproperty(nt, s)
+_extract_site_val(nt, p::SitePath) = foldl(getproperty, p.segments; init = nt)
+_extract_site_val(nt, segs::Tuple{Vararg{Symbol}}) = foldl(getproperty, segs; init = nt)
 
-Return the concrete marginal `MeasureBase.AbstractMeasure` of `site` (`Symbol`,
-`Tuple{Vararg{Symbol}}` path, or `SitePath`, optionally projected onto finite
-`indices`, e.g. `(1, 3)`) under `mc`.
+function _find_submodel_site_closure(cm::AbstractConditionalModel, site::Symbol)
+    av = argvals(cm)
+    ir = model_ir(model(cm))::L1Model
+    for st in ir.body.stmts
+        if st isa L1Site && st.path == SitePath(site)
+            if st.measure isa L1Var
+                aname = ir.bindings[(st.measure::L1Var).id].name
+                if haskey(av, aname) && getproperty(av, aname) isa ModelClosure
+                    return getproperty(av, aname)::ModelClosure
+                end
+            elseif st.measure isa L1Lit && (st.measure::L1Lit).val isa ModelClosure
+                return (st.measure::L1Lit).val::ModelClosure
+            end
+        end
+    end
+    return nothing
+end
+
+function _try_replicated_normal_posterior(post::ModelPosterior, st_sym::Symbol)
+    rep = _match_replicated_normal_group(model(post), st_sym)
+    rep === nothing && return nothing
+    obs = observations(post)
+    haskey(obs, rep.out_sym) || return nothing
+    y_obs = getproperty(obs, rep.out_sym)
+    y_obs isa AbstractVector{<:Real} || return nothing
+    av = argvals(post)
+    env = Dict{MTS.Variable,Any}(v => getproperty(av, k) for (k, v) in rep.sem.arg_vars if haskey(av, k))
+    μ_v = Float64(MTS.materialize(rep.μ_ex, env))
+    τ_v = Float64(MTS.materialize(rep.τ_ex, env))
+    σ_v = Float64(MTS.materialize(rep.σ_ex, env))
+    prec0 = 1.0 / (τ_v * τ_v)
+    prec_l = length(y_obs) / (σ_v * σ_v)
+    prec_p = prec0 + prec_l
+    mean_p = (prec0 * μ_v + sum(Float64, y_obs) / (σ_v * σ_v)) / prec_p
+    return MeasureTheory.Normal(mean_p, 1.0 / sqrt(prec_p))
+end
+
 """
-function marginal_measure(
+    marginal(μ, site; indices = nothing, normalize::Bool = true, theories = MTS.DEFAULT_THEORY_NAMES)
+    marginal(μ, s₁, s₂, rest...)
+
+Extract the marginal measure over one or more sites or coordinates of `μ` via
+multiple dispatch across unconditioned models (`ModelClosure`), conditioned models
+(`ModelPosterior`), probabilistic circuits (`mixture` / `independent`), and
+`NamedTuple`-valued measures:
+
+- **Single site / path** (`Symbol`, `Tuple{Vararg{Symbol}}`, or `SitePath`):
+  - On `mc::ModelClosure`, returns the prior/unconditioned marginal of `site`
+    (optionally projected onto finite `indices`, e.g. `(1, 3)`), or the measure over
+    `site`'s return values when `site` is a return-bearing submodel (such as
+    `f ~ random_line()`).
+  - On `post::ModelPosterior`, returns the normalized marginal of `site` by default
+    (including exact closed-form posteriors over submodel return values such as
+    `marginal(noisy_observations(...) | (y = y,), :f)`), or the evidence-weighted
+    unnormalized marginal when `normalize = false`.
+  - On a probabilistic circuit or `NamedTuple`-valued measure, projects onto `site`.
+- **Multiple sites** (`marginal(μ, s₁, s₂, ...)`): returns the joint marginal over
+  `(s₁, s₂, ...)` (producing an exact `MvNormal` on linear-Gaussian DAGs for both
+  `ModelClosure` and `ModelPosterior`).
+"""
+function marginal(
     mc::ModelClosure,
     site;
     indices = nothing,
     theories = MTS.DEFAULT_THEORY_NAMES,
 )
+    if indices === nothing && site isa Symbol
+        sub_mc = _find_submodel_site_closure(mc, site)
+        if sub_mc !== nothing
+            return hasreturn(sub_mc) isa HasReturn ? return_measure(sub_mc; theories) : sub_mc
+        end
+    end
     sem = model_semantics(mc)
     st_sym = _resolve_site_stage_sym(sem, site)
     target = st_sym === nothing ? site : st_sym
@@ -827,16 +890,17 @@ function marginal_measure(
     if indices !== nothing
         m_sym = MTS.simplify(MTS.Marginal(m_sym, indices); theories)
     end
-    return _materialize_return_plan(m_sym)
+    res = try
+        _materialize_return_plan(m_sym)
+    catch
+        nothing
+    end
+    res !== nothing && return res
+    return MappedMeasure(nt -> _extract_site_val(nt, site), mc)
 end
 
-"""
-    joint_marginal(mc::ModelClosure, sites...)
-
-Return the joint marginal measure over multiple sites/paths `(s₁, s₂, ...)` of `mc`
-(producing an exact `MvNormal` on linear-Gaussian DAGs).
-"""
-function joint_marginal(mc::ModelClosure, sites...)
+function marginal(mc::ModelClosure, s1, s2, rest...)
+    sites = (s1, s2, rest...)
     sem = model_semantics(mc)
     gm = _try_gaussian_dag_model(mc)
     if gm !== nothing
@@ -861,45 +925,45 @@ function joint_marginal(mc::ModelClosure, sites...)
             end
         end
     end
-    tr_m = return_measure(mc; collapse = false)
-    extract_one(nt, s::Symbol) = getproperty(nt, s)
-    extract_one(nt, p::SitePath) = foldl(getproperty, p.segments; init = nt)
-    extract_one(nt, segs::Tuple{Vararg{Symbol}}) = foldl(getproperty, segs; init = nt)
-    return MappedMeasure(nt -> Tuple(extract_one(nt, s) for s in sites), tr_m)
+    return MappedMeasure(nt -> Tuple(_extract_site_val(nt, s) for s in sites), mc)
 end
 
-"""
-    marginal_posterior(post::ModelPosterior, site; theories = MTS.DEFAULT_THEORY_NAMES)
-
-Return the normalized marginal posterior measure of `site` (`Symbol`, `Tuple{Vararg{Symbol}}`,
-or `SitePath`) under `post`.
-"""
-function _try_replicated_normal_posterior(post::ModelPosterior, st_sym::Symbol)
-    rep = _match_replicated_normal_group(model(post), st_sym)
-    rep === nothing && return nothing
-    obs = observations(post)
-    haskey(obs, rep.out_sym) || return nothing
-    y_obs = getproperty(obs, rep.out_sym)
-    y_obs isa AbstractVector{<:Real} || return nothing
-    av = argvals(post)
-    env = Dict{MTS.Variable,Any}(v => getproperty(av, k) for (k, v) in rep.sem.arg_vars if haskey(av, k))
-    μ_v = Float64(MTS.materialize(rep.μ_ex, env))
-    τ_v = Float64(MTS.materialize(rep.τ_ex, env))
-    σ_v = Float64(MTS.materialize(rep.σ_ex, env))
-    prec0 = 1.0 / (τ_v * τ_v)
-    prec_l = length(y_obs) / (σ_v * σ_v)
-    prec_p = prec0 + prec_l
-    mean_p = (prec0 * μ_v + sum(Float64, y_obs) / (σ_v * σ_v)) / prec_p
-    return MeasureTheory.Normal(mean_p, 1.0 / sqrt(prec_p))
-end
-
-function marginal_posterior(
+function marginal(
     post::ModelPosterior,
     site;
+    normalize::Bool = true,
     theories = MTS.DEFAULT_THEORY_NAMES,
 )
     sem = model_semantics(post)
     st_sym = _resolve_site_stage_sym(sem, site)
+    target = st_sym === nothing ? site : st_sym
+
+    if !normalize
+        unnorm = MTS.simplify(trace_measure_sym(post); theories)
+        if unnorm isa MTS.LogWeight && unnorm.base isa MTS.NamedProduct &&
+           length((unnorm.base::MTS.NamedProduct).names) == 1 &&
+           target === (unnorm.base::MTS.NamedProduct).names[1] && !(unnorm.logpotential isa MTS.Lambda)
+            return MTS.materialize(MTS.LogWeight(unnorm.logpotential, (unnorm.base::MTS.NamedProduct).factors[1]))
+        end
+        return MTS.materialize(MTS.simplify(MTS.Marginal(unnorm, target); theories))
+    end
+
+    if site isa Symbol
+        sub_mc = _find_submodel_site_closure(post, site)
+        if sub_mc !== nothing && hasreturn(sub_mc) isa HasReturn
+            exact_fn_post = _try_exact_gaussian_function_posterior(post, site, sub_mc)
+            exact_fn_post !== nothing && return exact_fn_post
+            id_ret = _single_identity_return_site(sub_mc)
+            id_ret !== nothing && return marginal(post, (site, id_ret); theories)
+            base_p = try
+                _normalize_posterior(post; theories)
+            catch
+                EmpiricalDrawsMeasure(sample(Random.Xoshiro(0), post, 1_500))
+            end
+            return MappedMeasure(tr -> predict(FixedRNG(), sub_mc, getproperty(tr, site)), base_p)
+        end
+    end
+
     if st_sym !== nothing
         gp = _gaussian_dag_posterior(post)
         if gp !== nothing && haskey(gp.gm.name_to_idx, st_sym)
@@ -910,25 +974,91 @@ function marginal_posterior(
         rep_p = _try_replicated_normal_posterior(post, st_sym)
         rep_p !== nothing && return rep_p
     end
-    target = st_sym === nothing ? site : st_sym
-    unnorm = MTS.simplify(trace_measure_sym(post); theories)
-    norm_sym = MTS.simplify(MTS.Normalize(unnorm); theories)
-    if norm_sym isa MTS.NamedProduct && target isa Symbol && target in norm_sym.names
-        pos = findfirst(==(target), norm_sym.names)::Int
-        return MTS.materialize(norm_sym.factors[pos])
+
+    sym_res = try
+        unnorm = MTS.simplify(trace_measure_sym(post); theories)
+        norm_sym = MTS.simplify(MTS.Normalize(unnorm); theories)
+        if norm_sym isa MTS.NamedProduct && target isa Symbol && target in norm_sym.names
+            pos = findfirst(==(target), norm_sym.names)::Int
+            MTS.materialize(norm_sym.factors[pos])
+        else
+            marg_sym = MTS.simplify(MTS.Marginal(norm_sym, target); theories)
+            _materialize_return_plan(marg_sym)
+        end
+    catch
+        nothing
     end
-    marg_sym = MTS.simplify(MTS.Marginal(norm_sym, target); theories)
-    return _materialize_return_plan(marg_sym)
+    sym_res !== nothing && return sym_res
+
+    return MappedMeasure(
+        nt -> _extract_site_val(nt, site),
+        EmpiricalDrawsMeasure(sample(Random.Xoshiro(0), post, 1_500)),
+    )
+end
+
+function marginal(post::ModelPosterior, s1, s2, rest...)
+    sites = (s1, s2, rest...)
+    sem = model_semantics(post)
+    gp = _gaussian_dag_posterior(post)
+    if gp !== nothing
+        st_syms = Symbol[]
+        for s in sites
+            ss = _resolve_site_stage_sym(sem, s)
+            ss === nothing && break
+            push!(st_syms, ss)
+        end
+        if length(st_syms) == length(sites) && all(s -> haskey(gp.gm.name_to_idx, s), st_syms)
+            idxs = Int[gp.gm.name_to_idx[s] for s in st_syms]
+            Σ_sub = gp.Σ_cond[idxs, idxs]
+            chol = LinearAlgebra.cholesky(LinearAlgebra.Symmetric(Σ_sub); check = false)
+            if LinearAlgebra.issuccess(chol)
+                return MeasureTheory.MvNormal(μ = gp.μ_cond[idxs], Σ = chol)
+            end
+        end
+    end
+    base_p = try
+        _normalize_posterior(post)
+    catch
+        EmpiricalDrawsMeasure(sample(Random.Xoshiro(0), post, 1_500))
+    end
+    return MappedMeasure(nt -> Tuple(_extract_site_val(nt, s) for s in sites), base_p)
+end
+
+function marginal(g::GaussianTraceMeasure, site)
+    sp = site isa SitePath ? site : SitePath(site)
+    idx = findfirst(==(sp), g.paths)
+    if idx !== nothing
+        ps = MeasureBase.paramsof(g.mv)
+        Σ_mat = Matrix(ps.Σ)
+        v = Σ_mat[idx, idx]
+        return v <= 0 ? MeasureBase.Dirac(ps.μ[idx]) : MeasureTheory.Normal(ps.μ[idx], sqrt(v))
+    end
+    return MappedMeasure(nt -> _extract_site_val(nt, site), g)
 end
 
 """
-    posterior_measure(post::ModelPosterior; unwrap_single::Bool = false, theories = MTS.DEFAULT_THEORY_NAMES)
+    trace_measure(cm::AbstractConditionalModel; unwrap_single::Bool = false, theories = MTS.DEFAULT_THEORY_NAMES)
 
-Return the exact **unnormalized** posterior `MeasureBase.AbstractMeasure` of `post`,
-preserving the marginal-likelihood evidence factor (`massof(posterior_measure(post))`
-equals the marginal evidence!).
+Materialize the concrete `MeasureBase.AbstractMeasure` over the latent trace of an
+unconditioned `ModelClosure` or conditioned `ModelPosterior`. For a `ModelPosterior`,
+`trace_measure(post)` preserves the exact unnormalized marginal-likelihood weight
+(`massof(trace_measure(post)) == massof(post)`).
 """
-function posterior_measure(
+trace_measure(μ::AbstractMeasure; kwargs...) = μ
+
+function trace_measure(
+    mc::ModelClosure;
+    unwrap_single::Bool = false,
+    theories = MTS.DEFAULT_THEORY_NAMES,
+)
+    tr = MTS.simplify(trace_measure_sym(mc); theories)
+    if unwrap_single && tr isa MTS.NamedProduct && length(tr.names) == 1
+        tr = tr.factors[1]
+    end
+    return MTS.materialize(tr)
+end
+
+function trace_measure(
     post::ModelPosterior;
     unwrap_single::Bool = false,
     theories = MTS.DEFAULT_THEORY_NAMES,
@@ -941,14 +1071,7 @@ function posterior_measure(
     return MTS.materialize(unnorm)
 end
 
-"""
-    normalized_posterior(post::ModelPosterior; unwrap_single::Bool = false, theories = MTS.DEFAULT_THEORY_NAMES)
-
-Return the normalized posterior probability measure of `post` (`NamedTuple`-valued by
-default so `rand(normalized_posterior(post))` returns a Tilde latent `NamedTuple`,
-or unwrapped scalar/array measure when `unwrap_single = true`).
-"""
-function normalized_posterior(
+function _normalize_posterior(
     post::ModelPosterior;
     unwrap_single::Bool = false,
     theories = MTS.DEFAULT_THEORY_NAMES,
@@ -995,7 +1118,23 @@ function normalized_posterior(
     return MTS.materialize(norm_sym)
 end
 
-LinearAlgebra.normalize(post::ModelPosterior) = normalized_posterior(post)
+"""
+    normalize(post::ModelPosterior; unwrap_single::Bool = false, theories = MTS.DEFAULT_THEORY_NAMES)
+
+Normalize a conditioned model `post` (or unnormalized measure) into a probability
+measure (`NamedTuple`-valued by default so `rand(normalize(post))` returns a Tilde
+latent `NamedTuple`, or unwrapped scalar/array measure when `unwrap_single = true`).
+"""
+LinearAlgebra.normalize(
+    post::ModelPosterior;
+    unwrap_single::Bool = false,
+    theories = MTS.DEFAULT_THEORY_NAMES,
+) = _normalize_posterior(post; unwrap_single, theories)
+
+function LinearAlgebra.normalize(mc::ModelClosure)
+    MeasureBase.massof(mc) == 1 && return mc
+    return MTS.materialize(MTS.simplify(MTS.Normalize(trace_measure_sym(mc))))
+end
 
 function _bind_model_args_raw(term, sem::ModelSemantics, mc::AbstractConditionalModel)
     av = argvals(mc)
@@ -1180,10 +1319,11 @@ function _statespace_scan_log_evidence(post::ModelPosterior)
 end
 
 """
-    log_evidence(post::ModelPosterior; theories = MTS.DEFAULT_THEORY_NAMES)
+    log_evidence(μ::AbstractMeasure; theories = MTS.DEFAULT_THEORY_NAMES)
 
-Compute the exact symbolic log marginal likelihood (log evidence) of `post` when
-discoverable by `MeasureTheory.Symbolic`.
+Compute the exact log total mass (log marginal likelihood / log evidence) of `μ`
+via multiple dispatch across conditioned models (`ModelPosterior`), unconditioned
+models (`ModelClosure`), and weighted or normalized `MeasureBase` measures.
 """
 function log_evidence(post::ModelPosterior; theories = MTS.DEFAULT_THEORY_NAMES)
     ss_ev = _statespace_scan_log_evidence(post)
@@ -1204,6 +1344,12 @@ function log_evidence(post::ModelPosterior; theories = MTS.DEFAULT_THEORY_NAMES)
     return MeasureBase.UnknownMass()
 end
 
+function log_evidence(μ::AbstractMeasure; kwargs...)
+    ms = Static.dynamic(MeasureBase.massof(μ))
+    ms isa MeasureBase.AbstractUnknownMass && return ms
+    return log(Float64(ms))
+end
+
 function MeasureBase.massof(mc::ModelClosure)
     sem = model_semantics(mc)
     sem.has_residual && return MeasureBase.UnknownMass()
@@ -1222,21 +1368,21 @@ function MeasureBase.massof(post::ModelPosterior)
 end
 
 """
-    normalize_and_mass(post::ModelPosterior; unwrap_single::Bool = false, theories = MTS.DEFAULT_THEORY_NAMES)
+    normalize_and_mass(μ::AbstractMeasure; unwrap_single::Bool = false, theories = MTS.DEFAULT_THEORY_NAMES)
 
-Factor `post` into `(normalized_posterior(post; unwrap_single), massof(post))`,
-separating posterior shape from accumulated marginal-likelihood evidence.
+Factor `μ` (`ModelPosterior` or weighted `AbstractMeasure`) into `(normalize(μ), massof(μ))`,
+separating probability shape from accumulated marginal-likelihood evidence.
 """
 function normalize_and_mass(
     post::ModelPosterior;
     unwrap_single::Bool = false,
     theories = MTS.DEFAULT_THEORY_NAMES,
 )
-    return (normalized_posterior(post; unwrap_single, theories), MeasureBase.massof(post))
+    return (LinearAlgebra.normalize(post; unwrap_single, theories), MeasureBase.massof(post))
 end
 
-export ExecutionContext, query_plan, return_measure, marginal_measure, joint_marginal
-export posterior_measure, normalized_posterior, marginal_posterior, log_evidence, normalize_and_mass
+export ExecutionContext, query_plan, trace_measure, return_measure, marginal
+export log_evidence, normalize_and_mass
 
 ###############################################################################
 # Closure-free Julia `Expr` emitter from `MeasureTheory.Symbolic` expressions

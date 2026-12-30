@@ -143,11 +143,11 @@ end #hide
 
 # ## 4. Posterior Predictive Check (`y_rep`)
 #
-# Replicating 112-year count trajectories via [`posterior_predictive`](@ref)
+# Replicating 112-year count trajectories via [`predictive`](@ref)
 # verifies that the two-regime Poisson model accurately captures both the
 # cumulative count envelope and the pre-/post-1890 regime totals:
 
-y_rep_cp = posterior_predictive(post_cp, draws_cp)
+y_rep_cp = predictive(post_cp, draws_cp)
 pre_1890_sum(y)  = sum(@view y[1:40])
 post_1890_sum(y) = sum(@view y[41:end])
 

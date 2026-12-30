@@ -6,7 +6,7 @@
 # 1. **Inspect** sensor calibration data containing transient voltage glitches,
 # 2. **Simulate** the prior predictive distribution before conditioning,
 # 3. **Condition** with `|`, draw posterior samples with [`sample`](@ref), and
-#    diagnose outlier sensitivity via [`posterior_predictive`](@ref) (`y_rep`), and
+#    diagnose outlier sensitivity via [`predictive`](@ref) (`y_rep`), and
 # 4. **Upgrade** the likelihood to heavy-tailed `StudentT` noise in one line.
 
 using Tilde
@@ -109,11 +109,11 @@ draws_normal = sample(Xoshiro(1), post_normal, 1_500);
 
 # The two voltage spikes pull the slope $\hat{\beta}$ upward from `1.5` and
 # inflate $\hat{\sigma}$ from `0.2` to above `2.0`. Passing `post_normal` and
-# `draws_normal` to [`posterior_predictive`](@ref) builds the replicated-data
+# `draws_normal` to [`predictive`](@ref) builds the replicated-data
 # measure $y_{\text{rep}}$, where checking maximum deviation from the median
 # immediately exposes the Gaussian tail failure:
 
-y_rep_normal = posterior_predictive(post_normal, draws_normal)
+y_rep_normal = predictive(post_normal, draws_normal)
 max_deviation(y) = maximum(abs.(y .- median(y)))
 
 pval_normal = prob_of(
@@ -181,13 +181,13 @@ end;
 
 post_robust = robust_reg(x_obs) | (y = y_obs,)
 draws_robust = sample(Xoshiro(2), post_robust, 1_500);
-y_rep_robust = posterior_predictive(post_robust, draws_robust);
+y_rep_robust = predictive(post_robust, draws_robust);
 
 # Out-of-sample prediction at new voltages `x_new` is a keyword override on
-# `posterior_predictive`:
+# `predictive`:
 
 x_new = [-1.5, 0.0, 1.5]
-y_new_draws = rand(Xoshiro(20), posterior_predictive(post_robust, draws_robust; x = x_new), 600);
+y_new_draws = rand(Xoshiro(20), predictive(post_robust, draws_robust; x = x_new), 600);
 
 (
     robust_β_mean = round(mean(d.β for d in draws_robust); digits = 3),

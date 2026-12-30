@@ -41,10 +41,10 @@ function building_blocks_demo(; seed = 42)
     )
 
     final_obs_law = return_measure(m_self)
-    joint_interm = joint_marginal(m_self, (:x, :y), :y)
+    joint_interm = marginal(m_self, (:x, :y), :y)
     post_self = m_self | (y = 0.85,)
-    post_original = marginal_posterior(post_self, (:x, :x))
-    post_sensor1 = marginal_posterior(post_self, (:x, :y))
+    post_original = marginal(post_self, (:x, :x))
+    post_sensor1 = marginal(post_self, (:x, :y))
 
     # 2. Distribution decorators, mixed measures, non-commutativity, censor vs truncated
     robustnormal(μ, σ) = contaminate(Normal(μ, σ), Normal(μ, 10 * σ), 0.05)

@@ -6,6 +6,8 @@ using Reexport: @reexport
 
 @reexport using MeasureTheory
 using MeasureBase: productmeasure
+using LinearAlgebra: normalize
+export normalize
 
 import DensityInterface: logdensityof
 import DensityInterface: densityof

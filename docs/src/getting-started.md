@@ -10,7 +10,6 @@ A Tilde `@model` defines a parameterized family of measures. Applying a `Model` 
 
 ```julia
 using Tilde
-using LinearAlgebra: normalize
 
 coin = @model (a, b, n) begin
     p ~ Beta(a, b)
@@ -33,14 +32,12 @@ Because every applied or transformed model is a measure, querying, conditioning,
 |---|---|
 | `rand(mc)` / `predict(mc)` | Sample a full latent `NamedTuple` trace (`rand`) or the model's `return` value (`predict`) |
 | `sample(rng, post, N)` | Draw `N` typed posterior `NamedTuple` samples (exact i.i.d. when conjugate/Gaussian, automatic continuous/mixed MCMC otherwise) |
-| `return_measure(mc)` | First-class measure of the model's `return` value (analytically collapsing internal latents when possible) |
-| `marginal_measure(mc, :k)` | Exact marginal distribution of site `:k` (e.g. `BetaBinomial(10, 2.0, 3.0)`) |
-| `normalized_posterior(post)` / `normalize(post)` | Normalized posterior measure over unobserved latents |
-| `posterior_measure(post)` | Unnormalized posterior measure retaining exact marginal-likelihood evidence |
-| `marginal_posterior(post, :p)` | Exact marginal posterior of a single latent site or nested path (e.g. `Beta(9.0, 6.0)`) |
-| `posterior_predictive(post; kwargs...)` | Posterior predictive measure over replicated data $y_{\text{rep}}$ (or `(; θ, y_rep)` with `joint = true`) |
-| `log_evidence(post)` / `massof(post)` | Exact log marginal likelihood and total mass (including `Inf` for improper measures) |
-| `normalize_and_mass(post)` | Factor `post` into `(normalized_posterior(post), massof(post))` |
+| `return_measure(cm)` / `trace_measure(cm)` | First-class measure of the model's `return` value or latent trace (`ModelClosure` or `ModelPosterior`) |
+| `marginal(μ, sites...)` | Marginal over one or more sites/coordinates of any measure (`ModelClosure`, `ModelPosterior`, circuit, or product measure) |
+| `predictive(x, ...)` | Simulator `Model` (`predictive(m, :p)`), prior predictive measure (`predictive(mc)`), or posterior predictive measure (`predictive(post; kwargs...)`) |
+| `normalize(μ)` | Normalize a conditioned model `post` (or weighted measure) into a probability measure |
+| `log_evidence(μ)` / `massof(μ)` | Exact log marginal likelihood and total mass (including `Inf` for improper measures) |
+| `normalize_and_mass(μ)` | Factor `μ` into `(normalize(μ), massof(μ))` |
 | `compile_logdensity(post)` / `recondition(cld, obs)` | Multi-stage `0`-byte sufficient-statistic log-density evaluator |
 | `logdensity_rel(μ, ν, x)` | Compile-time simplified Radon–Nikodym relative log-density $\log \frac{d\mu}{d\nu}(x)$ (`0` bytes allocated) |
 

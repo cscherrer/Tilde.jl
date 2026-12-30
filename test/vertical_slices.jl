@@ -52,7 +52,7 @@ _measure_rel_allocs(a, b, x) = @allocated logdensity_rel(a, b, x)
 
         # 2. Finite subset projection on concrete closure `(1, 3)`
         μ_vec = [1.0, -2.0, 3.5, 0.25]
-        proj_13 = marginal_measure(m_for_loop(μ_vec, 1.2, 4), :y; indices = (1, 3))
+        proj_13 = marginal(m_for_loop(μ_vec, 1.2, 4), :y; indices = (1, 3))
         @test logdensityof(proj_13, (0.8, 3.1)) ≈
               logdensityof(Normal(1.0, 1.2), 0.8) + logdensityof(Normal(3.5, 1.2), 3.1)
 
@@ -154,7 +154,7 @@ _measure_rel_allocs(a, b, x) = @allocated logdensity_rel(a, b, x)
         post = mc | (k = k_obs,)
 
         # 1. Marginal distribution of `k` -> `BetaBinomial(n, a, b)`
-        marg_k = marginal_measure(mc, :k)
+        marg_k = marginal(mc, :k)
         @test marg_k == BetaBinomial(n, a, b)
 
         # 2. Exact log evidence & mass of conditioned model
@@ -163,8 +163,9 @@ _measure_rel_allocs(a, b, x) = @allocated logdensity_rel(a, b, x)
         @test massof(post) ≈ exp(expected_log_ev)
 
         # 3. Normalized posterior -> `Beta(a + k, b + n - k)`
-        norm_p_scalar = normalized_posterior(post; unwrap_single = true)
+        norm_p_scalar = marginal(post, :p)
         @test norm_p_scalar == Beta(a + k_obs, b + n - k_obs)
+        @test normalize(post; unwrap_single = true) == Beta(a + k_obs, b + n - k_obs)
 
         norm_p_nt, ev_mass = normalize_and_mass(post)
         @test ev_mass ≈ exp(expected_log_ev)
@@ -174,7 +175,8 @@ _measure_rel_allocs(a, b, x) = @allocated logdensity_rel(a, b, x)
         @test 0.0 <= p_draw.p <= 1.0
 
         # 4. Unnormalized posterior retains exact evidence weight (`log(evidence) + logpdf(Beta_post, p)`)
-        unnorm_p = posterior_measure(post; unwrap_single = true)
+        unnorm_p = marginal(post, :p; normalize = false)
+        @test trace_measure(post; unwrap_single = true) == unnorm_p
         p_test = 0.37
         @test logdensityof(unnorm_p, p_test) ≈
               logdensityof(Beta(a, b), p_test) + logdensityof(Binomial(n, p_test), k_obs)
@@ -220,7 +222,7 @@ _measure_rel_allocs(a, b, x) = @allocated logdensity_rel(a, b, x)
 
         # 4. Exact Gaussian disintegration / reconstruction kernel `x | y`
         post_xy = mc | (y = 2.2,)
-        x_given_y = normalized_posterior(post_xy; unwrap_single = true)
+        x_given_y = marginal(post_xy, :x)
         @test x_given_y == Normal(μ = (1.5 * 9.0 + 2.2 * 4.0) / 13.0, σ = sqrt(36.0 / 13.0))
         @test log_evidence(post_xy) ≈ logdensityof(Normal(1.5, sqrt(13.0)), 2.2)
     end

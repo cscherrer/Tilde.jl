@@ -112,7 +112,7 @@ conversion_model = @model (a, b, n) begin
 end;
 
 demand_history = conversion_model(2.0, 6.0, 20) | (k = 5,)
-predictive_demand = posterior_predictive(demand_history; n = 200)
+predictive_demand = predictive(demand_history; n = 200)
 
 inventory = @model (demand, stock) begin
     d ~ demand
@@ -258,7 +258,7 @@ end #hide
 
 # ## 6. Posterior Predictive Checks (`y_rep`) and Closing Box's Loop
 #
-# When [`posterior_predictive`](@ref) exposes excess zeros in a plain Poisson
+# When [`predictive`](@ref) exposes excess zeros in a plain Poisson
 # model ($p \approx 0$ on zero fraction and realized Gelman–Meng–Stern $\chi^2(y, \theta)$),
 # decorating the likelihood with [`zero_inflate`](@ref) closes Box's loop cleanly:
 
@@ -278,8 +278,8 @@ zi_poisson = @model n begin
     return y
 end;
 
-y_rep_plain = posterior_predictive(plain_poisson(length(y_counts)) | (y = y_counts,); n_draws = 1_000, rng = Xoshiro(21))
-y_rep_zi    = posterior_predictive(zi_poisson(length(y_counts))    | (y = y_counts,); n_draws = 1_000, rng = Xoshiro(23))
+y_rep_plain = predictive(plain_poisson(length(y_counts)) | (y = y_counts,); n_draws = 1_000, rng = Xoshiro(21))
+y_rep_zi    = predictive(zi_poisson(length(y_counts))    | (y = y_counts,); n_draws = 1_000, rng = Xoshiro(23))
 
 (
     plain_pval_zeros = round(prob_of(y -> zero_fraction(y) >= zero_fraction(y_counts), y_rep_plain; rng = Xoshiro(32), n_draws = 1_000); digits = 3),
