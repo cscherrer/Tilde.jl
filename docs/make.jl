@@ -9,12 +9,11 @@ const TUTORIALS_OUT = joinpath(DOCS_DIR, "src", "tutorials")
 rm(TUTORIALS_OUT; recursive = true, force = true)
 mkpath(TUTORIALS_OUT)
 
-const TUTORIALS = [
-    "Programs as Measure Algebra" => "01-programs-as-measures",
-    "Exact Conditioning & Collapse" => "02-exact-conditioning-and-collapse",
-    "Importance Sampling via Radon–Nikodym" => "03-importance-sampling-logd",
-    "Sticky & Sparse Graphical PDMPs" => "04-sticky-and-sparse-pdmp",
-    "Plain Julia Without Compromise" => "05-zero-overhead-julia",
+const STANDARD_WALKTHROUGHS = [
+    "Linear & Robust Regression" => "walkthrough-01-linear-and-robust-regression",
+    "Bayesian Logistic Regression" => "walkthrough-02-logistic-regression",
+    "Eight Schools Partial Pooling" => "walkthrough-03-eight-schools",
+    "Discrete Change-Point Detection" => "walkthrough-04-changepoint-detection",
 ]
 
 const COMPOSABILITY_TUTORIALS = [
@@ -24,7 +23,15 @@ const COMPOSABILITY_TUTORIALS = [
     "Zero-Cost CAS Abstractions" => "09-zero-cost-cas-composability",
 ]
 
-for (_, slug) in vcat(TUTORIALS, COMPOSABILITY_TUTORIALS)
+const TUTORIALS = [
+    "Programs as Measure Algebra" => "01-programs-as-measures",
+    "Exact Conditioning & Collapse" => "02-exact-conditioning-and-collapse",
+    "Importance Sampling via Radon–Nikodym" => "03-importance-sampling-logd",
+    "Sticky & Sparse Graphical PDMPs" => "04-sticky-and-sparse-pdmp",
+    "Plain Julia Without Compromise" => "05-zero-overhead-julia",
+]
+
+for (_, slug) in vcat(STANDARD_WALKTHROUGHS, COMPOSABILITY_TUTORIALS, TUTORIALS)
     input = joinpath(LITERATE_DIR, "$slug.jl")
     Literate.markdown(input, TUTORIALS_OUT; execute = true, documenter = true, credit = false)
 end
@@ -43,10 +50,16 @@ DocMeta.setdocmeta!(
 
 makedocs(;
     modules = [Tilde],
-    format = Documenter.HTML(; prettyurls = get(ENV, "CI", nothing) == "true"),
+    format = Documenter.HTML(;
+        prettyurls = get(ENV, "CI", nothing) == "true",
+        assets = ["assets/mermaid.js"],
+    ),
     pages = [
         "Home" => "index.md",
         "Getting Started" => "getting-started.md",
+        "Standard Walkthroughs" => [
+            title => "tutorials/$slug.md" for (title, slug) in STANDARD_WALKTHROUGHS
+        ],
         "Closure Under Composition" => [
             "Conceptual Overview" => "composability.md",
             [title => "tutorials/$slug.md" for (title, slug) in COMPOSABILITY_TUTORIALS]...,

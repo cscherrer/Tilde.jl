@@ -714,5 +714,37 @@ end
         pp_j = posterior_predictive(m_plain_p(length(y_zi)) | (y = y_zi,); joint = true, n_draws = 200, rng = Xoshiro(11))
         dj = rand(Xoshiro(12), pp_j)
         @test haskey(dj, :θ) && haskey(dj, :y_rep)
+
+        # (j) Battery-included `sample(rng, post, N)`: analytical fast path, continuous StudentT/Eight-Schools, and mixed discrete+continuous change-point
+        exact_draws = sample(Xoshiro(40), coin_ppc(2.0, 6.0, 20) | (k = 5,), 200)
+        @test length(exact_draws) == 200 && eltype(exact_draws) !== Any
+
+        rob_m = @model x begin
+            α ~ Normal(0.0, 4.0)
+            β ~ Normal(0.0, 4.0)
+            σ ~ Exponential(1.0)
+            y ~ For(x) do xi
+                StudentT(3.0, α + β * xi, σ)
+            end
+            return y
+        end
+        xs_r = [-1.0, -0.5, 0.0, 0.5, 1.0, 1.5]
+        ys_r = [0.5, 1.0, 1.5, 2.0, 2.5, 12.0] # outlier at end!
+        dr_rob = sample(Xoshiro(41), rob_m(xs_r) | (y = ys_r,), 400; burnin = 200)
+        @test eltype(dr_rob) !== Any && 0.5 < sum(d.β for d in dr_rob) / length(dr_rob) < 1.6
+
+        cp_mini = @model T begin
+            τ ~ Categorical(fill(1.0 / T, T))
+            early ~ Exponential(1.0)
+            late ~ Exponential(1.0)
+            y ~ For(1:T) do t
+                Poisson(t <= τ ? early : late)
+            end
+            return y
+        end
+        y_cp_mini = [5, 4, 6, 5, 5, 1, 0, 1, 0, 1]
+        dr_cp = sample(Xoshiro(42), cp_mini(10) | (y = y_cp_mini,), 400; burnin = 150)
+        @test eltype(dr_cp) !== Any
+        @test 4 <= sort([d.τ for d in dr_cp])[200] <= 6
     end
 end

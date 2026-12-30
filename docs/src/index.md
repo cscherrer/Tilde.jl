@@ -17,6 +17,15 @@ Most probabilistic programming systems treat a model exclusively as a black-box 
 - **Trace semantics vs return-value semantics are cleanly separated.** Querying `return_measure(mc)` can analytically collapse intermediate latent variables (`x ~ Normal(m, s); y ~ Normal(x, t); return y` $\to \mathcal{N}(m, s^2 + t^2)$), while `rand(mc)` and trace-retaining `ExecutionContext`s preserve the full joint trace `(x, y)`.
 - **Zero-allocation staged machine code.** For imperative models, hierarchical submodels, and continuous-time Piecewise-Deterministic Markov Processes (`ZigZagBoomerang.jl`), Tilde compiles closure-free, `0`-byte Julia code matching hand-written likelihoods and directional/coordinate derivatives.
 
+## Standard Walkthroughs
+
+Complete start-to-finish Bayesian analyses — prior predictive checks, conditioning (`|`), posterior sampling (`sample`), posterior predictive criticism (`posterior_predictive`), and decision/forecast visualization:
+
+1. **[Linear & Robust Regression](tutorials/walkthrough-01-linear-and-robust-regression.md)** — Prior predictive checks, posterior credible ribbons, catching outliers with `y_rep` checks, and upgrading to heavy-tailed `StudentT` regression in one line.
+2. **[Bayesian Logistic Regression](tutorials/walkthrough-02-logistic-regression.md)** — Fitting the 1986 Challenger O-ring thermal-distress dataset with overflow-safe `Bernoulli(logitp = ...)`, propagating uncertainty to the $31^\circ\text{F}$ launch forecast, and checking calibration.
+3. **[Eight Schools Partial Pooling](tutorials/walkthrough-03-eight-schools.md)** — Comparing no pooling, complete pooling, and non-centered hierarchical partial pooling on Rubin's Eight Schools benchmark, with native vector parameters and shrinkage profiles.
+4. **[Discrete Change-Point Detection](tutorials/walkthrough-04-changepoint-detection.md)** — Inferring the ~1890 UK coal-mining safety regime shift directly with a discrete `Categorical` switchpoint and continuous `Exponential` rates — no manual marginalization required.
+
 ## Closure Under Composition
 
 > *The result of manipulating a model is itself a model, or more generally a measure, which can participate in all the same operations as the original.*

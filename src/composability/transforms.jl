@@ -930,17 +930,131 @@ function Base.show(io::IO, pp::PosteriorPredictiveMeasure{Joint}) where {Joint}
     print(io, "PosteriorPredictiveMeasure(", mode, ", args = ", keys(pp.pred_args), ")")
 end
 
-# Lightweight, deterministic TransformVariables slice/adaptive-RWM sampler on ℝ^d
-# when `normalized_posterior(post)` has no closed-form symbolic representation.
-function _sample_posterior_draws_fallback(
-    post::ModelPosterior,
-    latent_sites::Vector{Symbol},
-    n_draws::Int,
+# 1D stepping-out + shrinkage slice update along ray `u_cur + s * dir`
+function _slice_step_ray!(
     rng::Random.AbstractRNG,
+    u_cur::Vector{Float64},
+    u_prop::Vector{Float64},
+    dir::Vector{Float64},
+    lp_cur::Float64,
+    w_step::Float64,
+    logpost_fn,
+)::Float64
+    logy = lp_cur - Random.randexp(rng)
+    L = -w_step * rand(rng)
+    R = L + w_step
+    d = length(u_cur)
+
+    steps_l = 0
+    while steps_l < 10
+        @inbounds for i in 1:d
+            u_prop[i] = u_cur[i] + L * dir[i]
+        end
+        if logpost_fn(u_prop) > logy
+            L -= w_step
+            steps_l += 1
+        else
+            break
+        end
+    end
+    steps_r = 0
+    while steps_r < 10
+        @inbounds for i in 1:d
+            u_prop[i] = u_cur[i] + R * dir[i]
+        end
+        if logpost_fn(u_prop) > logy
+            R += w_step
+            steps_r += 1
+        else
+            break
+        end
+    end
+
+    while true
+        s_try = L + rand(rng) * (R - L)
+        @inbounds for i in 1:d
+            u_prop[i] = u_cur[i] + s_try * dir[i]
+        end
+        lp_new = logpost_fn(u_prop)
+        if lp_new >= logy
+            copyto!(u_cur, u_prop)
+            return lp_new
+        elseif s_try < 0.0
+            L = s_try
+        else
+            R = s_try
+        end
+        if abs(R - L) < 1e-13
+            copyto!(u_prop, u_cur)
+            return lp_cur
+        end
+    end
+end
+
+# 1D coordinate shrinkage slice update on `u_cur[j]`
+function _slice_step_coord!(
+    rng::Random.AbstractRNG,
+    u_cur::Vector{Float64},
+    u_prop::Vector{Float64},
+    j::Int,
+    lp_cur::Float64,
+    w_step::Float64,
+    logpost_fn,
+)::Float64
+    logy = lp_cur - Random.randexp(rng)
+    xj = u_cur[j]
+    L = xj - w_step * rand(rng)
+    R = L + w_step
+    copyto!(u_prop, u_cur)
+
+    steps_l = 0
+    while steps_l < 10
+        u_prop[j] = L
+        if logpost_fn(u_prop) > logy
+            L -= w_step
+            steps_l += 1
+        else
+            break
+        end
+    end
+    steps_r = 0
+    while steps_r < 10
+        u_prop[j] = R
+        if logpost_fn(u_prop) > logy
+            R += w_step
+            steps_r += 1
+        else
+            break
+        end
+    end
+
+    while true
+        x_new = L + rand(rng) * (R - L)
+        u_prop[j] = x_new
+        lp_new = logpost_fn(u_prop)
+        if lp_new >= logy
+            u_cur[j] = x_new
+            return lp_new
+        elseif x_new < xj
+            L = x_new
+        else
+            R = x_new
+        end
+        if abs(R - L) < 1e-13
+            u_prop[j] = xj
+            return lp_cur
+        end
+    end
+end
+
+function _sample_continuous_slice(
+    rng::Random.AbstractRNG,
+    post::ModelPosterior,
+    t,
+    n_draws::Int,
+    burnin::Int,
+    thin::Int,
 )
-    m = model(post)
-    prior_mc = prior(m, latent_sites...)(argvals(post))
-    t = MeasureTheory.as(prior_mc)
     d = TV.dimension(t)
     cld = compile_logdensity(post)
 
@@ -950,10 +1064,9 @@ function _sample_posterior_draws_fallback(
         return isfinite(lp) ? (lp + lj) : -Inf
     end
 
-    # Initialize from best of 32 prior/standard-normal probes
     u_cur = zeros(Float64, d)
     lp_cur = logpost(u_cur)
-    for _ in 1:32
+    for _ in 1:48
         u_try = 0.5 .* randn(rng, d)
         lp_try = logpost(u_try)
         if lp_try > lp_cur
@@ -961,62 +1074,311 @@ function _sample_posterior_draws_fallback(
             lp_cur = lp_try
         end
     end
+    isfinite(lp_cur) || throw(ArgumentError("Could not locate a finite-density starting point for posterior"))
 
-    # Coordinate-wise shrinkage slice sampling (tuning-free, exact invariant distribution!)
-    burnin = max(300, div(n_draws, 2))
-    thin = 2
     total_iters = burnin + thin * n_draws
     draws = Vector{typeof(TV.transform(t, u_cur))}(undef, n_draws)
     out_idx = 0
-    w_step = 1.0
     u_prop = similar(u_cur)
+    dir = zeros(Float64, d)
+    η = zeros(Float64, d)
+
+    # Welford warmup covariance accumulator (frozen strictly at `iter == burnin`!)
+    cov_start = div(burnin, 2)
+    n_cov = 0
+    mean_u = zeros(Float64, d)
+    M2_u = zeros(Float64, d, d)
+    delta1 = zeros(Float64, d)
+    delta2 = zeros(Float64, d)
+    L_cov = Matrix{Float64}(LinearAlgebra.I, d, d)
+    has_L = false
 
     for iter in 1:total_iters
-        for j in 1:d
-            logy = lp_cur - Random.randexp(rng)
-            xj = u_cur[j]
-            L = xj - w_step * rand(rng)
-            R = L + w_step
-            copyto!(u_prop, u_cur)
-            # Stepping out (capped at 16)
-            steps_l = 0
-            while steps_l < 8
-                u_prop[j] = L
-                logpost(u_prop) > logy && (L -= w_step; steps_l += 1; continue)
-                break
+        # Random-direction hit-and-run slice update(s) (covariance-preconditioned post-warmup)
+        n_rays = (d >= 2) ? 2 : 0
+        for _ in 1:n_rays
+            Random.randn!(rng, η)
+            if has_L
+                LinearAlgebra.mul!(dir, L_cov, η)
+            else
+                copyto!(dir, η)
+                nrm = LinearAlgebra.norm(dir)
+                nrm > 0 && (dir ./= nrm)
             end
-            steps_r = 0
-            while steps_r < 8
-                u_prop[j] = R
-                logpost(u_prop) > logy && (R += w_step; steps_r += 1; continue)
-                break
-            end
-            # Shrinkage
-            while true
-                x_new = L + rand(rng) * (R - L)
-                u_prop[j] = x_new
-                lp_new = logpost(u_prop)
-                if lp_new >= logy
-                    u_cur[j] = x_new
-                    lp_cur = lp_new
-                    break
-                elseif x_new < xj
-                    L = x_new
-                else
-                    R = x_new
-                end
-                if abs(R - L) < 1e-13
-                    u_prop[j] = xj
-                    break
-                end
-            end
+            lp_cur = _slice_step_ray!(rng, u_cur, u_prop, dir, lp_cur, 1.5, logpost)
         end
-        if iter > burnin && ((iter - burnin) % thin == 0)
+
+        # Coordinate-wise shrinkage slice sweep
+        for j in 1:d
+            w_j = has_L ? max(0.25, 1.5 * sqrt(max(1e-6, sum(abs2, @view L_cov[j, :])))) : 1.0
+            lp_cur = _slice_step_coord!(rng, u_cur, u_prop, j, lp_cur, w_j, logpost)
+        end
+
+        # Update empirical covariance in second half of burn-in, freeze at `iter == burnin`
+        if iter > cov_start && iter <= burnin
+            n_cov += 1
+            @. delta1 = u_cur - mean_u
+            @. mean_u += delta1 / n_cov
+            @. delta2 = u_cur - mean_u
+            @inbounds for c in 1:d, r in 1:d
+                M2_u[r, c] += delta1[r] * delta2[c]
+            end
+            if iter == burnin && n_cov >= max(12, d + 2)
+                Σ_emp = M2_u ./ (n_cov - 1)
+                for i in 1:d
+                    Σ_emp[i, i] += 1e-3
+                end
+                ch = LinearAlgebra.cholesky(LinearAlgebra.Symmetric(Σ_emp); check = false)
+                if LinearAlgebra.issuccess(ch)
+                    L_cov = Matrix(ch.L)
+                    has_L = true
+                end
+            end
+        elseif iter > burnin && ((iter - burnin) % thin == 0)
             out_idx += 1
             draws[out_idx] = TV.transform(t, u_cur)
         end
     end
-    return EmpiricalDrawsMeasure(draws)
+    return draws
+end
+
+function _sample_mixed_or_discrete(
+    rng::Random.AbstractRNG,
+    post::ModelPosterior,
+    latent_sites::Vector{Symbol},
+    n_draws::Int,
+    burnin::Int,
+    thin::Int,
+)
+    m = model(post)
+    av = argvals(post)
+    prior_all = prior(m, latent_sites...)(av)
+
+    disc_syms = Symbol[]
+    disc_supps = Vector{Vector{Any}}()
+    for s in latent_sites
+        mm = try
+            marginal_measure(prior_all, s)
+        catch
+            nothing
+        end
+        supp = mm isa AbstractMeasure ? _finite_discrete_support(mm) : nothing
+        if supp !== nothing
+            push!(disc_syms, s)
+            push!(disc_supps, Any[v for v in supp])
+        end
+    end
+    isempty(disc_syms) &&
+        throw(ArgumentError("Could not determine TransformVariables bijection or finite discrete support for latent sites $latent_sites"))
+
+    disc_set = Set{Symbol}(disc_syms)
+    cont_syms = Symbol[s for s in latent_sites if !(s in disc_set)]
+    lat_tup = Tuple(latent_sites)
+    disc_pos_of = Dict{Symbol,Int}(s => i for (i, s) in enumerate(disc_syms))
+    cld = compile_logdensity(post)
+
+    @inline function eval_post_nt(nt::NamedTuple)::Float64
+        lp = is_staged(cld) ? Float64(cld(nt)) : Float64(DensityInterface.logdensityof(post, nt))
+        return isfinite(lp) ? lp : -Inf
+    end
+
+    # Pure finite-discrete posterior: exact enumeration when state space <= 10,000!
+    if isempty(cont_syms)
+        card = prod(length, disc_supps)
+        if card <= 10_000
+            combos = collect(Iterators.product(disc_supps...))
+            nts = [NamedTuple{Tuple(disc_syms)}(Tuple(c)) for c in combos]
+            # Reorder fields to `lat_tup`
+            ordered_nts = [NamedTuple{lat_tup}(Tuple(getproperty(nt, k) for k in lat_tup)) for nt in nts]
+            lps = Float64[eval_post_nt(nt) for nt in ordered_nts]
+            max_lp = maximum(lps)
+            isfinite(max_lp) || throw(ArgumentError("Discrete posterior has zero support everywhere"))
+            ws = Float64[isfinite(lp) ? exp(lp - max_lp) : 0.0 for lp in lps]
+            ws ./= sum(ws)
+            return [ordered_nts[_sample_categorical(rng, ws)] for _ in 1:n_draws]
+        end
+    end
+
+    t_cont = isempty(cont_syms) ? nothing : MeasureTheory.as(prior(m, cont_syms...)(av))
+    d_c = t_cont === nothing ? 0 : TV.dimension(t_cont)
+
+    function assemble_nt(cont_nt::NamedTuple, disc_vals::Vector{Any})
+        vals = ntuple(length(lat_tup)) do idx
+            k = lat_tup[idx]
+            haskey(disc_pos_of, k) ? disc_vals[disc_pos_of[k]] : getproperty(cont_nt, k)
+        end
+        return NamedTuple{lat_tup}(vals)
+    end
+
+    # Initialize continuous & discrete coordinates
+    disc_cur = Any[supp[div(length(supp) + 1, 2)] for supp in disc_supps]
+    u_cur = zeros(Float64, d_c)
+    function logpost_u(u::Vector{Float64})::Float64
+        if t_cont === nothing
+            return eval_post_nt(assemble_nt(NamedTuple(), disc_cur))
+        end
+        c_nt, lj = TV.transform_and_logjac(t_cont, u)
+        lp = eval_post_nt(assemble_nt(c_nt, disc_cur))
+        return isfinite(lp) ? (lp + lj) : -Inf
+    end
+
+    lp_cur = logpost_u(u_cur)
+    for _ in 1:48
+        u_try = 0.5 .* randn(rng, d_c)
+        disc_try = Any[supp[rand(rng, 1:length(supp))] for supp in disc_supps]
+        saved_d = copy(disc_cur)
+        copyto!(disc_cur, disc_try)
+        lp_try = logpost_u(u_try)
+        if lp_try > lp_cur
+            u_cur = u_try
+            lp_cur = lp_try
+        else
+            copyto!(disc_cur, saved_d)
+        end
+    end
+    isfinite(lp_cur) || throw(ArgumentError("Could not locate a finite-density starting point for mixed posterior"))
+
+    sample_nt0 = assemble_nt(t_cont === nothing ? NamedTuple() : TV.transform(t_cont, u_cur), disc_cur)
+    draws = Vector{typeof(sample_nt0)}(undef, n_draws)
+    out_idx = 0
+    total_iters = burnin + thin * n_draws
+    u_prop = similar(u_cur)
+    dir = zeros(Float64, d_c)
+
+    for iter in 1:total_iters
+        # 1. Continuous slice updates given current discrete sites
+        if d_c > 0
+            if d_c >= 2
+                Random.randn!(rng, dir)
+                nrm = LinearAlgebra.norm(dir)
+                nrm > 0 && (dir ./= nrm)
+                lp_cur = _slice_step_ray!(rng, u_cur, u_prop, dir, lp_cur, 1.2, logpost_u)
+            end
+            for j in 1:d_c
+                lp_cur = _slice_step_coord!(rng, u_cur, u_prop, j, lp_cur, 1.0, logpost_u)
+            end
+        end
+
+        # 2. Exact full-conditional Categorical Gibbs update on each discrete site!
+        c_nt_cur, lj_cur = t_cont === nothing ? (NamedTuple(), 0.0) : TV.transform_and_logjac(t_cont, u_cur)
+        for idx_d in eachindex(disc_syms)
+            supp = disc_supps[idx_d]
+            K = length(supp)
+            lps = Vector{Float64}(undef, K)
+            max_lp = -Inf
+            for k in 1:K
+                disc_cur[idx_d] = supp[k]
+                v = eval_post_nt(assemble_nt(c_nt_cur, disc_cur))
+                lps[k] = isfinite(v) ? (v + lj_cur) : -Inf
+                lps[k] > max_lp && (max_lp = lps[k])
+            end
+            probs = Vector{Float64}(undef, K)
+            s_p = 0.0
+            @inbounds for k in 1:K
+                pk = isfinite(lps[k]) ? exp(lps[k] - max_lp) : 0.0
+                probs[k] = pk
+                s_p += pk
+            end
+            probs ./= s_p
+            chosen = _sample_categorical(rng, probs)
+            disc_cur[idx_d] = supp[chosen]
+            lp_cur = lps[chosen]
+        end
+
+        if iter > burnin && ((iter - burnin) % thin == 0)
+            out_idx += 1
+            c_out = t_cont === nothing ? NamedTuple() : TV.transform(t_cont, u_cur)
+            draws[out_idx] = assemble_nt(c_out, disc_cur)
+        end
+    end
+    return draws
+end
+
+"""
+    sample([rng::AbstractRNG], post::ModelPosterior, nsamples::Integer = 1_000;
+           burnin::Integer = max(400, div(nsamples, 2)), thin::Integer = 1) -> Vector{<:NamedTuple}
+    sample([rng::AbstractRNG], mc::ModelClosure, nsamples::Integer = 1_000) -> Vector{<:NamedTuple}
+
+Draw `nsamples` typed posterior `NamedTuple` samples from `post` (or prior trace
+draws from `mc`) without boilerplate:
+- **Exact analytical sampling**: when `normalized_posterior(post)` admits a closed-form
+  representation (conjugate Beta–Binomial, Dirichlet–Categorical, Normal–Normal, or
+  multivariate affine-Gaussian DAG), draws `nsamples` exact i.i.d. samples.
+- **Continuous posteriors**: transforms constrained parameters automatically via
+  `MeasureTheory.as`, compiles the target density with [`compile_logdensity`](@ref),
+  and runs covariance-preconditioned hit-and-run + coordinate shrinkage slice sampling.
+- **Mixed discrete + continuous posteriors**: automatically alternates exact
+  full-conditional Categorical Gibbs updates on finite-support discrete sites
+  (e.g. switchpoints `τ ~ Categorical(...)`) with continuous slice updates.
+
+Extension backends (such as `SampleChainsDynamicHMC` via `sample(post, DynamicHMCConfig())`)
+extend `Tilde.sample` with backend-specific configurations.
+"""
+function sample(
+    rng::Random.AbstractRNG,
+    post::ModelPosterior,
+    nsamples::Integer = 1_000;
+    burnin::Integer = max(400, div(Int(nsamples), 2)),
+    thin::Integer = 1,
+)
+    n = Int(nsamples)
+    n >= 1 || throw(ArgumentError("nsamples must be >= 1, got $n"))
+    b_in = max(0, Int(burnin))
+    th = max(1, Int(thin))
+
+    # 1. Exact analytical posterior fast path
+    exact_np = try
+        np = normalized_posterior(post)
+        rand(FixedRNG(), np)
+        np
+    catch
+        nothing
+    end
+    if exact_np !== nothing
+        d1 = rand(rng, exact_np)
+        out = Vector{typeof(d1)}(undef, n)
+        out[1] = d1
+        for i in 2:n
+            out[i] = rand(rng, exact_np)
+        end
+        return out
+    end
+
+    m = model(post)
+    ir = model_ir(m)::L1Model
+    obs_keys = keys(observations(post))
+    latent_sites = Symbol[s for s in ir.sites if !(s in obs_keys)]
+    isempty(latent_sites) && return fill(NamedTuple(), n)
+
+    prior_mc = prior(m, latent_sites...)(argvals(post))
+    t_all = try
+        MeasureTheory.as(prior_mc)
+    catch
+        nothing
+    end
+
+    if t_all !== nothing
+        return _sample_continuous_slice(rng, post, t_all, n, b_in, th)
+    end
+    return _sample_mixed_or_discrete(rng, post, latent_sites, n, b_in, th)
+end
+
+sample(post::ModelPosterior, nsamples::Integer = 1_000; kwargs...) =
+    sample(Random.default_rng(), post, nsamples; kwargs...)
+
+sample(rng::Random.AbstractRNG, mc::ModelClosure, nsamples::Integer = 1_000) =
+    [rand(rng, mc) for _ in 1:Int(nsamples)]
+
+sample(mc::ModelClosure, nsamples::Integer = 1_000) =
+    sample(Random.default_rng(), mc, nsamples)
+
+function _sample_posterior_draws_fallback(
+    post::ModelPosterior,
+    latent_sites::Vector{Symbol},
+    n_draws::Int,
+    rng::Random.AbstractRNG,
+)
+    return EmpiricalDrawsMeasure(sample(rng, post, n_draws))
 end
 
 """

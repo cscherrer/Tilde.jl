@@ -14,9 +14,9 @@ flowchart TD
     T --> C
     C --> D["3a. Semantic Lowering (Tilde: src/lowering/ -> ModelSemantics)"]
     D --> E["MeasureTheory.Symbolic CAS (e-graph saturation, disintegration, densityplan, samplingplan)"]
-    E --> F["Multi-Stage Reduction Compiler (MeasureTheory.Symbolic: StageEnv, Welford, QR, SumLog)"]
+    E --> F["3b. Multi-Stage Reduction Compiler (MeasureTheory.Symbolic: StageEnv, Welford, QR, SumLog)"]
     F --> G["0-byte CompiledLogDensity & @generated logdensity_rel (Tilde)"]
-    C --> H["3b. Residual Imperative Codegen (Tilde: src/ir/level2.jl, level3.jl)"]
+    C --> H["3c. Residual Imperative Codegen (Tilde: src/ir/level2.jl, level3.jl)"]
 ```
 
 ## Pipeline Stages and Package Ownership
@@ -31,7 +31,7 @@ flowchart TD
 - **First-class `L1Model -> L1Model` program transformations (`src/composability/transforms.jl`, `combinators.jl`)**: Syntactic and causal transformations — [`predictive`](@ref), [`prior`](@ref), [`parameterize`](@ref), and [`intervene`](@ref) — rewrite `L1Model` directly and return ordinary `Model`s.
 - **Staging-time submodel inlining (`src/ir/inline.jl`)**: Once concrete `(argsT, obsT, parsT)` types are known at query or staging time, `inline_submodels` hygienically splices submodels and higher-order `ModelClosure` arguments across arbitrarily nested layers, keyed on `(module, body_id, closure_arg_schema)` so finite self-applications (`observe(prior = observe(...))`) inline completely while true recursive loops remain guarded. Single-site identity-return wrappers unwrap automatically when conditioned on scalar/array observations.
 
-### 3a. Semantic Lowering to `MeasureTheory.Symbolic` (`Tilde` $\longrightarrow$ `MeasureTheory`)
+### 3a. Semantic Lowering to `MeasureTheory.Symbolic` (`Tilde` → `MeasureTheory`)
 - **Semantic lowering (`Tilde`: `src/lowering/`)**: Lowers `L1Model` into `ModelSemantics(trace_measure, return_map, site_maps, arg_vars, site_order, ...)`:
   - Unifies `For` combinators and proven-independent imperative `for` loops into 1-based `MeasureTheory.Symbolic.IndexedProduct` terms.
   - Lowers [`markov_chain`](@ref) and first-order autoregressive loops into `MeasureTheory.Symbolic.Scan`.
@@ -39,7 +39,7 @@ flowchart TD
 - **Algebraic reasoning (`MeasureTheory.Symbolic`)**: Owns the symbolic measure terms (`Joint`, `SymBind`, `IndexedProduct`, `SymPushforward`, `LogWeight`, `Scale`, `Superpose`, `Scan`, `Conditioned`, `LogDensityRel`), `Metatheory.jl` v3 equality saturation, and query-directed extraction (`optimize`, `simplify`, `samplingplan`, `densityplan`). Tilde emits 0-byte `@generated` `logdensity_rel` evaluators directly from `MeasureTheory.Symbolic.densityplan` without `invokelatest`.
 - **Transitional symbolic bridges (`Tilde`: `src/lowering/integrate.jl`)**: Multi-stage Giry-monad return collapse, affine-Gaussian DAG posterior/marginal elimination, and `Scan` forward-filtering log-evidence helpers currently reside in `src/lowering/integrate.jl` as transitional passes slated to migrate upstream into `MeasureTheory.Symbolic`.
 
-### 3b. Multi-Stage Sufficient-Statistic Compilation (`Tilde` $\longrightarrow$ `MeasureTheory.Symbolic`)
+### 3b. Multi-Stage Sufficient-Statistic Compilation (`Tilde` → `MeasureTheory.Symbolic`)
 - **Binding classification (`Tilde`: `src/lowering/staged_logdensity.jl`)**: Specializes higher-order callable, model, and measure arguments while classifying numeric model arguments, observations, and latent parameters into `MeasureTheory.Symbolic.StageEnv` (`STAGE_MODEL_ARGS`, `STAGE_CONDITION`, `STAGE_EVAL`), wrapping the compiled RGFs in [`CompiledLogDensity`](@ref) with content-hashed [`recondition`](@ref) cache reuse.
 - **Reduction discovery & numerical stabilization (`MeasureTheory.Symbolic`)**: `compile_measure_logdensity`, `StagedPlan`, and `StagedRunner` in `MeasureTheory.Symbolic` perform distribution-agnostic stage separation, stabilize monoid reductions (centered `Welford`, 3-stage thin-`QR`, 512-chunk IEEE `SumLog`), fuse single-pass data reductions and short-circuiting `AllTrue` support guards, and emit allocation-free Stage-2 parameter expressions.
 

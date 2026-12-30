@@ -32,6 +32,7 @@ Because every applied or transformed model is a measure, querying, conditioning,
 | Operation | Meaning |
 |---|---|
 | `rand(mc)` / `predict(mc)` | Sample a full latent `NamedTuple` trace (`rand`) or the model's `return` value (`predict`) |
+| `sample(rng, post, N)` | Draw `N` typed posterior `NamedTuple` samples (exact i.i.d. when conjugate/Gaussian, automatic continuous/mixed MCMC otherwise) |
 | `return_measure(mc)` | First-class measure of the model's `return` value (analytically collapsing internal latents when possible) |
 | `marginal_measure(mc, :k)` | Exact marginal distribution of site `:k` (e.g. `BetaBinomial(10, 2.0, 3.0)`) |
 | `normalized_posterior(post)` / `normalize(post)` | Normalized posterior measure over unobserved latents |
