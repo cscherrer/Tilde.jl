@@ -66,8 +66,89 @@ import MeasureTheory.Symbolic as MTS
         @test (@allocated cld(θ)) == 0
 
         # Out-of-support observation short-circuits safely to `-Inf` (including under ForwardDiff!)
-        cld_bad = recondition(cld, (; x = [1.0, -3.0, 2.0]))
+        x_bad = copy(xg)
+        x_bad[2] = -3.0
+        cld_bad = recondition(cld, (; x = x_bad))
         @test cld_bad(θ) == -Inf
+        @test_throws ArgumentError recondition(cld, (; x = [1.0, 3.0, 2.0]))
+    end
+
+    # As for `logdensityof` on measures: outside the support is `-Inf`, the wrong shape an error.
+    @testset "Data of the wrong length is an error: $name" for (name, m) in [
+        "loop" => (@model n begin
+            μ ~ Normal()
+            for i in 1:n
+                y[i] ~ Normal(μ, 1.0)
+            end
+        end),
+        "For" => (@model n begin
+            μ ~ Normal()
+            y ~ For(i -> Normal(μ, 1.0), 1:n)
+        end),
+        "Power" => (@model n begin
+            μ ~ Normal()
+            y ~ Normal(μ, 1.0)^n
+        end),
+    ]
+        θ = (; μ = 0.3)
+        cld = compile_logdensity(m(3) | (; y = [1.0, 2.0, 3.0]))
+        @test is_staged(cld)
+        @test cld(θ) ≈ logdensityof(m(3) | (; y = [1.0, 2.0, 3.0]), θ)
+        for y in ([1.0, 2.0], [1.0, 2.0, 3.0, 4.0], Float64[])
+            @test_throws ArgumentError logdensityof(m(3) | (; y), θ)
+            @test_throws ArgumentError compile_logdensity(m(3) | (; y))(θ)
+            @test_throws ArgumentError recondition(cld, (; y))
+        end
+        y_out = [1.0, Inf, 3.0]
+        @test logdensityof(m(3) | (; y = y_out), θ) == -Inf
+        @test recondition(cld, (; y = y_out))(θ) == -Inf
+    end
+
+    @testset "Parameters of the wrong length are an error" begin
+        m = @model g begin
+            θ = zeros(3)
+            for j in 1:3
+                θ[j] ~ Normal()
+            end
+            for i in eachindex(g)
+                y[i] ~ Normal(θ[g[i]], 1.0)
+            end
+        end
+        post = m([1, 2, 3, 3]) | (; y = [0.1, 0.2, 0.3, 0.4])
+        @test isfinite(logdensityof(post, (; θ = [0.0, 1.0, 2.0])))
+        @test_throws ArgumentError logdensityof(post, (; θ = [0.0, 1.0, 2.0, 3.0]))
+    end
+
+    @testset "Loops that leave part of an array to other code are not mismatches" begin
+        y = [0.1, 0.4, -0.2, 0.3]
+        N01(x) = logdensityof(Normal(0.0, 1.0), x)
+        # A time series with a given first value
+        ar = @model (n, y1) begin
+            ρ ~ Normal()
+            y = zeros(n)
+            y[1] = y1
+            for t in 2:n
+                y[t] ~ Normal(ρ * y[t-1], 1.0)
+            end
+        end
+        post = ar(4, y[1]) | (; y)
+        expected = N01(0.5) + sum(N01(y[t] - 0.5 * y[t-1]) for t in 2:4)
+        @test logdensityof(post, (; ρ = 0.5)) ≈ expected
+        @test compile_logdensity(post)((; ρ = 0.5)) ≈ expected
+        # Two loops filling one array
+        halves = @model n begin
+            μ ~ Normal()
+            for i in 1:2
+                y[i] ~ Normal(μ, 1.0)
+            end
+            for i in 3:n
+                y[i] ~ Normal(-μ, 1.0)
+            end
+        end
+        post = halves(4) | (; y)
+        expected = N01(0.5) + sum(N01(y[i] - 0.5) for i in 1:2) + sum(N01(y[i] + 0.5) for i in 3:4)
+        @test logdensityof(post, (; μ = 0.5)) ≈ expected
+        @test compile_logdensity(post)((; μ = 0.5)) ≈ expected
     end
 
     @testset "3 & 4. Bernoulli & non-IID Poisson exposure offset (`For` and `for`)" begin

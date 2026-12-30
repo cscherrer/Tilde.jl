@@ -30,9 +30,18 @@ end
     return ℓ + site_ℓ
 end
 
-@inline function _typed_neginf_ld(f_ld, d, x)
-    R = Base.promote_op(f_ld, typeof(d), eltype(x))
-    return (R <: Real && isconcretetype(R)) ? convert(R, -Inf) : -Inf
+# As for `logdensityof` on measures, data of the wrong shape is an error: `-Inf` is for data
+# of the right shape that lies outside the support.
+@noinline _throw_wrong_shape(expected, x) =
+    throw(ArgumentError("Expected data of size $expected, got size $(size(x))"))
+
+# `for i in 1:n; y[i] ~ …; end` describes all of `y`, so `y` must have exactly `n` elements.
+# A loop that starts later (e.g. `2:n` in a time series) leaves part of `y` to other code.
+@inline _check_loop_shape(x, domain) = nothing
+@inline function _check_loop_shape(x::AbstractArray, domain::AbstractUnitRange{<:Integer})
+    first(domain) == firstindex(x) || return nothing
+    last(domain) == lastindex(x) || _throw_wrong_shape((length(domain),), x)
+    return nothing
 end
 
 @inline function _typed_zero_ld(f_ld, d, x)
@@ -45,9 +54,8 @@ end
 @inline function _power_logdensity(f_ld, d::MeasureBase.PowerMeasure, x::AbstractArray)
     p = d.parent
     MeasureBase.mspace_ndims(typeof(p)) === 0 || return f_ld(d, x)
-    if ndims(x) != length(d.axes) || size(x) != map(length, d.axes)
-        return f_ld === logdensityof ? _typed_neginf_ld(f_ld, p, x) : f_ld(d, x)
-    end
+    sz = map(length, d.axes)
+    size(x) == sz || _throw_wrong_shape(sz, x)
     it = eachindex(x)
     y = iterate(it)
     y === nothing && return _typed_zero_ld(f_ld, p, x)
@@ -71,9 +79,7 @@ end
 ) where {T,F,Ind<:AbstractArray}
     MeasureBase.mspace_ndims(T) === 0 || return f_ld(d, x)
     ind = first(d.inds)
-    if ndims(x) != ndims(ind) || size(x) != size(ind)
-        return f_ld === logdensityof ? -Inf : f_ld(d, x)
-    end
+    size(x) == size(ind) || _throw_wrong_shape(size(ind), x)
     it_i = eachindex(ind)
     it_x = eachindex(x)
     yi = iterate(it_i)
@@ -327,11 +333,27 @@ function _emit_nested_latent_nt(
     return acc
 end
 
+# How many sites write to each path. A path with several sites may be filled piecewise.
+function _count_sites!(counts::Dict{SitePath,Int}, reg::L2Region)
+    for s in reg.stmts
+        if s isa L2Site
+            counts[s.path] = get(counts, s.path, 0) + 1
+        elseif s isa L2If
+            _count_sites!(counts, s.then_region)
+            _count_sites!(counts, s.else_region)
+        elseif s isa L2MapLoop || s isa L2UnfoldLoop
+            _count_sites!(counts, s.body)
+        end
+    end
+    return counts
+end
+
 ###############################################################################
 # Top-level Level 3 generator (`emit_l3`)
 
 function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
     sym_map = _allocate_l3_symbols(l2)
+    site_counts = _count_sites!(Dict{SitePath,Int}(), l2.body)
     out = Any[
         :(_args = $argvals(_mc)),
         :(_obs = $observations(_mc)),
@@ -576,6 +598,21 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
         end
     end
 
+    # Check each `y[i] ~ …` that every iteration reaches, where `i` is the loop index and no
+    # other site writes to `y`. As for any site, nothing is checked once the density is `-Inf`.
+    function emit_loop_shape_checks!(stmts::Vector{Any}, loop::L2MapLoop, dom_sym::Symbol)
+        is_ld_safe || is_ld_unsafe || is_ld_def || return
+        for st in loop.body.stmts
+            st isa L2Site && site_counts[st.path] == 1 || continue
+            st.source === SRC_OBS || st.source === SRC_PAR || continue
+            st.optic isa L1IndexOptic && st.optic.indices == [L1Var(loop.ivar)] || continue
+            data_ex = _emit_nested_get(st.source === SRC_OBS ? :_obs : :_pars, st.path)
+            check_ex = :($_check_loop_shape($data_ex, $dom_sym))
+            push!(stmts, is_ld_safe ? :($_is_neg_inf(_ℓ) || $check_ex) : check_ex)
+        end
+        return
+    end
+
     function emit_region!(stmts::Vector{Any}, reg::L2Region)
         for s in reg.stmts
             if s isa L2Site
@@ -609,11 +646,14 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
                 union!(defined_targets, saved)
                 push!(stmts, Expr(:if, _emit_l1_expr(s.cond, sym_map), Expr(:block, b_then...), Expr(:block, b_else...)))
             elseif s isa L2MapLoop
+                dom_sym = gensym(:_dom)
+                push!(stmts, :($dom_sym = $(_emit_l1_expr(s.domain, sym_map))))
+                emit_loop_shape_checks!(stmts, s, dom_sym)
                 b_loop = Any[]
                 emit_region!(b_loop, s.body)
                 loop_ex = Expr(
                     :for,
-                    Expr(:(=), sym_map[s.ivar], _emit_l1_expr(s.domain, sym_map)),
+                    Expr(:(=), sym_map[s.ivar], dom_sym),
                     Expr(:block, b_loop...),
                 )
                 if s.inbounds
