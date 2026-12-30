@@ -11,12 +11,20 @@ function _is_one_based_unit_range(dom)::Bool
     return false
 end
 
+function _is_covariate_1d_arg(x)::Bool
+    x isa Integer && return false
+    x isa AbstractArray && return ndims(x) == 1 && !_is_one_based_unit_range(x)
+    x isa MTS.SymCall && x.op === Colon() && return false
+    return x isa MTS.SymTerm
+end
+
 function _symbolic_model_call_measure(
     m::Model,
     kws_val::Vector{Pair{Symbol,Any}},
-    args_val::Vector{Any},
+    args_val::Vector{Any};
+    in_generated::Bool = false,
 )
-    sem = model_semantics(m)
+    sem = model_semantics(m; in_generated)
     sem.has_residual && return nothing
     margs = arguments(m)
     sub_map = Dict{MTS.Variable,Any}()
@@ -42,19 +50,24 @@ function _symbolic_model_call_measure(
         tr_m = MTS.substitute(tr_m, vs => val)
         ret_f = MTS.substitute(ret_f, vs => val)
     end
-    tr_m = _resolve_bound_callables(tr_m)
-    ret_f = _resolve_bound_callables(ret_f)
+    tr_m = _resolve_bound_callables(tr_m; in_generated)
+    ret_f = _resolve_bound_callables(ret_f; in_generated)
     return _collapse_multi_stage_return(MTS.SymPushforward(ret_f, tr_m))
 end
 
-function _construct_sym_measure(fn_val, kws_val::Vector{Pair{Symbol,Any}}, args_val::Vector{Any})
+function _construct_sym_measure(
+    fn_val,
+    kws_val::Vector{Pair{Symbol,Any}},
+    args_val::Vector{Any};
+    in_generated::Bool = false,
+)
     if fn_val === _l1_if_expr_ && isempty(kws_val) && length(args_val) == 3
         return MTS.IfTerm(args_val[1], MTS.tosym(args_val[2]), MTS.tosym(args_val[3]))
     elseif fn_val isa Model
-        sm = _symbolic_model_call_measure(fn_val, kws_val, args_val)
+        sm = _symbolic_model_call_measure(fn_val, kws_val, args_val; in_generated)
         sm !== nothing && return sm
     elseif fn_val isa MTS.Lambda && isempty(kws_val)
-        return _resolve_bound_callables(MTS.beta_reduce(MTS.Apply(fn_val, args_val)))
+        return _resolve_bound_callables(MTS.beta_reduce(MTS.Apply(fn_val, args_val)); in_generated)
     elseif fn_val === MeasureBase.Lebesgue || fn_val === MeasureTheory.Lebesgue
         return isempty(args_val) ? MTS.LebesgueTerm(MeasureBase.ℝ) : MTS.LebesgueTerm(args_val[1])
     elseif fn_val === MeasureBase.Counting || fn_val === MeasureTheory.Counting
@@ -91,8 +104,8 @@ function _construct_sym_measure(fn_val, kws_val::Vector{Pair{Symbol,Any}}, args_
         end
         sym_kws = MTS.KwArg[MTS.KwArg(kv.first, kv.second) for kv in kws_val]
         return MTS.Dist(fn_val, sym_kws, args_val)
-    elseif fn_val isa Function && isempty(kws_val) && any(a -> a isa MTS.SymTerm, args_val) &&
-           !(fn_val in _PURE_FOLDABLE_FNS)
+    elseif !in_generated && fn_val isa Function && isempty(kws_val) &&
+           any(a -> a isa MTS.SymTerm, args_val) && !(fn_val in _PURE_FOLDABLE_FNS)
         try
             res = fn_val(args_val...)
             if res isa ModelClosure
@@ -135,13 +148,15 @@ function lower_l1_measure(ex::L1Expr, ctx::LoweringContext)
                 end
             end
             # Covariate vector(s) `For(x) do xi ...` or `For(x1, x2) do a, b ...`:
-            # `MeasureTheory.For` zips `raw_inds` over `j in 1:length(raw_inds[1])`.
-            if k_sym isa MTS.Lambda && length(k_sym.vars) == length(raw_inds)
+            # `MeasureTheory.For` zips 1D covariate arrays over `j in 1:length(raw_inds[1])`.
+            # Guard against multi-integer Cartesian grids `For(3, 4) do i, j` and `ndims > 1` arrays.
+            if k_sym isa MTS.Lambda && length(k_sym.vars) == length(raw_inds) &&
+               all(_is_covariate_1d_arg, raw_inds)
                 len1 = _symbolic_array_length(raw_inds[1])
                 dom = len1 isa Integer ? (1:len1) : MTS.SymCall(Colon(), Any[1, len1])
                 j_var = MTS.variable(:i)
                 elem_args = Any[MTS.GetIndex(arr, Any[j_var]) for arr in raw_inds]
-                applied = _resolve_bound_callables(MTS.beta_reduce(MTS.Apply(k_sym, elem_args)))
+                applied = _resolve_bound_callables(MTS.beta_reduce(MTS.Apply(k_sym, elem_args)); in_generated = ctx.in_generated)
                 return MTS.IndexedProduct(dom, MTS.Lambda(j_var, applied))
             end
             ind_sym = length(raw_inds) == 1 ? _canonicalize_index_domain(raw_inds[1]) : MTS.tosym(Tuple(raw_inds))
@@ -157,15 +172,15 @@ function lower_l1_measure(ex::L1Expr, ctx::LoweringContext)
             if isempty(kws_val) && fn_val === (*) && length(args_val) == 2
                 return MTS.Scale(args_val[1], MTS.tosym(args_val[2]))
             end
-            return _construct_sym_measure(fn_val, kws_val, args_val)
+            return _construct_sym_measure(fn_val, kws_val, args_val; in_generated = ctx.in_generated)
         end
     elseif ex isa L1Call || ex isa L1KwCall || ex isa L1BlockExpr || ex isa L1Var || ex isa L1Lit
         val = lower_l1_expr(ex, ctx)
-        val isa ModelClosure && return _collapse_multi_stage_return(return_measure_sym(val))
+        val isa ModelClosure && return _collapse_multi_stage_return(return_measure_sym(val; in_generated = ctx.in_generated))
         return MTS.tosym(val)
     end
     val = lower_l1_expr(ex, ctx)
-    val isa ModelClosure && return _collapse_multi_stage_return(return_measure_sym(val))
+    val isa ModelClosure && return _collapse_multi_stage_return(return_measure_sym(val; in_generated = ctx.in_generated))
     return MTS.tosym(val)
 end
 

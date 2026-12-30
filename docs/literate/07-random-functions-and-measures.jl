@@ -7,6 +7,7 @@ using Tilde
 using CairoMakie
 using ForwardDiff
 using Random: Xoshiro
+using Statistics: mean, std
 
 CairoMakie.activate!(type = "svg")
 
@@ -43,7 +44,7 @@ random_quadratic = @model begin
     b ~ Normal(0.0, 1.0)
     c ~ Normal(0.0, 1.0)
     return x -> a + b * x + c * x^2
-end
+end;
 
 random_fourier_series = @model begin
     a1 ~ Normal(0.0, 0.6)
@@ -51,7 +52,7 @@ random_fourier_series = @model begin
     a2 ~ Normal(0.0, 0.3)
     b2 ~ Normal(0.0, 0.3)
     return x -> a1 * cos(2π * x) + b1 * sin(2π * x) + a2 * cos(4π * x) + b2 * sin(4π * x)
-end
+end;
 
 x_grid = collect(range(-1.5, 1.5; length = 25))
 (
@@ -66,7 +67,7 @@ x_grid = collect(range(-1.5, 1.5; length = 25))
 # derives the exact conjugate posterior over the underlying basis parameters and
 # pushes it forward into a **posterior measure over functions**:
 
-y_data = 1.4 .- 0.8 .* x_grid .+ 0.06 .* randn(Xoshiro(10), length(x_grid))
+y_data = 1.4 .- 0.8 .* x_grid .+ 0.06 .* randn(Xoshiro(10), length(x_grid));
 
 posterior_functions = posterior_return(
     noisy_observations(functions = random_line(), x = x_grid, σ = 0.06) | (y = y_data,),
@@ -88,34 +89,36 @@ future = noisy_observations(
     functions = posterior_functions,
     x = new_x,
     σ = 0.1,
-)
+);
 
 (
-    future_forecast = predict(Xoshiro(99), future),
-    true_noiseless = 1.4 .- 0.8 .* new_x,
+    future_forecast = round.(predict(Xoshiro(99), future); digits = 3),
+    true_noiseless = round.(1.4 .- 0.8 .* new_x; digits = 3),
 )
 
 # Plotting draws from `return_measure(random_line())` alongside draws from
-# `posterior_functions` and downstream forecasts from `future` shows closure
-# under conditioning over function space:
+# `posterior_functions` and $\pm 2\,\text{sd}$ predictive intervals from `future`
+# shows closure under conditioning over function space:
 
 let
-    fig = Figure(size = (860, 340))
+    fig = Figure(size = (880, 340), figure_padding = 14)
     xs_plot = range(-2.0, 3.3; length = 120)
 
-    ax1 = Axis(fig[1, 1]; title = "Prior draws: rand(return_measure(random_line()), 50)", xlabel = "x", ylabel = "f(x)", limits = ((-2.0, 3.3), (-5.0, 5.0)))
+    ax1 = Axis(fig[1, 1]; title = "Prior draws: rand(return_measure(random_line()), 50)", titlesize = 13, xlabel = "x", ylabel = "f(x)", limits = ((-2.0, 3.3), (-5.0, 5.0)))
     for f in rand(Xoshiro(11), return_measure(random_line()), 50)
         lines!(ax1, xs_plot, [f(x) for x in xs_plot]; color = (:steelblue, 0.25), linewidth = 1.2)
     end
 
-    ax2 = Axis(fig[1, 2]; title = "Posterior draws: rand(posterior_functions, 50) & forecast", xlabel = "x", ylabel = "f(x)", limits = ((-2.0, 3.3), (-2.0, 3.5)))
+    ax2 = Axis(fig[1, 2]; title = "Posterior functions & future forecast (±2 sd)", titlesize = 13, xlabel = "x", ylabel = "f(x)", limits = ((-2.0, 3.3), (-2.2, 3.5)))
     for f in rand(Xoshiro(12), posterior_functions, 50)
         lines!(ax2, xs_plot, [f(x) for x in xs_plot]; color = (:darkorange, 0.25), linewidth = 1.2)
     end
     scatter!(ax2, x_grid, y_data; color = :black, markersize = 6, label = "Observed y")
-    fut_draws = [predict(Xoshiro(100 + k), future) for k in 1:30]
-    fut_mean = sum(fut_draws) ./ length(fut_draws)
-    scatter!(ax2, new_x, fut_mean; color = :crimson, marker = :diamond, markersize = 10, label = "Downstream forecast")
+    fut_draws = [predict(Xoshiro(100 + k), future) for k in 1:200]
+    fut_mean = [mean(d[j] for d in fut_draws) for j in eachindex(new_x)]
+    fut_2sd  = [2.0 * std(d[j] for d in fut_draws) for j in eachindex(new_x)]
+    errorbars!(ax2, new_x, fut_mean, fut_2sd; color = :crimson, whiskerwidth = 8, linewidth = 1.8)
+    scatter!(ax2, new_x, fut_mean; color = :crimson, marker = :diamond, markersize = 10, label = "Forecast (±2 sd)")
     axislegend(ax2; position = :rt, labelsize = 10)
 
     fig
@@ -126,14 +129,17 @@ end
 # Once distributions over functions are values, functional combinators —
 # [`add_functions`](@ref), [`multiply_functions`](@ref), [`compose_functions`](@ref),
 # [`shift_functions`](@ref), [`scale_functions`](@ref), and
-# [`differentiate_functions`](@ref) — become probabilistic modeling combinators:
+# [`differentiate_functions`](@ref) — become probabilistic modeling combinators.
+# (Note that `add_functions(F, G)` pushes $(f, g) \sim F \otimes G$ forward to the
+# pointwise sum $x \mapsto f(x) + g(x)$, which is distinct from measure
+# superposition `F + G`.)
 
 trend = random_line()
 season = random_fourier_series()
-signal = add_functions(trend, season)
+signal = add_functions(trend, season);
 
-ts_times = collect(range(0.0, 2.0; length = 40))
-ts_obs = sin.(2π .* ts_times) .+ 0.5 .* ts_times
+ts_times = collect(range(0.0, 2.0; length = 40));
+ts_obs = sin.(2π .* ts_times) .+ 0.5 .* ts_times;
 
 # Because `trend + season` remains affine in its independent Gaussian coefficients,
 # `posterior_return` still extracts an exact closed-form Gaussian posterior over the
@@ -149,13 +155,13 @@ ts_post_fns = posterior_return(
     :f,
 )
 
-non_gaussian_product = multiply_functions(random_line(), random_quadratic())
-deriv_quadratic = differentiate_functions(random_quadratic(); diff_op = ForwardDiff.derivative)
+non_gaussian_product = multiply_functions(random_line(), random_quadratic());
+deriv_quadratic = differentiate_functions(random_quadratic(); diff_op = ForwardDiff.derivative);
 
 (
     fitted_additive_at_0_25 = rand(Xoshiro(7), ts_post_fns)(0.25),
     truth_at_0_25 = sin(2π * 0.25) + 0.5 * 0.25,
-    product_obs_draw = predict(Xoshiro(7), noisy_observations(non_gaussian_product, [0.5, 1.0], 0.1)),
+    product_obs_draw = round.(predict(Xoshiro(7), noisy_observations(non_gaussian_product, [0.5, 1.0], 0.1)); digits = 3),
     sampled_derivative_at_1 = predict(Xoshiro(7), deriv_quadratic)(1.0),
 )
 
@@ -193,13 +199,13 @@ random_normal = @model begin
     μ ~ Normal(0.0, 1.0)
     σ ~ Exponential(1.0)
     return Normal(μ, σ)
-end
+end;
 
 random_mixture = @model K begin
     w ~ Dirichlet(ones(K))
     μs ~ Normal(0.0, 3.0)^K
     return mixture(w, [Normal(μs[k], 0.4) for k in 1:K])
-end
+end;
 
 (
     coin_trial = predict(Xoshiro(5), exchangeable(random_coin(2.0, 3.0), 6)),
@@ -216,20 +222,20 @@ shared = @model (population, n) begin
     μ ~ population
     x ~ μ^n
     return x
-end
+end;
 
 single_flip = @model population begin
     μ ~ population
     z ~ μ
     return z
-end
+end;
 
 fresh = @model (population, n) begin
     x ~ For(1:n) do i
         single_flip(population)
     end
     return x
-end
+end;
 
 # Both programs have the exact same 1D marginal $\mathbb{P}(X_i = 1) = \frac{a}{a+b}$,
 # but radically different joint laws:
@@ -248,14 +254,14 @@ shared_heads = @model (population, n) begin
     μ ~ population
     x ~ μ^n
     return sum(x)
-end
+end;
 
 fresh_heads = @model (population, n) begin
     x ~ For(1:n) do i
         single_flip(population)
     end
     return sum(x)
-end
+end;
 
 n_flips, a0, b0 = 12, 2.0, 3.0
 law_shared = return_measure(shared_heads(random_coin(a0, b0), n_flips))
@@ -294,17 +300,17 @@ end
 school_population = @model μ_district begin
     μ_school ~ Normal(μ_district, 0.7)
     return Normal(μ_school, 0.3)
-end
+end;
 
 district_population = @model begin
     μ_district ~ Normal(0.0, 1.5)
     return return_measure(exchangeable(school_population(μ_district), 8))
-end
+end;
 
 districts = exchangeable(district_population(), 3)
 sample_districts = predict(Xoshiro(12), districts)
 (
     num_districts = length(sample_districts),
     people_per_district = length.(sample_districts),
-    district_means = round.( [sum(d) / length(d) for d in sample_districts]; digits = 3 ),
+    district_means = round.([sum(d) / length(d) for d in sample_districts]; digits = 3),
 )

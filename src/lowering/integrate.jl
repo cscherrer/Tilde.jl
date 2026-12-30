@@ -141,6 +141,15 @@ function _collapse_single_bind(prior_d, xv::MTS.Variable, lik_d; theories = MTS.
         composed_lik = _resolve_bound_callables(MTS.beta_reduce(MTS.substitute(lik_d, xv => fu)))
         return _collapse_single_bind(prior_d.base, uv, composed_lik; theories)
     end
+    # 0b. 1-field `NamedProduct` projection: `(; k = d1) >>= (θ -> L(θ.k))  ==>  d1 >>= (u -> L(u))`
+    if prior_d isa MTS.NamedProduct && length(prior_d.names) == 1
+        k1 = prior_d.names[1]
+        uv = MTS.variable(k1)
+        lik_u = MTS._replace_field_access(lik_d, xv, k1, uv)
+        if !(xv in MTS.freevars(lik_u))
+            return _collapse_single_bind(prior_d.factors[1], uv, lik_u; theories)
+        end
+    end
     # 1. Beta(a, b) >>= (p -> Bernoulli(p))  ==>  Bernoulli(a / (a + b))
     if prior_d isa MTS.Dist && prior_d.ctor === MeasureTheory.Beta &&
        lik_d isa MTS.Dist && lik_d.ctor === MeasureTheory.Bernoulli
@@ -328,7 +337,7 @@ function _collapse_multi_stage_return(sym_term; theories = MTS.DEFAULT_THEORY_NA
                     MTS.samplingplan(MTS.SymPushforward(MTS.Lambda(v_last, ret_body), acc); collapse = true, theories),
                 )
             end
-            if !(res isa MTS.SymBind)
+            if !(res isa MTS.SymBind) && !(res isa MTS.SymPushforward)
                 return with_mass(res)
             end
         end
@@ -359,28 +368,39 @@ function _parse_affine_comb(ex, var_to_idx::Dict{MTS.Variable,Int}, n::Int)
         idx == 0 && return nothing
         coeffs[idx] = 1.0
         return (0.0, coeffs)
-    elseif ex isa MTS.SymCall && length(ex.args) == 2 && (ex.op === (+) || ex.op === (-))
+    elseif ex isa MTS.SymCall && length(ex.args) >= 2 && ex.op === (+)
+        c_acc = 0.0
+        for arg in ex.args
+            p = _parse_affine_comb(arg, var_to_idx, n)
+            p === nothing && return nothing
+            c_acc += p[1]
+            coeffs .+= p[2]
+        end
+        return (c_acc, coeffs)
+    elseif ex isa MTS.SymCall && length(ex.args) == 2 && ex.op === (-)
         l = _parse_affine_comb(ex.args[1], var_to_idx, n)
         r = _parse_affine_comb(ex.args[2], var_to_idx, n)
         (l === nothing || r === nothing) && return nothing
-        sgn = ex.op === (+) ? 1.0 : -1.0
-        return (l[1] + sgn * r[1], l[2] .+ sgn .* r[2])
+        return (l[1] - r[1], l[2] .- r[2])
     elseif ex isa MTS.SymCall && length(ex.args) == 1 && ex.op === (-)
         a = _parse_affine_comb(ex.args[1], var_to_idx, n)
         a === nothing && return nothing
         return (-a[1], -a[2])
-    elseif ex isa MTS.SymCall && length(ex.args) == 2 && ex.op === (*)
-        if ex.args[1] isa Real
-            r = _parse_affine_comb(ex.args[2], var_to_idx, n)
-            r === nothing && return nothing
-            c = Float64(ex.args[1])
-            return (c * r[1], c .* r[2])
-        elseif ex.args[2] isa Real
-            l = _parse_affine_comb(ex.args[1], var_to_idx, n)
-            l === nothing && return nothing
-            c = Float64(ex.args[2])
-            return (c * l[1], c .* l[2])
+    elseif ex isa MTS.SymCall && length(ex.args) >= 2 && ex.op === (*)
+        scale = 1.0
+        aff = nothing
+        for arg in ex.args
+            if arg isa Real
+                scale *= Float64(arg)
+            else
+                aff !== nothing && return nothing
+                p = _parse_affine_comb(arg, var_to_idx, n)
+                p === nothing && return nothing
+                aff = p
+            end
         end
+        aff === nothing && return (scale, coeffs)
+        return (scale * aff[1], scale .* aff[2])
     elseif ex isa MTS.SymCall && length(ex.args) == 2 && ex.op === (/) && ex.args[2] isa Real
         l = _parse_affine_comb(ex.args[1], var_to_idx, n)
         l === nothing && return nothing
@@ -438,20 +458,51 @@ function _try_gaussian_dag_model(cm::AbstractConditionalModel)
     flat = _flatten_merge_stages(tr_m)
     flat === nothing && return nothing
     stages, vars = flat
-    var_stages = Tuple{MTS.Variable,Any}[(vars[nm], fac) for (nm, fac) in stages]
+
+    # Eliminate deterministic `DiracTerm` stages by forward substitution so
+    # Dirac-parameterized models still admit exact Gaussian DAG posteriors.
+    active = Tuple{Symbol,MTS.Variable,Any}[(nm, vars[nm], fac) for (nm, fac) in stages]
+    kept = Tuple{Symbol,MTS.Variable,Any}[]
+    dirac_vals = Dict{Symbol,Any}()
+    for i in eachindex(active)
+        nm_i, vi, di = active[i]
+        di_res = _resolve_bound_callables(di)
+        if di_res isa MTS.DiracTerm
+            atom = di_res.atom
+            dirac_vals[nm_i] = atom
+            for j in (i + 1):length(active)
+                nm_j, vj, dj = active[j]
+                active[j] = (nm_j, vj, _resolve_bound_callables(MTS.substitute(dj, vi => atom)))
+            end
+        else
+            push!(kept, (nm_i, vi, di_res))
+        end
+    end
+    isempty(kept) && return nothing
+
+    var_stages = Tuple{MTS.Variable,Any}[(vi, di) for (_, vi, di) in kept]
     gdag = _parse_affine_gaussian_stages(var_stages)
     gdag === nothing && return nothing
-    stage_names = Symbol[nm for (nm, _) in stages]
+    stage_names = Symbol[nm for (nm, _, _) in kept]
     name_to_idx = Dict{Symbol,Int}(nm => i for (i, nm) in enumerate(stage_names))
-    return (; sem, gdag, stage_names, name_to_idx, vars)
+    return (; sem, gdag, stage_names, name_to_idx, vars, dirac_vals)
 end
 
 function _gaussian_dag_posterior(cm::ModelPosterior)
     gm = _try_gaussian_dag_model(cm)
     gm === nothing && return nothing
-    obs_pairs = _collect_observed_stages(gm.sem, observations(cm))
+    raw_obs_pairs = _collect_observed_stages(gm.sem, observations(cm))
+    isempty(raw_obs_pairs) && return nothing
+    obs_pairs = Pair{Symbol,Any}[]
+    for (k, v) in raw_obs_pairs
+        if haskey(gm.dirac_vals, k)
+            gm.dirac_vals[k] == v || return nothing
+        else
+            (v isa Real && haskey(gm.name_to_idx, k)) || return nothing
+            push!(obs_pairs, k => v)
+        end
+    end
     isempty(obs_pairs) && return nothing
-    all(kv -> kv.second isa Real && haskey(gm.name_to_idx, kv.first), obs_pairs) || return nothing
 
     obs_idxs = Int[gm.name_to_idx[kv.first] for kv in obs_pairs]
     obs_vals = Float64[Float64(kv.second) for kv in obs_pairs]
@@ -527,9 +578,13 @@ end
 
 function _materialize_return_plan(plan)
     if plan isa MTS.SymPushforward
+        if plan.map isa MTS.Lambda && length(plan.map.vars) == 1 && plan.map.body === plan.map.vars[1]
+            return _materialize_return_plan(plan.base)
+        end
         f_raw = MTS.materialize(plan.map)
         f = f_raw isa Function ? f_raw : (x -> f_raw(x))
         b = _materialize_return_plan(plan.base)
+        f === identity && return b
         inv_f = MeasureTheory.InverseFunctions.inverse(f)
         if !(inv_f isa MeasureTheory.InverseFunctions.NoInverse)
             return MeasureBase.pushfwd(f, b, MeasureBase.AdaptRootMeasure())
@@ -544,6 +599,136 @@ function _materialize_return_plan(plan)
     return MTS.materialize(plan)
 end
 
+function _pack_paths_nested_nt(paths::AbstractVector{SitePath}, vals::AbstractVector)
+    if all(p -> length(p.segments) == 1, paths)
+        ks = Tuple(p.segments[1] for p in paths)
+        return NamedTuple{ks}(Tuple(vals))
+    end
+    function build_lvl(items)
+        order = Symbol[]
+        groups = Dict{Symbol,Vector{Tuple{Tuple{Vararg{Symbol}},Any}}}()
+        leaves = Dict{Symbol,Any}()
+        for (segs, v) in items
+            h = segs[1]
+            !(h in order) && push!(order, h)
+            if length(segs) == 1
+                leaves[h] = v
+            else
+                push!(get!(Vector{Tuple{Tuple{Vararg{Symbol}},Any}}, groups, h), (segs[2:end], v))
+            end
+        end
+        out_vals = Any[haskey(leaves, k) ? leaves[k] : build_lvl(groups[k]) for k in order]
+        return NamedTuple{Tuple(order)}(Tuple(out_vals))
+    end
+    return build_lvl(Tuple{Tuple{Vararg{Symbol}},Any}[(paths[i].segments, vals[i]) for i in eachindex(paths)])
+end
+
+function _try_get_nested_path(nt, p::SitePath)
+    cur = nt
+    for s in p.segments
+        (cur isa NamedTuple && haskey(cur, s)) || return (false, nothing)
+        cur = getproperty(cur, s)
+    end
+    return (true, cur)
+end
+
+struct GaussianTraceBase{K} <: MeasureBase.PrimitiveMeasure
+    paths::NTuple{K,SitePath}
+end
+
+MeasureBase.insupport(b::GaussianTraceBase, x) =
+    x isa NamedTuple && all(p -> (r = _try_get_nested_path(x, p); r[1] && r[2] isa Real), b.paths)
+MeasureBase.insupportof(b::GaussianTraceBase, x) = MeasureBase.insupport(b, x)
+MeasureBase.logdensity_def(::GaussianTraceBase, x) = 0.0
+MeasureBase.massof(::GaussianTraceBase) = Inf
+
+"""
+    GaussianTraceMeasure(paths, mv)
+
+Bijective `NamedTuple` trace representation of a multivariate Gaussian posterior
+or prior over flat or hierarchical `SitePath`s, supporting exact `rand`, `insupport`,
+`basemeasure`, and `ForwardDiff`-compatible `logdensityof`.
+"""
+struct GaussianTraceMeasure{K,M<:MeasureTheory.MvNormal} <: MeasureBase.AbstractMeasure
+    paths::NTuple{K,SitePath}
+    mv::M
+end
+
+DensityInterface.DensityKind(::GaussianTraceMeasure) = DensityInterface.HasDensity()
+MeasureBase.massof(::GaussianTraceMeasure) = 1.0
+MeasureBase.basemeasure(d::GaussianTraceMeasure) = GaussianTraceBase(d.paths)
+
+@inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::GaussianTraceMeasure)
+    v = rand(ctx, d.mv)
+    return _pack_paths_nested_nt(collect(SitePath, d.paths), v)
+end
+
+function Random.rand(rng::Random.AbstractRNG, ::Type{T}, d::GaussianTraceMeasure{K}) where {T,K}
+    v = rand(rng, T, d.mv)
+    return _pack_paths_nested_nt(collect(SitePath, d.paths), v)
+end
+Base.rand(rng::Random.AbstractRNG, d::GaussianTraceMeasure) = rand(rng, Float64, d)
+Base.rand(d::GaussianTraceMeasure) = rand(Random.default_rng(), Float64, d)
+Base.rand(rng::Random.AbstractRNG, d::GaussianTraceMeasure, n::Integer) = [rand(rng, d) for _ in 1:n]
+Base.rand(d::GaussianTraceMeasure, n::Integer) = rand(Random.default_rng(), d, n)
+
+function MeasureBase.insupport(d::GaussianTraceMeasure, x)
+    x isa NamedTuple || return false
+    for p in d.paths
+        ok, v = _try_get_nested_path(x, p)
+        (ok && v isa Real) || return false
+    end
+    return true
+end
+MeasureBase.insupportof(d::GaussianTraceMeasure, x) = MeasureBase.insupport(d, x)
+
+function MeasureBase.logdensity_def(d::GaussianTraceMeasure{K}, x) where {K}
+    MeasureBase.insupport(d, x) || return -Inf
+    vals = ntuple(i -> _try_get_nested_path(x, d.paths[i])[2], Val(K))
+    T = promote_type(Float64, map(typeof, vals)...)
+    vec = T[vals[i] for i in 1:K]
+    return DensityInterface.logdensityof(d.mv, vec)
+end
+MeasureBase.logdensityof_impl(d::GaussianTraceMeasure, x) = MeasureBase.logdensity_def(d, x)
+
+function Base.show(io::IO, d::GaussianTraceMeasure)
+    path_strs = join([join(p.segments, ".") for p in d.paths], ", ")
+    print(io, "GaussianTraceMeasure((", path_strs, "), ", d.mv, ")")
+end
+
+function _stage_to_path_map(sem::ModelSemantics)::Dict{Symbol,SitePath}
+    d = Dict{Symbol,SitePath}()
+    for p in sem.site_order
+        st = _stage_sym_of(sem, p)
+        st !== nothing && (d[st] = p)
+    end
+    return d
+end
+
+function _to_flat_stage_nt(sem::ModelSemantics, lat_nt::NamedTuple, obs::NamedTuple)
+    ks = Symbol[]
+    vs = Any[]
+    for p in sem.site_order
+        st = _stage_sym_of(sem, p)
+        st === nothing && continue
+        ok_o, vo = _try_get_nested_path(obs, p)
+        if ok_o
+            push!(ks, st)
+            push!(vs, vo)
+        else
+            ok_l, vl = _try_get_nested_path(lat_nt, p)
+            if ok_l
+                push!(ks, st)
+                push!(vs, vl)
+            elseif haskey(lat_nt, st)
+                push!(ks, st)
+                push!(vs, getproperty(lat_nt, st))
+            end
+        end
+    end
+    return NamedTuple{Tuple(ks)}(Tuple(vs))
+end
+
 """
     return_measure(mc::ModelClosure; collapse::Bool = true, theories = MTS.DEFAULT_THEORY_NAMES)
     return_measure(post::ModelPosterior; collapse::Bool = true, theories = MTS.DEFAULT_THEORY_NAMES)
@@ -553,6 +738,12 @@ Return a concrete `MeasureBase.AbstractMeasure` denoting the distribution of `mc
 intermediate latent variables are analytically marginalized where `MeasureTheory.Symbolic`
 discovers a closed form (while preserving total mass!).
 """
+return_measure(
+    μ::AbstractMeasure;
+    collapse::Bool = true,
+    theories = MTS.DEFAULT_THEORY_NAMES,
+) = μ
+
 function return_measure(
     mc::ModelClosure;
     collapse::Bool = true,
@@ -582,6 +773,9 @@ function return_measure(
             ret_f = _bind_model_args(sem.return_map, sem, post)
             tr_v = ret_f.vars[1]
             ret_b = ret_f.body
+            for (nm, dv) in gp.gm.dirac_vals
+                haskey(gp.gm.vars, nm) && (ret_b = MTS._replace_field_access(ret_b, tr_v, nm, dv))
+            end
             for (nm, sv) in gp.gm.vars
                 ret_b = MTS._replace_field_access(ret_b, tr_v, nm, sv)
             end
@@ -600,7 +794,7 @@ function return_measure(
     ret_f_sym = _bind_model_args(sem.return_map, sem, post)
     obs = observations(post)
     ret_fn = MTS.materialize(ret_f_sym)
-    return MappedMeasure(lat_nt -> ret_fn(merge(lat_nt, obs)), norm_p)
+    return MappedMeasure(lat_nt -> ret_fn(_to_flat_stage_nt(sem, lat_nt, obs)), norm_p)
 end
 
 """
@@ -621,9 +815,12 @@ function marginal_measure(
     target = st_sym === nothing ? site : st_sym
     if indices === nothing && st_sym !== nothing
         gm = _try_gaussian_dag_model(mc)
-        if gm !== nothing && haskey(gm.name_to_idx, st_sym)
-            idx = gm.name_to_idx[st_sym]
-            return MeasureTheory.Normal(gm.gdag.μ[idx], sqrt(gm.gdag.Σ[idx, idx]))
+        if gm !== nothing
+            haskey(gm.dirac_vals, st_sym) && return MeasureBase.Dirac(gm.dirac_vals[st_sym])
+            if haskey(gm.name_to_idx, st_sym)
+                idx = gm.name_to_idx[st_sym]
+                return MeasureTheory.Normal(gm.gdag.μ[idx], sqrt(gm.gdag.Σ[idx, idx]))
+            end
         end
     end
     m_sym = MTS.simplify(MTS.Marginal(trace_measure_sym(mc), target); theories)
@@ -651,7 +848,17 @@ function joint_marginal(mc::ModelClosure, sites...)
         end
         if length(st_syms) == length(sites) && all(s -> haskey(gm.name_to_idx, s), st_syms)
             idxs = Int[gm.name_to_idx[s] for s in st_syms]
-            return MeasureTheory.MvNormal(μ = gm.gdag.μ[idxs], Σ = LinearAlgebra.cholesky(LinearAlgebra.Symmetric(gm.gdag.Σ[idxs, idxs])))
+            chol = LinearAlgebra.cholesky(LinearAlgebra.Symmetric(gm.gdag.Σ[idxs, idxs]); check = false)
+            if LinearAlgebra.issuccess(chol)
+                return MeasureTheory.MvNormal(μ = gm.gdag.μ[idxs], Σ = chol)
+            end
+            uniq_idxs = unique(idxs)
+            chol_u = LinearAlgebra.cholesky(LinearAlgebra.Symmetric(gm.gdag.Σ[uniq_idxs, uniq_idxs]); check = false)
+            if LinearAlgebra.issuccess(chol_u)
+                mv_u = MeasureTheory.MvNormal(μ = gm.gdag.μ[uniq_idxs], Σ = chol_u)
+                pos_map = Int[findfirst(==(i), uniq_idxs)::Int for i in idxs]
+                return MappedMeasure(v -> Float64[v[p] for p in pos_map], mv_u)
+            end
         end
     end
     tr_m = return_measure(mc; collapse = false)
@@ -746,6 +953,8 @@ function normalized_posterior(
     unwrap_single::Bool = false,
     theories = MTS.DEFAULT_THEORY_NAMES,
 )
+    sem = model_semantics(post)
+    st_to_path = _stage_to_path_map(sem)
     unnorm = MTS.simplify(trace_measure_sym(post); theories)
     norm_sym = MTS.simplify(MTS.Normalize(unnorm); theories)
     if norm_sym isa MTS.Normalize
@@ -755,23 +964,220 @@ function normalized_posterior(
             d1 = MeasureTheory.Normal(gp.μ_cond[li], sqrt(gp.Σ_cond[li, li]))
             unwrap_single && return d1
             nm = gp.gm.stage_names[li]
-            return MeasureBase.productmeasure(NamedTuple{(nm,)}((d1,)))
+            p1 = get(st_to_path, nm, SitePath(nm))
+            length(p1.segments) == 1 && return MeasureBase.productmeasure(NamedTuple{(p1.segments[1],)}((d1,)))
+            mv1 = MeasureTheory.MvNormal(
+                μ = Float64[gp.μ_cond[li]],
+                Σ = LinearAlgebra.cholesky(LinearAlgebra.Symmetric(fill(gp.Σ_cond[li, li], 1, 1))),
+            )
+            return GaussianTraceMeasure((p1,), mv1)
         elseif gp !== nothing && length(gp.lat_idxs) > 1
             μ_L = gp.μ_cond[gp.lat_idxs]
             Σ_L = gp.Σ_cond[gp.lat_idxs, gp.lat_idxs]
             mv = MeasureTheory.MvNormal(μ = μ_L, Σ = LinearAlgebra.cholesky(LinearAlgebra.Symmetric(Σ_L)))
             unwrap_single && return mv
-            lat_syms = Tuple(gp.gm.stage_names[i] for i in gp.lat_idxs)
-            return MappedMeasure(v -> NamedTuple{lat_syms}(Tuple(v)), mv)
+            lat_paths = Tuple(get(st_to_path, gp.gm.stage_names[i], SitePath(gp.gm.stage_names[i])) for i in gp.lat_idxs)
+            return GaussianTraceMeasure(lat_paths, mv)
         end
     end
     if unwrap_single && norm_sym isa MTS.NamedProduct && length(norm_sym.names) == 1
         norm_sym = norm_sym.factors[1]
+    elseif !unwrap_single && norm_sym isa MTS.NamedProduct &&
+           any(nm -> length(get(st_to_path, nm, SitePath(nm)).segments) > 1, norm_sym.names)
+        flat_prod = MTS.materialize(norm_sym)
+        paths = SitePath[get(st_to_path, nm, SitePath(nm)) for nm in norm_sym.names]
+        names_tup = norm_sym.names
+        return MappedMeasure(
+            flat_nt -> _pack_paths_nested_nt(paths, Any[getproperty(flat_nt, k) for k in names_tup]),
+            flat_prod,
+        )
     end
     return MTS.materialize(norm_sym)
 end
 
 LinearAlgebra.normalize(post::ModelPosterior) = normalized_posterior(post)
+
+function _bind_model_args_raw(term, sem::ModelSemantics, mc::AbstractConditionalModel)
+    av = argvals(mc)
+    out = term
+    for (k, v_sym) in sem.arg_vars
+        if haskey(av, k)
+            out = _subst_var_incl_symcall_op(out, v_sym, getproperty(av, k))
+        end
+    end
+    return out
+end
+
+function _statespace_scan_log_evidence(post::ModelPosterior)
+    sem = model_semantics(post)
+    sem.has_residual && return nothing
+    obs_pairs = _collect_observed_stages(sem, observations(post))
+    length(obs_pairs) == 1 || return nothing
+    obs_sym, y_vec = obs_pairs[1]
+    y_vec isa AbstractVector || return nothing
+    n = length(y_vec)
+    n >= 1 || return nothing
+
+    # Inspect raw arg-substituted trace first so discrete closures like `s -> Normal(s == 1 ? ...)`
+    # are not prematurely called on symbolic `SymTerm`s (`SymTerm == 1` is `false` in Julia!).
+    tr_raw = _bind_model_args_raw(sem.trace_measure, sem, post)
+    flat_raw = _flatten_merge_stages(tr_raw)
+    flat_raw === nothing && return nothing
+    stages_raw, vars_raw = flat_raw
+    length(stages_raw) == 2 || return nothing
+
+    (x_sym, x_fac_raw), (y_sym, y_fac_raw) = stages_raw[1], stages_raw[2]
+    y_sym === obs_sym || return nothing
+    x_var = vars_raw[x_sym]
+    x_fac = _resolve_bound_callables(x_fac_raw)
+    if !(x_fac isa MTS.Scan) && !(x_fac isa MTS.Power)
+        x_mat = try
+            MTS.materialize(x_fac_raw)
+        catch
+            nothing
+        end
+        x_mat isa AbstractMeasure && (x_fac = MTS.tosym(x_mat))
+    end
+
+    init_sym, step_lam = if x_fac isa MTS.Scan
+        s_init = getfield(x_fac, 1)
+        s_kern = getfield(x_fac, 2)
+        s_dom = getfield(x_fac, 3)
+        (s_dom == (2:n) && s_kern isa MTS.Lambda) || return nothing
+        (s_init, s_kern::MTS.Lambda)
+    elseif n == 1 && x_fac isa MTS.Power && x_fac.dims == 1
+        (x_fac.base, nothing)
+    else
+        return nothing
+    end
+
+    # Match emission `IndexedProduct(1:n, t -> emit(x[t]))` on raw stage before invoking `observation`
+    y_idx = y_fac_raw isa MTS.IndexedProduct ? _resolve_bound_callables(y_fac_raw.index_set) : nothing
+    (y_fac_raw isa MTS.IndexedProduct && y_idx == (1:n) &&
+     y_fac_raw.kernel isa MTS.Lambda && length(y_fac_raw.kernel.vars) == 1) || return nothing
+    tv = y_fac_raw.kernel.vars[1]
+    emit_body_raw = y_fac_raw.kernel.body
+
+    init_m = try
+        MTS.materialize(init_sym)
+    catch
+        return nothing
+    end
+
+    s_var = MTS.variable(:_s_cur)
+    function _subst_xt(t)
+        if t isa MTS.GetIndex && t.arr === x_var && length(t.indices) == 1 && t.indices[1] === tv
+            return s_var
+        elseif t isa MTS.SymTerm && TI.isexpr(t)
+            return _map_sym_children(_subst_xt, t)
+        end
+        return t
+    end
+    emit_s_raw = _subst_xt(emit_body_raw)
+    (x_var in MTS.freevars(emit_s_raw) || tv in MTS.freevars(emit_s_raw)) && return nothing
+
+    # Case A: Finite-state discrete Markov chain (exact sum-product forward filtering)
+    supp = _finite_discrete_support(init_m)
+    if supp !== nothing
+        states = collect(supp)
+        K = length(states)
+        em_dists = [MTS.materialize(_resolve_bound_callables(MTS.substitute(emit_s_raw, s_var => sj))) for sj in states]
+        log_α = Vector{Float64}(undef, K)
+        for (i, si) in enumerate(states)
+            log_α[i] = Float64(DensityInterface.logdensityof(init_m, si)) +
+                       Float64(DensityInterface.logdensityof(em_dists[i], y_vec[1]))
+        end
+        if n >= 2
+            step_lam !== nothing || return nothing
+            pv = if length(step_lam.vars) == 2
+                step_lam.vars[2]
+            elseif length(step_lam.vars) == 1
+                step_lam.vars[1]
+            else
+                return nothing
+            end
+            t_step_var = length(step_lam.vars) == 2 ? step_lam.vars[1] : nothing
+            log_α_next = Vector{Float64}(undef, K)
+            for t in 2:n
+                yt = y_vec[t]
+                step_t_body = t_step_var === nothing ? step_lam.body : MTS.substitute(step_lam.body, t_step_var => t)
+                log_T = Matrix{Float64}(undef, K, K)
+                for (i, si) in enumerate(states)
+                    tr_i = MTS.materialize(_resolve_bound_callables(_subst_var_incl_symcall_op(step_t_body, pv, si)))
+                    for (j, sj) in enumerate(states)
+                        log_T[i, j] = Float64(DensityInterface.logdensityof(tr_i, sj))
+                    end
+                end
+                for j in 1:K
+                    acc = -Inf
+                    for i in 1:K
+                        acc = MeasureTheory.LogExpFunctions.logaddexp(acc, log_α[i] + log_T[i, j])
+                    end
+                    log_α_next[j] = acc + Float64(DensityInterface.logdensityof(em_dists[j], yt))
+                end
+                copyto!(log_α, log_α_next)
+            end
+        end
+        tot = -Inf
+        for v in log_α
+            tot = MeasureTheory.LogExpFunctions.logaddexp(tot, v)
+        end
+        return tot
+    end
+
+    # Case B: 1D Linear-Gaussian state-space model (exact Kalman filter innovation log-evidence)
+    emit_s = _resolve_bound_callables(emit_s_raw)
+    if init_m isa MeasureTheory.Normal && y_vec isa AbstractVector{<:Real} &&
+       emit_s isa MTS.Dist && emit_s.ctor === MeasureTheory.Normal
+        yv_tmp = MTS.variable(:_y_tmp)
+        gd_em = _parse_affine_gaussian_stages(Tuple{MTS.Variable,Any}[(s_var, MTS.tosym(MeasureTheory.Normal(0.0, 1.0))), (yv_tmp, emit_s)])
+        gd_em === nothing && return nothing
+        c_o = gd_em.μ[2]
+        b = gd_em.Σ[2, 1]
+        r2 = gd_em.Σ[2, 2] - b * b
+        r2 > 0 || return nothing
+
+        a, c_t, q2 = 0.0, 0.0, 0.0
+        if n >= 2
+            step_lam !== nothing || return nothing
+            pv = if length(step_lam.vars) == 2
+                !(step_lam.vars[1] in MTS.freevars(step_lam.body)) || return nothing
+                step_lam.vars[2]
+            elseif length(step_lam.vars) == 1
+                step_lam.vars[1]
+            else
+                return nothing
+            end
+            gd_tr = _parse_affine_gaussian_stages(Tuple{MTS.Variable,Any}[(pv, MTS.tosym(MeasureTheory.Normal(0.0, 1.0))), (yv_tmp, _resolve_bound_callables(step_lam.body))])
+            gd_tr === nothing && return nothing
+            c_t = gd_tr.μ[2]
+            a = gd_tr.Σ[2, 1]
+            q2 = gd_tr.Σ[2, 2] - a * a
+            q2 >= 0 || return nothing
+        end
+
+        ip = MeasureBase.paramsof(init_m)
+        m_pred = Float64(get(ip, :μ, 0.0))
+        P_pred = Float64(get(ip, :σ, 1.0))^2
+        ll = 0.0
+        for t in 1:n
+            yt = Float64(y_vec[t])
+            S_t = b * b * P_pred + r2
+            innov = yt - (b * m_pred + c_o)
+            ll += -0.5 * (log(2π) + log(S_t) + (innov * innov) / S_t)
+            K_t = (P_pred * b) / S_t
+            m_filt = m_pred + K_t * innov
+            P_filt = (1.0 - K_t * b) * P_pred
+            if t < n
+                m_pred = a * m_filt + c_t
+                P_pred = a * a * P_filt + q2
+            end
+        end
+        return ll
+    end
+
+    return nothing
+end
 
 """
     log_evidence(post::ModelPosterior; theories = MTS.DEFAULT_THEORY_NAMES)
@@ -780,14 +1186,22 @@ Compute the exact symbolic log marginal likelihood (log evidence) of `post` when
 discoverable by `MeasureTheory.Symbolic`.
 """
 function log_evidence(post::ModelPosterior; theories = MTS.DEFAULT_THEORY_NAMES)
-    unnorm = MTS.simplify(trace_measure_sym(post); theories)
-    le_sym = MTS.simplify(MTS.LogMass(unnorm); theories)
-    if le_sym isa MTS.LogMass || le_sym isa MTS.Mass
-        gp = _gaussian_dag_posterior(post)
-        gp !== nothing && return gp.log_ev
-        return MeasureBase.UnknownMass()
+    ss_ev = _statespace_scan_log_evidence(post)
+    ss_ev !== nothing && return ss_ev
+    unnorm = try
+        MTS.simplify(trace_measure_sym(post); theories)
+    catch
+        nothing
     end
-    return MTS.materialize(le_sym)
+    if unnorm !== nothing
+        le_sym = MTS.simplify(MTS.LogMass(unnorm); theories)
+        if !(le_sym isa MTS.LogMass || le_sym isa MTS.Mass)
+            return MTS.materialize(le_sym)
+        end
+    end
+    gp = _gaussian_dag_posterior(post)
+    gp !== nothing && return gp.log_ev
+    return MeasureBase.UnknownMass()
 end
 
 function MeasureBase.massof(mc::ModelClosure)

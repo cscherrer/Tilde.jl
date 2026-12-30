@@ -2,13 +2,15 @@
 #
 # Inheriting one of Soss.jl's signature ideas and pushing it much further through
 # `MeasureTheory.Symbolic`, Tilde treats model transformations — refactoring,
-# sequential conditioning, decision composition, Bayesian inversion, and causal
-# interventions — as ordinary functions returning first-class models and measures.
+# sequential conditioning, decision composition, Bayesian inversion, causal
+# interventions, and posterior predictive checks — as ordinary functions returning
+# first-class models and measures.
 
 using Tilde
 using CairoMakie
 using LinearAlgebra: normalize
 using Random: Xoshiro
+using Statistics: mean, var
 
 CairoMakie.activate!(type = "svg")
 
@@ -31,8 +33,8 @@ end
 # [`prior`](@ref) extracts the minimal upstream parameter submodel (automatically
 # dropping unused data arguments like `x`!):
 
-simulator = predictive(full_model, :α, :β, :σ)
-parameters_prior = prior(full_model, :α, :β, :σ)
+simulator = predictive(full_model, :α, :β, :σ);
+parameters_prior = prior(full_model, :α, :β, :σ);
 
 (
     prior_args = arguments(parameters_prior),
@@ -43,15 +45,15 @@ parameters_prior = prior(full_model, :α, :β, :σ)
 # exact same joint density — and either piece can now be swapped or decorated
 # independently:
 
-reconstructed = compose_models(parameters_prior, simulator)
+reconstructed = compose_models(parameters_prior, simulator);
 
 heavy_tailed_prior = @model begin
     α ~ Cauchy(0.0, 1.0)
     β ~ Cauchy(0.0, 1.0)
     σ ~ HalfCauchy(1.0)
     return (; α, β, σ)
-end
-robust_variant = compose_models(heavy_tailed_prior, simulator)
+end;
+robust_variant = compose_models(heavy_tailed_prior, simulator);
 
 xs = [-1.0, 0.0, 1.0, 2.0]
 ys = [0.2, 1.1, 2.3, 3.0]
@@ -73,7 +75,7 @@ upstream_dep = @model begin
     x ~ Normal(u, 1.0)
     y ~ Normal(x + u, 1.0)
     return y
-end
+end;
 
 (
     syntactic_predictive_at_x2 = return_measure(predictive(upstream_dep, :x)(2.0)),
@@ -82,9 +84,10 @@ end
 
 # ## 2. Sequential Bayesian Updating as `foldl` and `accumulate`
 #
-# Because [`bayesian_update`](@ref) maps `(prior_measure, observation) -> posterior_measure`,
-# sequential Bayesian inference is literally `Base.foldl` — and tracking the entire
-# trajectory of posteriors over streaming data is `Base.accumulate`:
+# Because [`bayesian_update`](@ref) maps `(prior_measure, observation) -> posterior_measure`
+# with concrete return-type inference, sequential Bayesian inference is literally
+# `Base.foldl` — and tracking the entire typed trajectory of posteriors over
+# streaming data is `Base.accumulate`:
 
 observations_stream = [true, true, false, true, true, true, false, true]
 likelihood(p) = Bernoulli(p)
@@ -107,7 +110,7 @@ joint_evidence_measure = foldl(
 
 final_posterior, stream_evidence = normalize_and_mass(joint_evidence_measure)
 
-# Swapping to a Gaussian location model (or a nonconjugate Student-$t$ prior) uses
+# Swapping to a Gaussian location model (or a nonconjugate Cauchy prior) uses
 # the exact same `foldl` call without changing a single character of the inference loop:
 
 gauss_stream = [1.2, 0.9, 1.5, 1.1]
@@ -123,10 +126,9 @@ nonconj_unnorm = foldl(
     bayesian_update(θ -> Normal(θ, 0.5); normalize = false),
     gauss_stream;
     init = Cauchy(0.0, 1.0),
-)
+);
 
 (
-    beta_trajectory_end = posterior_trajectory[end],
     beta_final = final_posterior,
     beta_sequence_evidence = stream_evidence,
     gaussian_final = gauss_post,
@@ -153,41 +155,34 @@ end
 #
 # In a closed measure algebra, a posterior is not the dead-end output of an MCMC
 # table — it is an input measure to downstream probabilistic programs. Suppose we
-# estimate a customer conversion rate from historical data (`5` conversions out of `20`
-# trials) and push the posterior predictive demand for `N = 200` visitors into an
-# `inventory` profit model:
+# observe `5` conversions out of `20` pilot trials and forecast demand for `n = 200`
+# upcoming visitors via [`posterior_predictive`](@ref), feeding the predictive
+# demand directly into a high-margin `inventory` decision model:
 
-demand_history = (@model (a, b, n) begin
+conversion_model = @model (a, b, n) begin
     p ~ Beta(a, b)
     k ~ Binomial(n, p)
-    return p
-end)(2.0, 6.0, 20) | (k = 5,)
+    return k
+end;
 
-rate_posterior = normalized_posterior(demand_history; unwrap_single = true)
-
-demand_forecast = @model (rate_prior, visitors) begin
-    p ~ rate_prior
-    d ~ Binomial(visitors, p)
-    return d
-end
-
-predictive_demand = return_measure(demand_forecast(rate_posterior, 200))
+demand_history = conversion_model(2.0, 6.0, 20) | (k = 5,)
+predictive_demand = posterior_predictive(demand_history; n = 200)
 
 inventory = @model (demand, stock) begin
     d ~ demand
     sold = min(stock, d)
     waste = stock - sold
-    profit = 10 * sold - 4 * stock - 2 * waste
+    profit = 24 * sold - 4 * stock - 1 * waste
     return profit
 end
 
-profit_60 = return_measure(inventory(demand = predictive_demand, stock = 60))
+profit_60 = return_measure(inventory(demand = predictive_demand, stock = 60));
 
-# Because `predictive_demand` collapses to `BetaBinomial(200, 7.0, 21.0)`,
+# Because `predictive_demand` collapses directly to `BetaBinomial(200, 7.0, 21.0)`,
 # [`expectation`](@ref), [`prob_of`](@ref), and [`quantile_of`](@ref) evaluate
-# exact finite-support sums over `0:200`, allowing exact expected-profit maximization
-# — and revealing how a naive plug-in point estimate (`p_hat = 5/20`) chooses a
-# different stock level by ignoring parameter uncertainty:
+# exact finite-support sums over `0:200` — revealing how a naive plug-in point
+# estimate (`p_hat = 5/20`) under-stocks by 10 units because it ignores right-tail
+# parameter uncertainty:
 
 optimal_stock_full_bayes = argmax(
     s -> expectation(identity, return_measure(inventory(demand = predictive_demand, stock = s))),
@@ -209,16 +204,16 @@ optimal_stock_plugin = argmax(
     optimal_stock_plugin = optimal_stock_plugin,
 )
 
-# ## 4. Bayesian Channel Inversion as Reversing a Composed Computation
+# ## 4. Bayesian Channel Inversion as Reversing a Chained Computation
 #
 # Given a prior `source` $\mu$ and a stochastic channel $K : X \to Y$,
 # [`invert`](@ref)`(channel, source)` constructs the reverse kernel
-# $K^\dagger_\mu : y \mapsto P(X \mid Y = y)$. For two composed channels
+# $K^\dagger_\mu : y \mapsto P(X \mid Y = y)$. For two chained channels
 # $X \xrightarrow{K} Y \xrightarrow{L} Z$, we can invert in two ways:
 #
-# 1. Compose forward ($K L$), then invert relative to $\mu$: $(K L)^\dagger_\mu$.
+# 1. Chain forward ([`chain_kernels`](@ref)`(K, L)`), then invert relative to $\mu$: $(K L)^\dagger_\mu$.
 # 2. Invert $L$ relative to the forward marginal $\mu K$ and $K$ relative to $\mu$,
-#    then compose in reverse order: $L^\dagger_{\mu K} \circ K^\dagger_\mu$.
+#    then chain in reverse order: $L^\dagger_{\mu K} K^\dagger_\mu$.
 #
 # `MeasureTheory.Symbolic` verifies their exact equality:
 
@@ -226,23 +221,23 @@ source = Normal(1.0, 1.5)
 K_channel = @model x begin
     y ~ Normal(x, 0.4)
     return y
-end
+end;
 L_channel = @model y begin
     z ~ Normal(y, 0.7)
     return z
-end
+end;
 
-rev_composed_then_inverted = invert(compose_kernels(K_channel, L_channel), source)
+rev_chained_then_inverted = invert(chain_kernels(K_channel, L_channel), source)
 
 marginal_Y = push_kernel(source, K_channel)
-rev_inverted_then_composed = compose_kernels(
+rev_inverted_then_chained = chain_kernels(
     invert(L_channel, marginal_Y),
     invert(K_channel, source),
 )
 
 (
-    direct_inverse_at_2_4 = rev_composed_then_inverted(2.4),
-    factored_inverse_at_2_4 = rev_inverted_then_composed(2.4),
+    direct_inverse_at_2_4 = rev_chained_then_inverted(2.4),
+    factored_inverse_at_2_4 = rev_inverted_then_chained(2.4),
     different_prior_inverse = invert(K_channel, Normal(-3.0, 0.3))(2.4),
 )
 
@@ -255,7 +250,7 @@ causal_m = @model begin
     x ~ Normal(u, 1.0)
     y ~ Normal(2 * x + u, 1.0)
     return y
-end
+end;
 
 # - **Conditioning** `causal_m() | (x = 2.0,)` updates $U \mid X = 2 \sim \mathcal{N}(1, \sqrt{1/2})$,
 #   yielding $Y \mid X = 2 \sim \mathcal{N}(5, \sqrt{3/2})$.
@@ -266,7 +261,7 @@ end
 policy = @model u begin
     a ~ Normal(-0.5 * u, 0.5)
     return a
-end
+end;
 
 (
     observational_Y_given_X2 = return_measure(causal_m() | (x = 2.0,)),
@@ -282,13 +277,13 @@ prog_x_causes_y = @model begin
     x ~ Normal(0.0, 1.0)
     y ~ Normal(x, 1.0)
     return y
-end
+end;
 
 prog_y_causes_x = @model begin
     y ~ Normal(0.0, sqrt(2.0))
     x ~ Normal(0.5 * y, sqrt(0.5))
     return y
-end
+end;
 
 (
     obs_cov_prog1 = Matrix(MeasureBase.paramsof(joint_marginal(prog_x_causes_y(), :x, :y)).Σ),
@@ -301,19 +296,20 @@ end
 # naive plug-in) alongside observational conditioning vs causal intervention:
 
 let
-    fig = Figure(size = (860, 340))
+    fig = Figure(size = (880, 350), figure_padding = 14)
 
-    ax1 = Axis(fig[1, 1]; title = "Downstream Inventory Expected Profit vs Stock", xlabel = "Stock level", ylabel = "Expected profit")
-    stocks = collect(0:120)
+    ax1 = Axis(fig[1, 1]; title = "Downstream Inventory Expected Profit vs Stock", titlesize = 13, xlabel = "Stock level", ylabel = "Expected profit")
+    stocks = collect(0:130)
     ep_bayes = [expectation(identity, return_measure(inventory(demand = predictive_demand, stock = s))) for s in stocks]
     ep_plugin = [expectation(identity, return_measure(inventory(demand = plugin_demand, stock = s))) for s in stocks]
     lines!(ax1, stocks, ep_bayes; linewidth = 2.5, color = :steelblue, label = "Full Bayes (opt = $optimal_stock_full_bayes)")
     lines!(ax1, stocks, ep_plugin; linewidth = 2.5, linestyle = :dash, color = :darkorange, label = "Plug-in p̂ (opt = $optimal_stock_plugin)")
-    vlines!(ax1, [optimal_stock_full_bayes]; color = :steelblue, linestyle = :dot)
-    vlines!(ax1, [optimal_stock_plugin]; color = :darkorange, linestyle = :dot)
-    axislegend(ax1; position = :rb, labelsize = 10)
+    vlines!(ax1, [optimal_stock_full_bayes]; color = :steelblue, linestyle = :dot, linewidth = 2)
+    vlines!(ax1, [optimal_stock_plugin]; color = :darkorange, linestyle = :dot, linewidth = 2)
+    axislegend(ax1; position = :lb, labelsize = 10)
 
-    ax2 = Axis(fig[1, 2]; title = "Conditioning Y | X=2 vs Intervention Y | do(X=2)", xlabel = "y", ylabel = "Density")
+    ax2 = Axis(fig[1, 2]; title = "Conditioning Y | X=2 vs Intervention Y | do(X=2)", titlesize = 13, xlabel = "y", ylabel = "Density")
+    ylims!(ax2, -0.01, 0.44)
     yg = range(-3.5, 9.5; length = 300)
     d_cond = return_measure(causal_m() | (x = 2.0,))
     d_do   = return_measure(intervene(causal_m; x = 2.0)())
@@ -322,6 +318,83 @@ let
     lines!(ax2, yg, [exp(logdensityof(d_do, y)) for y in yg]; linewidth = 2.5, label = "Y | do(X = 2) ~ N(4, √2)")
     lines!(ax2, yg, [exp(logdensityof(d_pol, y)) for y in yg]; linewidth = 2.2, linestyle = :dash, label = "Y | do(X ~ policy(U))")
     axislegend(ax2; position = :lt, labelsize = 10)
+
+    fig
+end
+
+# ## 6. Posterior Predictive Checks (`y_rep`) and Closing Box's Loop
+#
+# In applied Bayesian workflow, conditioning on $y_{\text{obs}}$ is followed
+# immediately by **model criticism**: drawing replicated datasets $y_{\text{rep}}$
+# from [`posterior_predictive`](@ref) and checking whether summary statistics
+# $T(y_{\text{rep}})$ — or parameter-dependent Gelman–Meng–Stern realized
+# discrepancies $T(y_{\text{rep}}, \theta)$ via `joint = true` — match $y_{\text{obs}}$.
+#
+# Suppose we fit a standard Poisson model to count observations exhibiting excess zeros:
+
+y_counts = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 4, 2, 5, 3, 4, 3, 5, 2, 4, 0, 0, 4, 3]
+
+plain_poisson = @model n begin
+    logλ ~ Normal(0.5, 1.0)
+    y ~ Poisson(exp(logλ))^n
+    return y
+end;
+
+post_plain = plain_poisson(length(y_counts)) | (y = y_counts,)
+y_rep_plain = posterior_predictive(post_plain; n_draws = 1_000, rng = Xoshiro(21))
+joint_rep_plain = posterior_predictive(post_plain; joint = true, n_draws = 1_000, rng = Xoshiro(22));
+
+zero_fraction(y) = count(==(0), y) / length(y)
+pearson_chisq(y, θ) = (λ = exp(θ.logλ); sum((yi - λ)^2 / λ for yi in y))
+
+# Because `y_rep_plain` and `joint_rep_plain` are ordinary measures, posterior
+# predictive $p$-values are one-line [`prob_of`](@ref) queries — exposing that the
+# plain Poisson model captures the sample mean ($p \approx 0.5$) while completely
+# failing on zero-fraction ($p \approx 0$) and realized $\chi^2(y, \theta)$ dispersion!
+#
+# Rather than rewriting the model from scratch, we decorate the likelihood with
+# [`zero_inflate`](@ref) and re-run the **exact same** posterior predictive checks:
+
+zi_poisson = @model n begin
+    logλ ~ Normal(0.5, 1.0)
+    p0 ~ Beta(2.0, 2.0)
+    y ~ zero_inflate(Poisson(exp(logλ)), p0)^n
+    return y
+end;
+
+post_zi = zi_poisson(length(y_counts)) | (y = y_counts,)
+y_rep_zi = posterior_predictive(post_zi; n_draws = 1_000, rng = Xoshiro(23))
+
+(
+    obs_mean = round(mean(y_counts); digits = 3),
+    obs_zero_frac = round(zero_fraction(y_counts); digits = 3),
+    plain_pval_mean = round(prob_of(y -> mean(y) >= mean(y_counts), y_rep_plain; rng = Xoshiro(31), n_draws = 1_000); digits = 3),
+    plain_pval_zeros = round(prob_of(y -> zero_fraction(y) >= zero_fraction(y_counts), y_rep_plain; rng = Xoshiro(32), n_draws = 1_000); digits = 3),
+    plain_pval_realized_chisq = round(prob_of(d -> pearson_chisq(d.y_rep, d.θ) >= pearson_chisq(y_counts, d.θ), joint_rep_plain; rng = Xoshiro(33), n_draws = 1_000); digits = 3),
+    zi_pval_mean = round(prob_of(y -> mean(y) >= mean(y_counts), y_rep_zi; rng = Xoshiro(34), n_draws = 1_000); digits = 3),
+    zi_pval_zeros = round(prob_of(y -> zero_fraction(y) >= zero_fraction(y_counts), y_rep_zi; rng = Xoshiro(35), n_draws = 1_000); digits = 3),
+)
+
+# Plotting the replicated test-statistic distributions $T(y_{\text{rep}})$ against
+# observed $T(y_{\text{obs}})$ before and after applying `zero_inflate`:
+
+let
+    reps_plain = rand(Xoshiro(41), y_rep_plain, 800)
+    reps_zi    = rand(Xoshiro(42), y_rep_zi, 800)
+
+    fig = Figure(size = (880, 340), figure_padding = 14)
+
+    ax1 = Axis(fig[1, 1]; title = "PPC 1: Sample Mean T(y_rep) vs T(y_obs)", titlesize = 13, xlabel = "Mean count", ylabel = "Replicated datasets")
+    hist!(ax1, [mean(r) for r in reps_plain]; bins = 22, color = (:darkorange, 0.55), label = "Plain Poisson y_rep")
+    hist!(ax1, [mean(r) for r in reps_zi]; bins = 22, color = (:steelblue, 0.55), label = "zero_inflate(Poisson) y_rep")
+    vlines!(ax1, [mean(y_counts)]; color = :black, linewidth = 2.5, linestyle = :dash, label = "Observed mean")
+    axislegend(ax1; position = :rt, labelsize = 10)
+
+    ax2 = Axis(fig[1, 2]; title = "PPC 2: Zero Fraction T(y_rep) vs T(y_obs)", titlesize = 13, xlabel = "Fraction of zeros", ylabel = "Replicated datasets")
+    hist!(ax2, [zero_fraction(r) for r in reps_plain]; bins = 0.0:0.04:0.85, color = (:darkorange, 0.6), label = "Plain Poisson (fails: p ≈ 0)")
+    hist!(ax2, [zero_fraction(r) for r in reps_zi]; bins = 0.0:0.04:0.85, color = (:steelblue, 0.6), label = "zero_inflate(Poisson) (passes)")
+    vlines!(ax2, [zero_fraction(y_counts)]; color = :black, linewidth = 2.5, linestyle = :dash, label = "Observed zero fraction (0.50)")
+    axislegend(ax2; position = :rt, labelsize = 10)
 
     fig
 end

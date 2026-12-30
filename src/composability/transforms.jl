@@ -1,9 +1,10 @@
 # First-class model & kernel transformations:
 # - Syntactic/IR refactoring: `predictive`, `prior`, `compose_models`
 # - Causal mechanism replacement: `intervene` (contrasted with `condition` / `|`)
-# - Functional sequential inference: `bayesian_update` (for `foldl` & `accumulate`)
-# - Bayesian kernel inversion & composition: `invert`, `compose_kernels`, `push_kernel`
-# - Submodel marginalization & Rao–Blackwellization: `CompoundNormal`, `collapse`, `marginalize`
+# - Functional sequential inference: type-stable `bayesian_update` (for `foldl` & `accumulate`)
+# - Bayesian kernel inversion & chaining: `invert`, `chain_kernels`, `compose_kernels`, `push_kernel`
+# - Submodel marginalization & Rao–Blackwellization: `CompoundNormal`, `collapse`
+# - Posterior predictive replication & Box's-loop PPCs: `posterior_predictive`
 # - Compilation plan explanation: `explain_logdensity`
 
 import LinearAlgebra
@@ -101,6 +102,8 @@ function _stmt_defined_ids(st::L1Stmt)::Set{BindingId}
         push!(out, st.target)
     elseif st isa L1Assign
         push!(out, st.lhs)
+    elseif st isa L1SetIndex && st.arr isa L1Var
+        push!(out, (st.arr::L1Var).id)
     elseif st isa L1If
         for s in st.then_body.stmts
             union!(out, _stmt_defined_ids(s))
@@ -126,8 +129,8 @@ end
     prior(m::Model, sites::Symbol...) -> Model
 
 Extract the minimal upstream submodel of `m` required to generate `sites`,
-retaining only the model arguments and ancestor statements on which `sites`
-depend and returning a `NamedTuple` `(; s₁, s₂, ...)` of `sites`.
+retaining only the model arguments and ancestor statements (including array-populating
+loops) on which `sites` depend and returning a `NamedTuple` `(; s₁, s₂, ...)` of `sites`.
 """
 function prior(m::Model, sites::Symbol...)
     ir = model_ir(m)::L1Model
@@ -212,8 +215,8 @@ mechanism of each specified site `s`:
 - `intervene(m; x = dist)` (where `dist isa AbstractMeasure`) replaces `x ~ ...`
   with `x ~ dist`;
 - `intervene(m; x = policy_model)` (where `policy_model isa Model`) wires
-  `policy_model`'s named arguments from upstream variables in `m` and replaces
-  `x ~ ...` with `x ~ policy_model(...)`.
+  `policy_model`'s named arguments strictly from variables defined **upstream** of `x`
+  and replaces `x ~ ...` with `x ~ policy_model(...)`.
 """
 function intervene(m::Model; kwargs...)
     isempty(kwargs) && return m
@@ -224,13 +227,11 @@ function intervene(m::Model; kwargs...)
             throw(ArgumentError("Cannot intervene on `:$k`: not a stochastic site of model (available: $(ir.sites))"))
     end
 
-    # Map variable names available at top level to their `BindingId`s (for policy `Model` wiring)
+    # Populate `name_to_bid` incrementally in topological statement order so policy
+    # models can only depend on model arguments and variables defined upstream!
     name_to_bid = Dict{Symbol,BindingId}()
     for a in ir.args
         name_to_bid[ir.bindings[a].name] = a
-    end
-    for (s, bid) in ir.site_targets
-        name_to_bid[s] = bid
     end
 
     removed_sites = Set{Symbol}()
@@ -239,9 +240,9 @@ function intervene(m::Model; kwargs...)
         out = L1Stmt[]
         for st in blk.stmts
             if st isa L1Assign
+                push!(out, st)
                 bname = ir.bindings[st.lhs].name
                 bname !== Symbol("") && (name_to_bid[bname] = st.lhs)
-                push!(out, st)
             elseif st isa L1Site && length(st.path.segments) == 1 && haskey(iv_dict, st.path.segments[1])
                 st.optic isa L1IdentityOptic ||
                     throw(ArgumentError("`intervene` requires an identity-optic site, got `$(st.path)`"))
@@ -271,12 +272,27 @@ function intervene(m::Model; kwargs...)
                     push!(removed_sites, sym)
                     push!(out, L1Assign(st.target, L1Lit(val), st.src))
                 end
+                name_to_bid[sym] = st.target
+            elseif st isa L1Site
+                push!(out, st)
+                length(st.path.segments) == 1 && (name_to_bid[st.path.segments[1]] = st.target)
             elseif st isa L1If
-                push!(out, L1If(st.cond, rewrite_blk(st.then_body), rewrite_blk(st.else_body), st.src))
+                saved = copy(name_to_bid)
+                tb = rewrite_blk(st.then_body)
+                copy!(name_to_bid, saved)
+                eb = rewrite_blk(st.else_body)
+                copy!(name_to_bid, saved)
+                push!(out, L1If(st.cond, tb, eb, st.src))
             elseif st isa L1For
-                push!(out, L1For(st.ivar, st.state_var, st.domain, rewrite_blk(st.body), st.inbounds, st.src))
+                saved = copy(name_to_bid)
+                fb = rewrite_blk(st.body)
+                copy!(name_to_bid, saved)
+                push!(out, L1For(st.ivar, st.state_var, st.domain, fb, st.inbounds, st.src))
             elseif st isa L1While
-                push!(out, L1While(st.cond, rewrite_blk(st.body), st.src))
+                saved = copy(name_to_bid)
+                wb = rewrite_blk(st.body)
+                copy!(name_to_bid, saved)
+                push!(out, L1While(st.cond, wb, st.src))
             else
                 push!(out, st)
             end
@@ -325,7 +341,35 @@ function intervene(mc::ModelClosure; kwargs...)
 end
 
 ###############################################################################
-# 3. Functional sequential Bayesian updating (`foldl` & `accumulate`)
+# 3. Type-stable functional sequential Bayesian updating (`foldl` & `accumulate`)
+
+struct _AffineProbe
+    a::Float64
+    b::Float64
+end
+const _IDENTITY_PROBE = _AffineProbe(1.0, 0.0)
+
+Base.:+(p::_AffineProbe, c::Real) = _AffineProbe(p.a, p.b + Float64(c))
+Base.:+(c::Real, p::_AffineProbe) = _AffineProbe(p.a, Float64(c) + p.b)
+Base.:-(p::_AffineProbe, c::Real) = _AffineProbe(p.a, p.b - Float64(c))
+Base.:-(c::Real, p::_AffineProbe) = _AffineProbe(-p.a, Float64(c) - p.b)
+Base.:-(p::_AffineProbe) = _AffineProbe(-p.a, -p.b)
+Base.:*(p::_AffineProbe, c::Real) = _AffineProbe(p.a * Float64(c), p.b * Float64(c))
+Base.:*(c::Real, p::_AffineProbe) = _AffineProbe(Float64(c) * p.a, Float64(c) * p.b)
+Base.:/(p::_AffineProbe, c::Real) = _AffineProbe(p.a / Float64(c), p.b / Float64(c))
+
+struct _VecProbe <: AbstractVector{Float64} end
+Base.size(::_VecProbe) = (1,)
+Base.getindex(::_VecProbe, ::Int) = 1.0
+
+struct _NoProbe end
+
+# Categorical constructor overload on `_VecProbe` so `p -> Categorical(p)` probes without throwing
+Categorical(p::_VecProbe) = _ProbedCategorical()
+struct _ProbedCategorical end
+
+@inline _wrap_step_result(post, ev::Float64, ::Val{true}) = post
+@inline _wrap_step_result(post, ev::Float64, ::Val{false}) = MeasureBase.weightedmeasure(ev, post)
 
 function _sym_likelihood_kernel(likelihood, x_var::MTS.Variable)
     res = try
@@ -342,32 +386,173 @@ function _sym_likelihood_kernel(likelihood, x_var::MTS.Variable)
 end
 
 function _disintegrate_single_step_sym(prior_sym, x_var::MTS.Variable, lik_sym, obs; theories = MTS.DEFAULT_THEORY_NAMES)
-    # Pull scalar `LogWeight(c, base)` outside so conjugate base measures continue collapsing across `foldl`!
     if prior_sym isa MTS.LogWeight && !(prior_sym.logpotential isa MTS.Lambda)
         inner = _disintegrate_single_step_sym(prior_sym.base, x_var, lik_sym, obs; theories)
         return MTS.simplify(MTS.LogWeight(prior_sym.logpotential, inner); theories)
     end
-
-    # Beta(a, b) + Bernoulli(p) exact evidence-preserving conjugate step
-    if prior_sym isa MTS.Dist && prior_sym.ctor === MeasureTheory.Beta &&
-       lik_sym isa MTS.Dist && lik_sym.ctor === MeasureTheory.Bernoulli
-        pkws = _dist_kw_map(prior_sym)
-        lkws = _dist_kw_map(lik_sym)
-        if haskey(pkws, :α) && haskey(pkws, :β) && get(lkws, :p, nothing) === x_var &&
-           (obs isa Bool || (obs isa Integer && (obs == 0 || obs == 1)))
-            a, b = Float64(pkws[:α]), Float64(pkws[:β])
-            k = obs == true || obs == 1 ? 1 : 0
-            ev = log(k == 1 ? a / (a + b) : b / (a + b))
-            post_b = MTS.tosym(MeasureTheory.Beta(a + k, b + 1 - k))
-            return MTS.LogWeight(ev, post_b)
-        end
-    end
-
-    # Delegate 2-stage tuple `Conditioned(Joint(prior, x -> lik(x)), 2, obs)` to `MeasureTheory.Symbolic`
-    # (handles Beta-Binomial, 1D Normal-Normal, AND general nonconjugate `LogWeight(x -> logd(lik(x), obs), prior)`!)
     j_sym = MTS.Joint(prior_sym, MTS.Lambda(x_var, lik_sym), :tuple)
     return MTS.simplify(MTS.Conditioned(j_sym, 2, obs); theories)
 end
+
+@noinline function _bayesian_update_symbolic_or_opaque(
+    src_prior::AbstractMeasure,
+    likelihood,
+    observation,
+    ::Val{Norm},
+    theories,
+) where {Norm}
+    prior_sym = try
+        MTS.tosym(src_prior)
+    catch
+        nothing
+    end
+    xv = MTS.variable(:θ)
+    lik_sym = _sym_likelihood_kernel(likelihood, xv)
+    if prior_sym isa MTS.SymTerm && lik_sym !== nothing
+        unnorm = _disintegrate_single_step_sym(prior_sym, xv, lik_sym, observation; theories)
+        out_sym = Norm ? MTS.simplify(MTS.Normalize(unnorm); theories) : unnorm
+        return MTS.materialize(out_sym)
+    end
+    weighted = MeasureBase.mintegrate_exp(θ -> DensityInterface.logdensityof(likelihood(θ), observation), src_prior)
+    return Norm ? LinearAlgebra.normalize(weighted) : weighted
+end
+
+# Type-stable conjugate fast paths for `Beta`, `Normal`, `Dirichlet`, and `WeightedMeasure`
+function _bayesian_update_val(
+    prior_m::MeasureTheory.Beta,
+    likelihood,
+    observation::Union{Bool,Integer},
+    norm_v::Val{Norm},
+    theories,
+) where {Norm}
+    pr = try
+        likelihood(_IDENTITY_PROBE)
+    catch
+        _NoProbe()
+    end
+    pars = MeasureBase.paramsof(prior_m)
+    if haskey(pars, :α) && haskey(pars, :β)
+        a = Float64(pars.α)
+        b = Float64(pars.β)
+        if pr isa MeasureTheory.Bernoulli && MeasureBase.paramsof(pr) == (p = _IDENTITY_PROBE,) &&
+           (observation isa Bool || observation == 0 || observation == 1)
+            k = (observation == true || observation == 1) ? 1 : 0
+            ev = log(k == 1 ? a / (a + b) : b / (a + b))
+            return _wrap_step_result(MeasureTheory.Beta(a + k, b + (1 - k)), ev, norm_v)
+        elseif pr isa MeasureTheory.Binomial && haskey(MeasureBase.paramsof(pr), :n) &&
+               get(MeasureBase.paramsof(pr), :p, nothing) == _IDENTITY_PROBE
+            n = Int(MeasureBase.paramsof(pr).n)
+            k = Int(observation)
+            ev = Float64(DensityInterface.logdensityof(MeasureTheory.BetaBinomial(n, a, b), k))
+            return _wrap_step_result(MeasureTheory.Beta(a + k, b + (n - k)), ev, norm_v)
+        end
+    end
+    return _bayesian_update_symbolic_or_opaque(prior_m, likelihood, observation, norm_v, theories)
+end
+
+function _bayesian_update_val(
+    prior_m::MeasureTheory.Normal,
+    likelihood,
+    observation::Real,
+    norm_v::Val{Norm},
+    theories,
+) where {Norm}
+    pr = try
+        likelihood(_IDENTITY_PROBE)
+    catch
+        _NoProbe()
+    end
+    if pr isa MeasureTheory.Normal
+        kp = MeasureBase.paramsof(pr)
+        if haskey(kp, :μ) && kp.μ isa _AffineProbe && haskey(kp, :σ) && kp.σ isa Real
+            μ0, σ0 = _normal_μ_σ(prior_m)
+            m0 = Float64(μ0)
+            v0 = Float64(σ0)^2
+            a = kp.μ.a
+            c = kp.μ.b
+            σ2 = Float64(kp.σ)^2
+            y = Float64(observation)
+            S = a * a * v0 + σ2
+            innov = y - (a * m0 + c)
+            ev = -0.5 * (log(2π) + log(S) + (innov * innov) / S)
+            K = (v0 * a) / S
+            m_post = m0 + K * innov
+            v_post = max(1e-30, (1.0 - K * a) * v0)
+            return _wrap_step_result(MeasureTheory.Normal(m_post, sqrt(v_post)), ev, norm_v)
+        end
+    end
+    return _bayesian_update_symbolic_or_opaque(prior_m, likelihood, observation, norm_v, theories)
+end
+
+function _bayesian_update_val(
+    prior_m::MeasureTheory.Dirichlet,
+    likelihood,
+    observation::Integer,
+    norm_v::Val{Norm},
+    theories,
+) where {Norm}
+    pr = try
+        likelihood(_VecProbe())
+    catch
+        _NoProbe()
+    end
+    pars = MeasureBase.paramsof(prior_m)
+    if pr isa _ProbedCategorical && haskey(pars, :α)
+        α_old = pars.α
+        k = Int(observation)
+        1 <= k <= length(α_old) || throw(ArgumentError("Categorical observation $k out of bounds 1:$(length(α_old))"))
+        tot = sum(Float64, α_old)
+        ev = log(Float64(α_old[k]) / tot)
+        α_new = Float64[i == k ? Float64(α_old[i]) + 1.0 : Float64(α_old[i]) for i in eachindex(α_old)]
+        return _wrap_step_result(MeasureTheory.Dirichlet(α_new), ev, norm_v)
+    end
+    return _bayesian_update_symbolic_or_opaque(prior_m, likelihood, observation, norm_v, theories)
+end
+
+function _bayesian_update_val(
+    prior_m::MeasureBase.WeightedMeasure,
+    likelihood,
+    observation,
+    ::Val{true},
+    theories,
+)
+    return _bayesian_update_val(prior_m.base, likelihood, observation, Val(true), theories)
+end
+
+function _bayesian_update_val(
+    prior_m::MeasureBase.WeightedMeasure,
+    likelihood,
+    observation,
+    ::Val{false},
+    theories,
+)
+    step = _bayesian_update_val(prior_m.base, likelihood, observation, Val(false), theories)
+    lw0 = Float64(prior_m.logweight)
+    if step isa MeasureBase.WeightedMeasure
+        return MeasureBase.weightedmeasure(lw0 + Float64(step.logweight), step.base)
+    end
+    return MeasureBase.weightedmeasure(lw0, step)
+end
+
+function _bayesian_update_val(
+    prior_m::AbstractMeasure,
+    likelihood,
+    observation,
+    norm_v::Val{Norm},
+    theories,
+) where {Norm}
+    src = prior_m isa ModelClosure ? return_measure(prior_m) : prior_m
+    src !== prior_m && return _bayesian_update_val(src, likelihood, observation, norm_v, theories)
+    return _bayesian_update_symbolic_or_opaque(src, likelihood, observation, norm_v, theories)
+end
+
+struct _BayesianUpdater{L,Norm,Th} <: Function
+    likelihood::L
+    theories::Th
+end
+
+@inline (u::_BayesianUpdater{L,Norm,Th})(prior_m::AbstractMeasure, obs) where {L,Norm,Th} =
+    _bayesian_update_val(prior_m, u.likelihood, obs, Val(Norm), u.theories)
 
 """
     bayesian_update(prior::AbstractMeasure, likelihood, observation; normalize::Bool = true)
@@ -375,14 +560,13 @@ end
 
 Perform a single Bayesian conditioning update of measure `prior` with `observation`
 under kernel `likelihood(θ) -> measure`:
-- When `normalize = true` (default), returns the normalized posterior measure
-  (e.g. `Beta(a + y, b + 1 - y)` or `Normal(μ_post, σ_post)` in closed form when conjugate).
-- When `normalize = false`, preserves the exact unnormalized measure (`WeightedMeasure`
-  carrying accumulated marginal log-evidence, extractable via [`normalize_and_mass`](@ref)).
+- When `normalize = true` (default), returns the concrete normalized posterior measure
+  (`Beta`, `Normal`, or `Dirichlet` with concrete type stability across `foldl` and `accumulate`!).
+- When `normalize = false`, preserves the exact unnormalized `WeightedMeasure`
+  carrying accumulated marginal log-evidence (extractable via [`normalize_and_mass`](@ref)).
 
-The curried form `bayesian_update(likelihood; normalize)` returns a two-argument
-reducer `(prior, obs) -> bayesian_update(prior, likelihood, obs; normalize)` ready
-for `Base.foldl` and `Base.accumulate`.
+The curried form `bayesian_update(likelihood; normalize)` returns a type-stable
+two-argument reducer ready for `Base.foldl` and `Base.accumulate`.
 """
 function bayesian_update(
     prior_m::AbstractMeasure,
@@ -391,35 +575,20 @@ function bayesian_update(
     normalize::Bool = true,
     theories = MTS.DEFAULT_THEORY_NAMES,
 )
-    src_prior = prior_m isa ModelClosure ? return_measure(prior_m) : prior_m
-    prior_sym = try
-        MTS.tosym(src_prior)
-    catch
-        nothing
-    end
-    xv = MTS.variable(:θ)
-    lik_sym = _sym_likelihood_kernel(likelihood, xv)
-
-    if prior_sym isa MTS.SymTerm && lik_sym !== nothing
-        unnorm = _disintegrate_single_step_sym(prior_sym, xv, lik_sym, observation; theories)
-        out_sym = normalize ? MTS.simplify(MTS.Normalize(unnorm); theories) : unnorm
-        return MTS.materialize(out_sym)
-    end
-
-    # General opaque kernel fallback via `MeasureBase.mintegrate_exp`
-    weighted = MeasureBase.mintegrate_exp(θ -> DensityInterface.logdensityof(likelihood(θ), observation), src_prior)
-    return normalize ? LinearAlgebra.normalize(weighted) : weighted
+    return normalize ?
+           _bayesian_update_val(prior_m, likelihood, observation, Val(true), theories) :
+           _bayesian_update_val(prior_m, likelihood, observation, Val(false), theories)
 end
 
 bayesian_update(likelihood; normalize::Bool = true, theories = MTS.DEFAULT_THEORY_NAMES) =
-    (prior_m, obs) -> bayesian_update(prior_m, likelihood, obs; normalize, theories)
+    _BayesianUpdater{typeof(likelihood),normalize,typeof(theories)}(likelihood, theories)
 
 function normalize_and_mass(μ::AbstractMeasure)
     return (LinearAlgebra.normalize(μ), MeasureBase.massof(μ))
 end
 
 ###############################################################################
-# 4. Bayesian channel inversion & kernel composition
+# 4. Bayesian channel inversion & forward kernel chaining
 
 function _eval_kernel(k, x)
     if k isa Model
@@ -440,7 +609,13 @@ analytically when `MeasureTheory.Symbolic` discovers a closed form, and returnin
 a symbolic `SymTerm` when `source` contains free symbolic variables).
 """
 function push_kernel(source, channel)
-    src_sym = source isa MTS.SymTerm ? source : MTS.tosym(_coerce_measure(source))
+    src_sym = if source isa MTS.SymTerm
+        source
+    elseif source isa ModelClosure
+        _collapse_multi_stage_return(return_measure_sym(source))
+    else
+        MTS.tosym(_coerce_measure(source))
+    end
     xv = MTS.variable(:x)
     ky_raw = _eval_kernel(channel, xv)
     ky_sym = ky_raw isa ModelClosure ? _collapse_multi_stage_return(return_measure_sym(ky_raw)) : MTS.tosym(ky_raw)
@@ -456,26 +631,28 @@ function push_kernel(source, channel)
 end
 
 """
-    compose_kernels(k1, k2)
+    chain_kernels(k1, k2)
 
-Compose two stochastic kernels `X -> Y` (`k1`) and `Y -> Z` (`k2`) in forward
-Kleisli order (`x -> push_kernel(k1(x), k2)`), collapsing intermediate variable `Y`
+Chain two stochastic kernels `X -> Y` (`k1`) and `Y -> Z` (`k2`) in left-to-right
+Kleisli order (`x -> push_kernel(k1(x), k2)`), collapsing intermediate state `Y`
 symbolically when possible.
 """
-function compose_kernels(k1, k2)
+function chain_kernels(k1, k2)
     return x -> push_kernel(_eval_kernel(k1, x), k2)
 end
+
+const compose_kernels = chain_kernels
 
 """
     invert(channel, source)
 
 Compute the Bayesian inverse kernel `channel†_source : y -> P(X | Y = y)` of
 stochastic `channel` (`Model` or callable `x -> measure`) relative to prior
-measure `source`. Satisfies the reverse composition law
-`invert(compose_kernels(K, L), μ)(z) == compose_kernels(invert(L, push_kernel(μ, K)), invert(K, μ))(z)`.
+measure `source`. Satisfies the reverse chaining identity
+`invert(chain_kernels(K, L), μ)(z) == chain_kernels(invert(L, push_kernel(μ, K)), invert(K, μ))(z)`.
 """
 function invert(channel, source)
-    src_m = _coerce_measure(source)
+    src_m = source isa ModelClosure ? return_measure(source) : _coerce_measure(source)
     return y -> begin
         mc = observe(prior = src_m, sensor = x -> _eval_kernel(channel, x))
         if y isa MTS.SymTerm
@@ -534,9 +711,6 @@ function _compound_normal_logd(d::CompoundNormal, y::AbstractVector)
     σ2 = d.σ * d.σ
     τ2 = d.τ * d.τ
 
-    # Σ = σ² I + τ² 11ᵀ
-    # log|Σ| = (n - 1) log(σ²) + log(σ² + n τ²)
-    # (y - μ1)ᵀ Σ⁻¹ (y - μ1) = (∑(y_i - μ)²) / σ² - τ² (∑(y_i - μ))² / (σ² (σ² + n τ²))
     s1 = zero(T)
     s2 = zero(T)
     @inbounds for i in 1:n
@@ -567,13 +741,17 @@ Base.rand(rng::Random.AbstractRNG, d::CompoundNormal) = _draw_compound_normal(rn
 Base.rand(d::CompoundNormal) = _draw_compound_normal(Random.default_rng(), d)
 MeasureBase.testvalue(::Type{T}, d::CompoundNormal) where {T} = zeros(T <: Real ? T : Float64, d.n)
 MeasureTheory.as(d::CompoundNormal) = TV.as(Array, asℝ, d.n)
+MeasureTheory.SymbolicCodegen.tosym(d::CompoundNormal) =
+    MTS.Dist(CompoundNormal, MTS.KwArg[], Any[d.μ, d.τ, d.σ, d.n])
 
 function Base.show(io::IO, d::CompoundNormal)
     print(io, "CompoundNormal(μ = ", d.μ, ", τ = ", d.τ, ", σ = ", d.σ, ", n = ", d.n, ")")
 end
 
-# Detect if a 2-site `ModelSemantics` represents replicated Normal random effects
-# `site ~ Normal(μ_ex, τ_ex); out ~ Normal(site, σ_ex)^n_ex; return out`.
+function Base.:(==)(a::CompoundNormal, b::CompoundNormal)
+    return a.μ == b.μ && a.τ == b.τ && a.σ == b.σ && a.n == b.n
+end
+
 function _match_replicated_normal_group(m::Model, site::Symbol)
     sem = model_semantics(m)
     sem.has_residual && return nothing
@@ -582,7 +760,6 @@ function _match_replicated_normal_group(m::Model, site::Symbol)
     out_sym = sem.site_order[2].segments[1]
     length(sem.site_order[2].segments) == 1 || return nothing
 
-    # Return map must return `tr.<out_sym>`
     ret_b = sem.return_map.body
     (ret_b isa MTS.GetField && ret_b.obj === sem.return_map.vars[1] && ret_b.field === out_sym) ||
         return nothing
@@ -608,7 +785,7 @@ function _match_replicated_normal_group(m::Model, site::Symbol)
     return (; sem, out_sym, μ_ex, τ_ex, σ_ex, n_ex)
 end
 
-struct CollapsedModel{M<:Model,F_marg,F_rec}
+struct CollapsedModel{M<:Model,F_marg,F_rec} <: Function
     original::M
     site::Symbol
     marginal_fn::F_marg
@@ -617,6 +794,11 @@ end
 
 (cm::CollapsedModel)(; kwargs...) = cm.marginal_fn((; kwargs...))
 function (cm::CollapsedModel)(args...)
+    if any(a -> a isa MTS.SymTerm, args)
+        A = argstype(cm.original)
+        nt = length(args) == 1 && args[1] isa NamedTuple ? args[1] : A(args)
+        return cm.marginal_fn(nt)
+    end
     A = argstype(cm.original)
     if length(args) == 1 && args[1] isa NamedTuple
         return cm.marginal_fn(args[1])
@@ -628,44 +810,54 @@ function Base.show(io::IO, cm::CollapsedModel)
     print(io, "CollapsedModel(", cm.site, " marginalized from ", convert(Expr, cm.original), ")")
 end
 
+function _eval_sym_or_mat(ex, env::Dict{MTS.Variable,Any})
+    out = ex
+    for (v, val) in env
+        out = MTS.substitute(out, v => val)
+    end
+    isempty(MTS.freevars(out)) && return MTS.materialize(out)
+    return out
+end
+
 """
     collapse(m::Model, site::Symbol) -> (collapsed_model, reconstruct)
 
 Analytically marginalize private latent `site` out of submodel `m`, returning:
-1. `collapsed_model`: a callable drop-in replacement for `m` (accepting the exact
-   same positional and keyword arguments as `m` and returning the collapsed marginal
-   measure, including low-rank [`CompoundNormal`](@ref) for Normal random effects,
+1. `collapsed_model`: a callable drop-in replacement (`<: Function`) for `m`
+   (returning low-rank [`CompoundNormal`](@ref) for Normal random effects,
    `BetaBinomial` for Beta–Binomial, and collapsed `Normal` for Gaussian hierarchies);
-2. `reconstruct(args_nt, y_obs)`: the exact conditional reconstruction kernel
-   `P(site | args, y = y_obs)` as a normalized measure!
+2. `reconstruct(args_nt, y_obs)`: the exact Rao–Blackwellized conditional
+   reconstruction kernel `P(site | args, y = y_obs)` as a normalized measure.
 """
 function collapse(m::Model, site::Symbol)
     rep = _match_replicated_normal_group(m, site)
     if rep !== nothing
         marg_fn = nt -> begin
             env = Dict{MTS.Variable,Any}(v => getproperty(nt, k) for (k, v) in rep.sem.arg_vars if haskey(nt, k))
-            μ_v = MTS.materialize(rep.μ_ex, env)
-            τ_v = MTS.materialize(rep.τ_ex, env)
-            σ_v = MTS.materialize(rep.σ_ex, env)
-            n_v = Int(MTS.materialize(rep.n_ex, env))
-            return CompoundNormal(μ_v, τ_v, σ_v, n_v)
+            μ_v = _eval_sym_or_mat(rep.μ_ex, env)
+            τ_v = _eval_sym_or_mat(rep.τ_ex, env)
+            σ_v = _eval_sym_or_mat(rep.σ_ex, env)
+            n_v = _eval_sym_or_mat(rep.n_ex, env)
+            if μ_v isa MTS.SymTerm || τ_v isa MTS.SymTerm || σ_v isa MTS.SymTerm || n_v isa MTS.SymTerm
+                return MTS.Dist(CompoundNormal, MTS.KwArg[], Any[μ_v, τ_v, σ_v, n_v])
+            end
+            return CompoundNormal(μ_v, τ_v, σ_v, Int(n_v))
         end
         rec_fn = (nt, y_obs::AbstractVector{<:Real}) -> begin
             env = Dict{MTS.Variable,Any}(v => getproperty(nt, k) for (k, v) in rep.sem.arg_vars if haskey(nt, k))
-            μ_v = Float64(MTS.materialize(rep.μ_ex, env))
-            τ_v = Float64(MTS.materialize(rep.τ_ex, env))
-            σ_v = Float64(MTS.materialize(rep.σ_ex, env))
+            μ_v = _eval_sym_or_mat(rep.μ_ex, env)
+            τ_v = _eval_sym_or_mat(rep.τ_ex, env)
+            σ_v = _eval_sym_or_mat(rep.σ_ex, env)
             n_v = length(y_obs)
-            prec_prior = 1.0 / (τ_v * τ_v)
+            prec_prior = inv(τ_v * τ_v)
             prec_lik = n_v / (σ_v * σ_v)
             prec_post = prec_prior + prec_lik
-            mean_post = (prec_prior * μ_v + sum(Float64, y_obs) / (σ_v * σ_v)) / prec_post
-            return MeasureTheory.Normal(mean_post, 1.0 / sqrt(prec_post))
+            mean_post = (prec_prior * μ_v + sum(y_obs) / (σ_v * σ_v)) / prec_post
+            return MeasureTheory.Normal(mean_post, inv(sqrt(prec_post)))
         end
         return (CollapsedModel(m, site, marg_fn, rec_fn), rec_fn)
     end
 
-    # General symbolic collapse via `return_measure` + `marginal_posterior`
     sem = model_semantics(m)
     out_sites = Symbol[p.segments[1] for p in sem.site_order if p != SitePath(site) && length(p.segments) == 1]
     only_out = length(out_sites) == 1 ? out_sites[1] : nothing
@@ -680,16 +872,258 @@ function collapse(m::Model, site::Symbol)
     return (CollapsedModel(m, site, marg_fn_gen, rec_fn_gen), rec_fn_gen)
 end
 
-"""
-    marginalize(m::Model, site::Symbol)
+###############################################################################
+# 6. Posterior predictive replication (`y_rep`) & Box's-loop predictive checks
 
-Return the collapsed callable model `first(collapse(m, site))` with private latent
-`site` analytically integrated out.
+struct EmpiricalDrawsMeasure{V<:AbstractVector} <: AbstractMeasure
+    draws::V
+end
+
+MeasureBase.massof(::EmpiricalDrawsMeasure) = 1.0
+@inline MeasureBase.rand_impl(ctx::MeasureBase.GenContext, e::EmpiricalDrawsMeasure) =
+    e.draws[rand(MeasureBase.get_rng(ctx), 1:length(e.draws))]
+Base.rand(rng::Random.AbstractRNG, ::Type, e::EmpiricalDrawsMeasure) =
+    e.draws[rand(rng, 1:length(e.draws))]
+Base.rand(rng::Random.AbstractRNG, e::EmpiricalDrawsMeasure) =
+    e.draws[rand(rng, 1:length(e.draws))]
+Base.rand(e::EmpiricalDrawsMeasure) = rand(Random.default_rng(), e)
+
+struct PosteriorPredictiveMeasure{Joint,P<:AbstractMeasure,S<:Model,A<:NamedTuple,OK} <: AbstractMeasure
+    param_posterior::P
+    simulator::S
+    pred_args::A
+    obs_keys::OK
+    has_return::Bool
+end
+
+MeasureBase.massof(::PosteriorPredictiveMeasure) = 1.0
+
+function _draw_posterior_predictive(
+    rng::Random.AbstractRNG,
+    pp::PosteriorPredictiveMeasure{Joint},
+) where {Joint}
+    θ_nt = rand(rng, pp.param_posterior)
+    sim_mc = pp.simulator(merge(pp.pred_args, θ_nt))
+    y_rep = if pp.has_return
+        predict(rng, sim_mc)
+    else
+        tr = rand(rng, sim_mc)
+        length(pp.obs_keys) == 1 ? getproperty(tr, pp.obs_keys[1]) :
+        NamedTuple{pp.obs_keys}(Tuple(getproperty(tr, k) for k in pp.obs_keys))
+    end
+    return Joint ? (; θ = θ_nt, y_rep = y_rep) : y_rep
+end
+
+@inline MeasureBase.rand_impl(ctx::MeasureBase.GenContext, pp::PosteriorPredictiveMeasure) =
+    _draw_posterior_predictive(MeasureBase.get_rng(ctx), pp)
+Base.rand(rng::Random.AbstractRNG, ::Type, pp::PosteriorPredictiveMeasure) =
+    _draw_posterior_predictive(rng, pp)
+Base.rand(rng::Random.AbstractRNG, pp::PosteriorPredictiveMeasure) =
+    _draw_posterior_predictive(rng, pp)
+Base.rand(pp::PosteriorPredictiveMeasure) = _draw_posterior_predictive(Random.default_rng(), pp)
+Base.rand(rng::Random.AbstractRNG, pp::PosteriorPredictiveMeasure, n::Integer) =
+    [_draw_posterior_predictive(rng, pp) for _ in 1:n]
+Base.rand(pp::PosteriorPredictiveMeasure, n::Integer) = rand(Random.default_rng(), pp, n)
+
+function Base.show(io::IO, pp::PosteriorPredictiveMeasure{Joint}) where {Joint}
+    mode = Joint ? "joint = true" : "y_rep"
+    print(io, "PosteriorPredictiveMeasure(", mode, ", args = ", keys(pp.pred_args), ")")
+end
+
+# Lightweight, deterministic TransformVariables slice/adaptive-RWM sampler on ℝ^d
+# when `normalized_posterior(post)` has no closed-form symbolic representation.
+function _sample_posterior_draws_fallback(
+    post::ModelPosterior,
+    latent_sites::Vector{Symbol},
+    n_draws::Int,
+    rng::Random.AbstractRNG,
+)
+    m = model(post)
+    prior_mc = prior(m, latent_sites...)(argvals(post))
+    t = MeasureTheory.as(prior_mc)
+    d = TV.dimension(t)
+    cld = compile_logdensity(post)
+
+    function logpost(u::Vector{Float64})::Float64
+        θ_nt, lj = TV.transform_and_logjac(t, u)
+        lp = is_staged(cld) ? Float64(cld(θ_nt)) : Float64(DensityInterface.logdensityof(post, θ_nt))
+        return isfinite(lp) ? (lp + lj) : -Inf
+    end
+
+    # Initialize from best of 32 prior/standard-normal probes
+    u_cur = zeros(Float64, d)
+    lp_cur = logpost(u_cur)
+    for _ in 1:32
+        u_try = 0.5 .* randn(rng, d)
+        lp_try = logpost(u_try)
+        if lp_try > lp_cur
+            u_cur = u_try
+            lp_cur = lp_try
+        end
+    end
+
+    # Coordinate-wise shrinkage slice sampling (tuning-free, exact invariant distribution!)
+    burnin = max(300, div(n_draws, 2))
+    thin = 2
+    total_iters = burnin + thin * n_draws
+    draws = Vector{typeof(TV.transform(t, u_cur))}(undef, n_draws)
+    out_idx = 0
+    w_step = 1.0
+    u_prop = similar(u_cur)
+
+    for iter in 1:total_iters
+        for j in 1:d
+            logy = lp_cur - Random.randexp(rng)
+            xj = u_cur[j]
+            L = xj - w_step * rand(rng)
+            R = L + w_step
+            copyto!(u_prop, u_cur)
+            # Stepping out (capped at 16)
+            steps_l = 0
+            while steps_l < 8
+                u_prop[j] = L
+                logpost(u_prop) > logy && (L -= w_step; steps_l += 1; continue)
+                break
+            end
+            steps_r = 0
+            while steps_r < 8
+                u_prop[j] = R
+                logpost(u_prop) > logy && (R += w_step; steps_r += 1; continue)
+                break
+            end
+            # Shrinkage
+            while true
+                x_new = L + rand(rng) * (R - L)
+                u_prop[j] = x_new
+                lp_new = logpost(u_prop)
+                if lp_new >= logy
+                    u_cur[j] = x_new
+                    lp_cur = lp_new
+                    break
+                elseif x_new < xj
+                    L = x_new
+                else
+                    R = x_new
+                end
+                if abs(R - L) < 1e-13
+                    u_prop[j] = xj
+                    break
+                end
+            end
+        end
+        if iter > burnin && ((iter - burnin) % thin == 0)
+            out_idx += 1
+            draws[out_idx] = TV.transform(t, u_cur)
+        end
+    end
+    return EmpiricalDrawsMeasure(draws)
+end
+
 """
-marginalize(m::Model, site::Symbol) = first(collapse(m, site))
+    posterior_predictive(post::ModelPosterior; joint::Bool = false, n_draws::Int = 1_500, rng = Random.Xoshiro(0), new_args...)
+    posterior_predictive(post::ModelPosterior, posterior_draws::AbstractVector{<:NamedTuple}; joint::Bool = false, new_args...)
+
+Construct the first-class **posterior predictive measure** over replicated data `y_rep`
+(or over `(; θ, y_rep)` when `joint = true`, supporting Gelman–Meng–Stern parameter-dependent
+discrepancy checks `T(y_rep, θ) >= T(y_obs, θ)`):
+- With no keyword overrides, replicates `y_rep` in-sample at `argvals(post)` for
+  posterior predictive model criticism.
+- With keyword overrides (e.g. `posterior_predictive(post; x = x_test)` or
+  `posterior_predictive(demand_history; n = 200)`), evaluates out-of-sample / counterfactual
+  predictions using the posterior conditioned on `observations(post)`.
+- Automatically collapses to an exact closed-form measure (such as `BetaBinomial`
+  or `Normal`) when `joint = false` and `MeasureTheory.Symbolic` discovers an exact
+  conjugate predictive law!
+"""
+function posterior_predictive(
+    post::ModelPosterior,
+    posterior_draws::AbstractVector{<:NamedTuple};
+    joint::Bool = false,
+    new_args...,
+)
+    !isempty(posterior_draws) || throw(ArgumentError("posterior_draws must be non-empty"))
+    m = model(post)
+    ir = model_ir(m)::L1Model
+    obs_keys = keys(observations(post))
+    latent_sites = Symbol[s for s in ir.sites if !(s in obs_keys)]
+    sim = isempty(latent_sites) ? m : predictive(m, latent_sites...)
+    pred_args = isempty(new_args) ? argvals(post) : merge(argvals(post), values(new_args))
+    return PosteriorPredictiveMeasure{joint,EmpiricalDrawsMeasure{typeof(posterior_draws)},typeof(sim),typeof(pred_args),typeof(obs_keys)}(
+        EmpiricalDrawsMeasure(posterior_draws),
+        sim,
+        pred_args,
+        obs_keys,
+        ir.has_return,
+    )
+end
+
+function posterior_predictive(
+    post::ModelPosterior;
+    joint::Bool = false,
+    n_draws::Int = 1_500,
+    rng::Random.AbstractRNG = Random.Xoshiro(0),
+    new_args...,
+)
+    m = model(post)
+    ir = model_ir(m)::L1Model
+    obs_keys = keys(observations(post))
+    latent_sites = Symbol[s for s in ir.sites if !(s in obs_keys)]
+    sim = isempty(latent_sites) ? m : predictive(m, latent_sites...)
+    pred_args = isempty(new_args) ? argvals(post) : merge(argvals(post), values(new_args))
+
+    if isempty(latent_sites)
+        rm = return_measure(sim(pred_args); collapse = true)
+        return joint ? MappedMeasure(y -> (; θ = NamedTuple(), y_rep = y), rm) : rm
+    end
+
+    # Try exact closed-form parameter posterior first
+    exact_param_post = try
+        np = normalized_posterior(post)
+        # Verify `np` is actually samplable (not an unmaterializable weighted symbolic measure)
+        rand(FixedRNG(), np)
+        np
+    catch
+        nothing
+    end
+
+    # When `joint == false`, check if composing `exact_param_post` with `sim` collapses analytically!
+    if !joint && exact_param_post !== nothing && (ir.has_return || length(obs_keys) == 1)
+        sim_ret = if ir.has_return
+            sim
+        else
+            y_k = obs_keys[1]
+            Model(
+                getmodule(sim),
+                arguments(sim),
+                Expr(:block, body(sim).args..., Expr(:return, y_k)),
+            )
+        end
+        composed_mc = parameterize(sim_ret, exact_param_post)(pred_args)
+        collapsed = try
+            return_measure(composed_mc; collapse = true)
+        catch
+            nothing
+        end
+        if collapsed !== nothing && !(collapsed isa MappedMeasure) && !(collapsed isa MeasureTheory.For)
+            return collapsed
+        end
+    end
+
+    param_post = exact_param_post !== nothing ?
+                 exact_param_post :
+                 _sample_posterior_draws_fallback(post, latent_sites, n_draws, rng)
+
+    return PosteriorPredictiveMeasure{joint,typeof(param_post),typeof(sim),typeof(pred_args),typeof(obs_keys)}(
+        param_post,
+        sim,
+        pred_args,
+        obs_keys,
+        ir.has_return,
+    )
+end
 
 ###############################################################################
-# 6. Compilation & sufficient-statistic plan introspection (`explain_logdensity`)
+# 7. Compilation & sufficient-statistic plan introspection (`explain_logdensity`)
 
 """
     explain_logdensity(cm::AbstractConditionalModel; kwargs...)
@@ -725,7 +1159,6 @@ function explain_logdensity(cm::AbstractConditionalModel; kwargs...)
     s1 = Pair{MTS.Variable,Any}[b.first => b.second for b in plan.model_args_bindings]
     append!(s1, Pair{MTS.Variable,Any}[b.first => b.second for b in plan.condition_bindings])
 
-    # Check if any data-length reduction remains in `plan.eval_expr`
     has_loop_in_eval = _expr_has_reduction(plan.eval_expr)
     return (;
         is_staged = true,
@@ -751,6 +1184,7 @@ end
 
 export predictive, prior, compose_models, intervene
 export bayesian_update
-export push_kernel, compose_kernels, invert
-export CompoundNormal, CollapsedModel, collapse, marginalize
+export push_kernel, chain_kernels, compose_kernels, invert
+export CompoundNormal, collapse
+export posterior_predictive
 export explain_logdensity

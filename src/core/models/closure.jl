@@ -4,10 +4,17 @@ struct ModelClosure{M,V} <: AbstractConditionalModel{M,V,NamedTuple{(),Tuple{}}}
 end
 
 function Base.show(io::IO, mc::ModelClosure)
-    println(io, "ModelClosure given")
-    println(io, "    arguments    ", keys(argvals(mc)))
-    println(io, "    observations ", keys(observations(mc)))
-    println(io, model(mc))
+    if get(io, :compact, false)
+        print(io, "ModelClosure(", keys(argvals(mc)), ")")
+        return
+    end
+    av = argvals(mc)
+    if isempty(av)
+        println(io, "ModelClosure()")
+    else
+        println(io, "ModelClosure", av)
+    end
+    print(io, model(mc))
 end
 
 export argvals

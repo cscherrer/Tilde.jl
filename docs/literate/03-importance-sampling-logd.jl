@@ -35,7 +35,7 @@ proposal_model = @model begin
 end
 
 target_post = target_model(2.5) | (y = 2.5,)
-proposal_mc = proposal_model()
+proposal_mc = proposal_model();
 
 # Inspecting `symbolic_logdensity_rel` shows that `MeasureTheory.Symbolic`
 # cancels the improper `α ~ Lebesgue()` factor symbolically, leaving only the
@@ -73,7 +73,7 @@ is_proposal = @model begin
 end
 
 post_is = is_target() | (y = 1.5,)
-prop_is = is_proposal()
+prop_is = is_proposal();
 
 symbolic_logdensity_rel(post_is, prop_is, pt_sym)
 

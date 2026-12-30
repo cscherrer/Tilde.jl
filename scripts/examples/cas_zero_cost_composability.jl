@@ -25,43 +25,6 @@
 using Tilde
 using Random: Xoshiro
 
-# Exact forward algorithm for finite-state HMM instantiation of `statespace`
-function hmm_forward_log_evidence(π0::Vector{Float64}, P::Matrix{Float64}, obs_fn, ys::Vector{Float64})
-    K = length(π0)
-    log_α = [log(π0[k]) + logdensityof(obs_fn(k), ys[1]) for k in 1:K]
-    for t in 2:length(ys)
-        next_α = Vector{Float64}(undef, K)
-        for j in 1:K
-            terms = [log_α[i] + log(P[i, j]) for i in 1:K]
-            m = maximum(terms)
-            next_α[j] = m + log(sum(exp(v - m) for v in terms)) + logdensityof(obs_fn(j), ys[t])
-        end
-        log_α = next_α
-    end
-    m = maximum(log_α)
-    return m + log(sum(exp(v - m) for v in log_α))
-end
-
-# Exact 1D Kalman filter log marginal evidence for linear-Gaussian `statespace`
-function kalman_log_evidence(m0, s0, a, q, b, r, ys::Vector{Float64})
-    m_pred = m0
-    v_pred = s0^2
-    log_ev = 0.0
-    for (t, yt) in enumerate(ys)
-        if t > 1
-            m_pred = a * m_pred
-            v_pred = a^2 * v_pred + q^2
-        end
-        s_y = b^2 * v_pred + r^2
-        innov = yt - b * m_pred
-        log_ev += -0.5 * (log(2π * s_y) + innov^2 / s_y)
-        gain = (v_pred * b) / s_y
-        m_pred = m_pred + gain * innov
-        v_pred = (1.0 - gain * b) * v_pred
-    end
-    return log_ev
-end
-
 _measure_allocs(f, x) = @allocated f(x)
 
 const _CAS_NOISE = @model (μ, σ) begin
@@ -152,7 +115,7 @@ function cas_composability_demo(; n_reg = 10_000, seed = 42)
         n = 6,
     )
     hmm_draw = predict(rng, hmm)
-    hmm_log_ev = hmm_forward_log_evidence(π0, P_hmm, i -> Normal(μ_hmm[i], σ_hmm[i]), hmm_draw.y)
+    hmm_log_ev = log_evidence(hmm | (y = hmm_draw.y,))
 
     # (b) Linear-Gaussian SSM
     lg_ssm = statespace(
@@ -162,7 +125,7 @@ function cas_composability_demo(; n_reg = 10_000, seed = 42)
         n = 12,
     )
     lg_draw = predict(rng, lg_ssm)
-    lg_log_ev = kalman_log_evidence(0.0, 1.0, 0.9, 0.3, 1.2, 0.5, lg_draw.y)
+    lg_log_ev = log_evidence(lg_ssm | (y = lg_draw.y,))
 
     # (c) Nonlinear Poisson SSM
     nl_ssm = statespace(
@@ -208,7 +171,7 @@ function cas_composability_demo(; n_reg = 10_000, seed = 42)
         ],
     )
     factored_circuit = simplify_circuit(raw_circuit)
-    marg_x_circuit = marginalize_circuit(factored_circuit, :x)
+    marg_x_circuit = marginal_measure(factored_circuit, :x)
 
     # 19. Language models as composable kernels: local vs global mixture & prequential MDL
     lm1 = ctx -> Categorical( ctx[end] == 1 ? [0.8, 0.15, 0.05] : [0.1, 0.7, 0.2] )
@@ -232,28 +195,22 @@ function cas_composability_demo(; n_reg = 10_000, seed = 42)
     logp_local = logdensityof(return_measure(local_mix), seq_test)
     logp_global = logdensityof(global_mix, seq_test)
 
-    # Prequential MDL vs batch Dirichlet–Multinomial log evidence for Bayesian bigram
+    # Prequential MDL via `foldl(bayesian_update(Categorical; normalize = false), ...)` vs batch Dirichlet–Multinomial
     α_dir = [1.0, 1.0, 1.0]
-    counts = Dict(1 => copy(α_dir), 2 => copy(α_dir), 3 => copy(α_dir))
-    prequential_codelen = 0.0
-    ctx_cur = 1
-    corpus = [2, 2, 3, 1, 2, 1, 1, 2, 3, 2]
-    for tok in corpus
-        c_vec = counts[ctx_cur]
-        p_pred = c_vec[tok] / sum(c_vec)
-        prequential_codelen += -log(p_pred)
-        c_vec[tok] += 1.0
-        ctx_cur = tok
-    end
-    batch_neg_log_ev = 0.0
-    for c in 1:3
-        α_post = counts[c]
-        # log (Γ(∑α₀)/∏Γ(α₀)) + log (∏Γ(α_post)/Γ(∑α_post))
-        lg = MeasureTheory.SpecialFunctions.loggamma
-        log_b0 = sum(lg, α_dir) - lg(sum(α_dir))
-        log_b_post = sum(lg, α_post) - lg(sum(α_post))
-        batch_neg_log_ev += -(log_b_post - log_b0)
-    end
+    full_corpus = [1, 2, 2, 3, 1, 2, 1, 1, 2, 3, 2]
+    ctx_transitions = [Int[full_corpus[t + 1] for t in 1:(length(full_corpus) - 1) if full_corpus[t] == c] for c in 1:3]
+    row_pm = [
+        normalize_and_mass(foldl(bayesian_update(Categorical; normalize = false), tr_c; init = Dirichlet(α_dir)))
+        for tr_c in ctx_transitions
+    ]
+    prequential_codelen = sum(-log(pm[2]) for pm in row_pm)
+    lg = MeasureTheory.SpecialFunctions.loggamma
+    batch_neg_log_ev = sum(
+        let α_post = MeasureBase.paramsof(row_pm[c][1]).α
+            -((sum(lg, α_post) - lg(sum(α_post))) - (sum(lg, α_dir) - lg(sum(α_dir))))
+        end
+        for c in 1:3
+    )
 
     # 20. Infinite stochastic object consumed by a finite query
     random_environment = @model begin
@@ -268,12 +225,19 @@ function cas_composability_demo(; n_reg = 10_000, seed = 42)
         return y
     end
     sparse_indices = [1, 37, 1, 1_000_000_000, 37]
+    obs_flips = [true, false, true, true, true]
     env_sample = predict(rng, env_experiment(random_environment(), sparse_indices))
-    exact_inf_query = project_conjugate_bernoulli(
-        InfiniteIID(Beta(2.0, 2.0)),
-        sparse_indices,
-        [true, false, true, true, true],
-    )
+    proj = project_finite(InfiniteIID(Beta(2.0, 2.0)), sparse_indices)
+    slot_pms = [
+        normalize_and_mass(
+            foldl(
+                bayesian_update(Bernoulli; normalize = false),
+                Bool[obs_flips[t] for t in eachindex(sparse_indices) if proj.slot_map[t] == slot];
+                init = Beta(2.0, 2.0),
+            ),
+        )
+        for slot in eachindex(proj.distinct_indices)
+    ]
 
     return (;
         zero_cost_regression = (;
@@ -294,7 +258,7 @@ function cas_composability_demo(; n_reg = 10_000, seed = 42)
             reconstructed_group1 = reconstructed_posteriors[1],
         ),
         circuits = (;
-            factored_is_product = factored_circuit isa CircuitProduct,
+            factored_is_product = factored_circuit isa Tilde.CircuitProduct,
             density_diff = abs(
                 logdensityof(raw_circuit, (x = 1.5, y = 0.7)) -
                 logdensityof(factored_circuit, (x = 1.5, y = 0.7)),
@@ -310,10 +274,10 @@ function cas_composability_demo(; n_reg = 10_000, seed = 42)
         ),
         infinite_environment = (;
             sampled_at_sparse_indices = env_sample,
-            distinct_active_indices = exact_inf_query.distinct_indices,
-            exact_marginal_probability = exact_inf_query.evidence,
-            posterior_coin_1 = exact_inf_query.posterior_at(1),
-            posterior_unseen_coin_42 = exact_inf_query.posterior_at(42),
+            distinct_active_indices = proj.distinct_indices,
+            exact_marginal_probability = prod(pm[2] for pm in slot_pms),
+            posterior_coin_1 = slot_pms[1][1],
+            posterior_unseen_coin_42 = Beta(2.0, 2.0),
         ),
     )
 end

@@ -25,18 +25,19 @@ CairoMakie.activate!(type = "svg")
 # ```
 #
 # We can apply `observe` to an elementary distribution, to a multi-component
-# mixture, or to a mechanistic physical submodel:
+# mixture, or to a mechanistic physical submodel — and in both Gaussian cases
+# `MeasureTheory.Symbolic` collapses the return distribution analytically:
 
 m_gaussian = observe(
     prior = Normal(0.0, 1.0),
     sensor = x -> Normal(x, 0.1),
-)
+);
 
 prior_mixture = mixture([0.35, 0.65], [Normal(-2.0, 0.4), Normal(2.0, 0.4)])
 m_mixture = observe(
     prior = prior_mixture,
     sensor = x -> Normal(x, 0.1),
-)
+);
 
 ballistic_height = @model (v0, g, t) begin
     v ~ Normal(v0, 0.5)
@@ -46,7 +47,7 @@ end
 m_physical = observe(
     prior = ballistic_height(12.0, 9.81, 1.0),
     sensor = h -> Normal(h, 0.2),
-)
+);
 
 (
     gaussian_return = return_measure(m_gaussian),
@@ -62,11 +63,11 @@ m_nested = observe(
         sensor = x -> Normal(x, 0.1),
     ),
     sensor = x -> Normal(x, 0.2),
-)
+);
 
-# `MeasureTheory.Symbolic` automatically discovers that the collapsed return-value
-# distribution is $\mathcal{N}(0, \sqrt{1 + 0.1^2 + 0.2^2})$ — never materializing
-# either intermediate latent variable when sampling the final observation:
+# `MeasureTheory.Symbolic` discovers that the collapsed return-value distribution
+# is simply $\mathcal{N}(0, \sqrt{1 + 0.1^2 + 0.2^2})$ — never materializing either
+# intermediate latent variable when sampling the final observation:
 
 final_law = return_measure(m_nested)
 (
@@ -103,15 +104,15 @@ post_nested = m_nested | (y = 0.85,)
 robustnormal(μ, σ) = contaminate(Normal(μ, σ), Normal(μ, 10 * σ), 0.05)
 
 (
-    robust_return = return_measure(robustnormal(0.0, 1.0)),
-    contaminated_poisson_draw = predict(Xoshiro(2), contaminate(Poisson(3.0), Poisson(300.0), 0.1)),
+    robust_logd_at_0 = logdensityof(robustnormal(0.0, 1.0), 0.0),
+    contaminated_poisson_draw = rand(Xoshiro(2), contaminate(Poisson(3.0), Poisson(300.0), 0.1)),
 )
 
 # Composing decorators via Julia's `|>` pipe builds realistic instrument models
 # whose output space simultaneously combines quantized grid values, point-mass
 # atoms at censoring limits `0.0` and `100.0`, heavy-tailed outlier contamination,
-# and `missing` dropouts — with no artificial requirement to classify the whole
-# distribution as purely "continuous" or "discrete":
+# and `missing` dropouts — supporting **both** generative sampling (`rand`) and
+# exact probability/density evaluation (`logdensityof`) across all regimes:
 
 sensor =
     Normal(50.0, 25.0) |>
@@ -124,9 +125,11 @@ draws = rand(Xoshiro(7), sensor, 2000)
 non_missing = Float64[x for x in draws if !ismissing(x)]
 
 (
-    first_eight = draws[1:8],
-    empirical_missing_rate = count(ismissing, draws) / length(draws),
-    boundary_atom_fraction = count(x -> x == 0.0 || x == 100.0, non_missing) / length(non_missing),
+    first_six_draws = draws[1:6],
+    logp_missing = logdensityof(sensor, missing),
+    logp_interior_50 = logdensityof(sensor, 50.0),
+    logp_ceiling_atom_100 = logdensityof(sensor, 100.0),
+    logp_off_grid_50_03 = logdensityof(sensor, 50.03),
 )
 
 # ### Non-Commutativity and Censoring vs Truncation
@@ -154,38 +157,40 @@ non_missing = Float64[x for x in draws if !ismissing(x)]
 μ_trun = truncated(μ_base, -1.0, 1.0)
 
 (
-    censored_boundary_hit_rate = count(x -> abs(x) == 1.0, rand(Xoshiro(3), μ_cens, 4000)) / 4000,
-    truncated_boundary_hit_rate = count(x -> abs(x) == 1.0, rand(Xoshiro(3), μ_trun^4000)) / 4000,
-    unnormalized_interval_mass = massof(truncate(μ_base, -1.0 .. 1.0)),
+    censor_atom_mass_at_1 = exp(logdensityof(μ_cens, 1.0)),
+    truncated_boundary_hits = count(x -> abs(x) == 1.0, rand(Xoshiro(3), μ_trun^4000)),
     base_logd_at_0 = logdensityof(μ_base, 0.0),
     truncated_logd_at_0 = logdensityof(μ_trun, 0.0),
 )
 
-# Let us plot the structural distinction between pushforward censoring (interior
+# Plotting the structural distinction between pushforward censoring (interior
 # density plus boundary point-mass atoms) and normalized-restriction truncation,
 # alongside draws from our 5-stage `sensor` decorator pipeline:
 
 let
-    fig = Figure(size = (860, 340))
+    fig = Figure(size = (880, 350), figure_padding = 16)
 
     ax1 = Axis(
         fig[1, 1];
-        title = "Censoring (pushforward) vs Truncation (restriction + normalize)",
+        title = "Censoring (pushforward) vs Truncation (restriction)",
+        titlesize = 13,
         xlabel = "x",
         ylabel = "density / boundary atom mass",
     )
+    ylims!(ax1, -0.02, 0.78)
     xg = range(-2.6, 2.6; length = 300)
     xi = range(-1.0, 1.0; length = 200)
     lines!(ax1, xg, [exp(logdensityof(μ_base, x)) for x in xg]; linestyle = :dash, linewidth = 2, label = "Base Normal(0, 1)")
     lines!(ax1, xi, [exp(logdensityof(μ_trun, x)) for x in xi]; linewidth = 2.5, label = "truncated(-1, 1) density")
     lines!(ax1, xi, [exp(logdensityof(μ_base, x)) for x in xi]; linewidth = 2.5, label = "censor(-1, 1) interior")
-    tail_mass = 0.5 * (1.0 - massof(truncate(μ_base, -1.0 .. 1.0)))
-    stem!(ax1, [-1.0, 1.0], [tail_mass, tail_mass]; trunkwidth = 3, markersize = 10, label = "censor atoms at ±1")
+    tail_mass = exp(logdensityof(μ_cens, 1.0))
+    stem!(ax1, [-1.0, 1.0], [tail_mass, tail_mass]; stemwidth = 3, trunkwidth = 0, markersize = 10, label = "censor atoms at ±1")
     axislegend(ax1; position = :rt, labelsize = 10)
 
     ax2 = Axis(
         fig[1, 2];
-        title = "Composed Sensor Pipeline (5% missing, atoms at 0 & 100)",
+        title = "5-Stage Sensor Pipeline (5% missing, atoms at 0 & 100)",
+        titlesize = 13,
         xlabel = "sensor reading",
         ylabel = "count (2,000 draws)",
     )
@@ -216,7 +221,7 @@ eiv = errors_in_variables(
         Normal(xi, 0.25)
     end,
     response = x -> regression(x = x, α = 1.0, β = 2.0, σ = 0.3),
-)
+);
 
 sim_eiv = predict(Xoshiro(9), eiv)
 post_eiv = eiv | (xobs = sim_eiv.xobs, y = sim_eiv.y)
@@ -226,15 +231,15 @@ logdensityof(post_eiv, (x = sim_eiv.xobs,))
 #
 # Notice that `regression` above never decided whether `(α, β, σ)` were fixed
 # constants or random variables. Supplying numbers gives a fixed-parameter model;
-# lifting `regression` with [`parameterize`](@ref) turns any parameter measure
-# into a Bayesian, hierarchical, or correlated-prior model:
+# lifting `regression` with [`parameterize`](@ref) splices any parameter measure
+# directly into `regression` while preserving its observation sites:
 
 indep_prior = @model begin
     α ~ Normal(0.0, 2.0)
     β ~ Normal(0.0, 2.0)
     σ ~ Exponential(1.0)
     return (; α, β, σ)
-end
+end;
 
 bayesian_regression = parameterize(regression, indep_prior)
 
@@ -246,39 +251,38 @@ param_family = @model (μ_0, τ_0) begin
     β ~ Normal(μ_0, τ_0)
     σ ~ Exponential(1.0)
     return (; α, β, σ)
-end
+end;
 
 hyperprior = @model begin
     μ_0 ~ Normal(0.0, 1.0)
     τ_0 ~ Exponential(1.0)
     return (; μ_0, τ_0)
-end
+end;
 
-hierarchical_regression = parameterize(regression, parameterize(param_family, hyperprior))
-
-#-
+hierarchical_regression = parameterize(regression, parameterize(param_family, hyperprior));
 
 Σ_ab = cholesky(Symmetric([1.0 0.75; 0.75 1.0]))
 correlated_prior = @model Σ begin
     ab ~ MvNormal(μ = [0.0, 0.0], Σ = Σ)
     σ ~ Exponential(1.0)
     return (; α = ab[1], β = ab[2], σ)
-end
+end;
 
-correlated_regression = parameterize(regression, correlated_prior(Σ_ab))
+correlated_regression = parameterize(regression, correlated_prior(Σ_ab));
 
 # Finally, if we pass a point-mass `Dirac` measure for the parameters, the
 # entire hierarchy collapses symbolically back to the fixed-parameter model via
 # the `Dirac` measure laws:
 
 point_prior = Dirac((α = 1.0, β = 2.0, σ = 0.5))
-collapsed_fixed = parameterize(regression, point_prior)
+collapsed_fixed = parameterize(regression, point_prior);
 
 xs = [-1.0, 0.0, 1.0, 2.0]
 ys = [0.9, 1.1, 2.8, 5.1]
 
 (
-    collapsed_return = return_measure(collapsed_fixed(xs)),
+    hierarchical_sample = round.(predict(Xoshiro(4), hierarchical_regression(xs)); digits = 2),
+    correlated_sample = round.(predict(Xoshiro(5), correlated_regression(xs)); digits = 2),
     collapsed_logd = logdensityof(return_measure(collapsed_fixed(xs)), ys),
     direct_fixed_logd = logdensityof(return_measure(regression(xs, 1.0, 2.0, 0.5)), ys),
 )

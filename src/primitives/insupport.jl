@@ -30,5 +30,10 @@ end
 @inline _site_insupport(ins) = ins == true
 @inline _site_insupport(::MeasureBase.NoFastInsupport) = true
 
-@inline MeasureBase.insupportof(cm::AbstractConditionalModel, val) =
-    MeasureBase.insupportof(cm, _wrap_single_site_val(cm, val))
+@inline function MeasureBase.insupportof(cm::AbstractConditionalModel, val)
+    if cm isa ModelClosure && _single_identity_return_site(cm) === nothing
+        rm = _collapsed_return_measure_or_nothing(cm)
+        rm !== nothing && return MeasureBase.insupportof(rm, val)
+    end
+    return MeasureBase.insupportof(cm, _wrap_single_site_val(cm, val))
+end

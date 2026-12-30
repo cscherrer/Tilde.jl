@@ -2,7 +2,7 @@
 # `MeasureTheory.Symbolic` mathematical maps and point expressions.
 
 const _PURE_FOLDABLE_FNS = Set{Any}([
-    (+), (-), (*), (/), (^),
+    (+), (-), (*), (/), (^), Base.literal_pow,
     exp, log, sqrt, inv, abs, abs2,
     Base.length, Base.size, Base.eachindex, Base.axes, Base.first, Base.last,
     Base.OneTo, Colon(),
@@ -11,6 +11,7 @@ const _PURE_FOLDABLE_FNS = Set{Any}([
 # World-age-safe symbol table for `@generated` staging without `invokelatest`
 const _KNOWN_STAGE_GLOBALS = Dict{Symbol,Any}(
     :+ => (+), :- => (-), :* => (*), :/ => (/), :^ => (^),
+    :literal_pow => Base.literal_pow, :Val => Base.Val,
     :exp => exp, :log => log, :sqrt => sqrt, :inv => inv, :abs => abs, :abs2 => abs2,
     :length => Base.length, :size => Base.size, :eachindex => Base.eachindex,
     :axes => Base.axes, :first => Base.first, :last => Base.last,
@@ -136,7 +137,11 @@ function lower_l1_expr(ex::L1Expr, ctx::LoweringContext)
             return gref
         end
         if isdefined(gref.mod, gref.name)
-            val = Base.invokelatest(getglobal, gref.mod, gref.name)
+            val = try
+                getfield(gref.mod, gref.name)
+            catch
+                return MTS.variable(gref.name)
+            end
             if Base.isconst(gref.mod, gref.name) ||
                val isa AbstractModel || val isa AbstractMeasure || val isa Function || val isa Type
                 return val
@@ -188,30 +193,50 @@ function lower_l1_expr(ex::L1Expr, ctx::LoweringContext)
 
         fn_val = lower_l1_expr(ex.fn, ctx)
         args_val = Any[lower_l1_expr(a, ctx) for a in ex.args]
-        return _apply_symbolic_call(fn_val, Pair{Symbol,Any}[], args_val)
+        return _apply_symbolic_call(fn_val, Pair{Symbol,Any}[], args_val; in_generated = ctx.in_generated)
     elseif ex isa L1KwCall
         fn_val = lower_l1_expr(ex.fn, ctx)
         kws_val = Pair{Symbol,Any}[k => lower_l1_expr(v, ctx) for (k, v) in ex.kwargs]
         args_val = Any[lower_l1_expr(a, ctx) for a in ex.args]
-        return _apply_symbolic_call(fn_val, kws_val, args_val)
+        return _apply_symbolic_call(fn_val, kws_val, args_val; in_generated = ctx.in_generated)
     end
     error("Unhandled L1Expr $(typeof(ex)) in lower_l1_expr")
 end
 
-function _apply_symbolic_call(fn_val, kws_val::Vector{Pair{Symbol,Any}}, args_val::Vector{Any})
+function _extract_val_param(v)
+    v isa Val && return typeof(v).parameters[1]
+    (v isa DataType && v <: Val && !isempty(v.parameters)) && return v.parameters[1]
+    return nothing
+end
+
+function _apply_symbolic_call(
+    fn_val,
+    kws_val::Vector{Pair{Symbol,Any}},
+    args_val::Vector{Any};
+    in_generated::Bool = false,
+)
     if fn_val isa Model
-        sm = _symbolic_model_call_measure(fn_val, kws_val, args_val)
+        sm = _symbolic_model_call_measure(fn_val, kws_val, args_val; in_generated)
         sm !== nothing && return sm
     end
     if (fn_val isa Type && fn_val <: AbstractMeasure) ||
        fn_val === MeasureBase.Lebesgue || fn_val === MeasureBase.Counting ||
        fn_val === MeasureBase.Dirac || fn_val === MeasureBase.weightedmeasure ||
        fn_val === MeasureBase.superpose
-        return _construct_sym_measure(fn_val, kws_val, args_val)
+        return _construct_sym_measure(fn_val, kws_val, args_val; in_generated)
     end
 
     if isempty(kws_val)
-        if fn_val === Base.getindex && length(args_val) >= 2
+        if fn_val === Core.apply_type && !isempty(args_val) && !any(a -> a isa MTS.SymTerm, args_val)
+            return Core.apply_type(args_val...)
+        elseif fn_val isa DataType && fn_val <: Val && isempty(args_val) && !isempty(fn_val.parameters)
+            return fn_val()
+        elseif fn_val === Base.literal_pow && length(args_val) == 3
+            p = _extract_val_param(args_val[3])
+            if p !== nothing
+                return _apply_symbolic_call(args_val[1], Pair{Symbol,Any}[], Any[args_val[2], p]; in_generated)
+            end
+        elseif fn_val === Base.getindex && length(args_val) >= 2
             any(a -> a isa MTS.SymTerm, args_val) &&
                 return MTS.GetIndex(args_val[1], args_val[2:end])
             return getindex(args_val...)
@@ -242,6 +267,10 @@ function _apply_symbolic_call(fn_val, kws_val::Vector{Pair{Symbol,Any}}, args_va
                all(a -> a isa MTS.SymTerm || a isa Number, args_val) &&
                fn_val in ((+), (-), (*), (/), (^))
             return fn_val(args_val[1], args_val[2])
+        elseif length(args_val) >= 3 && any(a -> a isa MTS.SymTerm, args_val) &&
+               all(a -> a isa MTS.SymTerm || a isa Number, args_val) &&
+               fn_val in ((+), (*))
+            return foldl(fn_val, args_val)
         end
         return MTS.SymCall(fn_val, args_val)
     else

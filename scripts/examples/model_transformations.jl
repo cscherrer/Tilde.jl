@@ -81,22 +81,16 @@ function model_transformations_demo(; seed = 42)
     demand_history = (@model (a, b, n) begin
         p ~ Beta(a, b)
         k ~ Binomial(n, p)
-        return p
+        return k
     end)(2.0, 6.0, 20) | (k = 5,)
 
-    rate_posterior = normalized_posterior(demand_history; unwrap_single = true)
-    forecast_model = @model (rate_prior, market_size) begin
-        p ~ rate_prior
-        d ~ Binomial(market_size, p)
-        return d
-    end
-    predictive_demand = return_measure(forecast_model(rate_posterior, 200))
+    predictive_demand = posterior_predictive(demand_history; n = 200)
 
     inventory = @model (demand, stock) begin
         d ~ demand
         sold = min(stock, d)
         waste = stock - sold
-        profit = 10 * sold - 4 * stock - 2 * waste
+        profit = 24 * sold - 4 * stock - 1 * waste
         return profit
     end
 
@@ -116,7 +110,7 @@ function model_transformations_demo(; seed = 42)
         0:150,
     )
 
-    # 13. Bayesian channel inversion & reverse composition law `(K L)†_μ = L†_{μ K} K†_μ`
+    # 13. Bayesian channel inversion & reverse chaining law `(K L)†_μ = L†_{μ K} K†_μ`
     source = Normal(1.0, 1.5)
     channel1 = @model x begin
         y ~ Normal(x, 0.4)
@@ -127,13 +121,13 @@ function model_transformations_demo(; seed = 42)
         return z
     end
 
-    composed_fwd = compose_kernels(channel1, channel2)
+    composed_fwd = chain_kernels(channel1, channel2)
     rev_direct = invert(composed_fwd, source)
 
     marginal_y = push_kernel(source, channel1)
     rev_stage2 = invert(channel2, marginal_y)
     rev_stage1 = invert(channel1, source)
-    rev_factored = compose_kernels(rev_stage2, rev_stage1)
+    rev_factored = chain_kernels(rev_stage2, rev_stage1)
 
     z_obs = 2.4
     d_direct = rev_direct(z_obs)

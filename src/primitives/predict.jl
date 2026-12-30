@@ -186,3 +186,5 @@ end
 @inline function predict(rng::AbstractRNG, m::AbstractConditionalModel)
     predict_rand(rng, m, NamedTuple())
 end
+
+@inline predict(m::AbstractMeasure) = rand(GLOBAL_RNG, m)

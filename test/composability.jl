@@ -422,11 +422,11 @@ end
             ],
         )
         c_simp = simplify_circuit(c_raw)
-        @test c_simp isa CircuitProduct
+        @test c_simp isa Tilde.CircuitProduct
         @test logdensityof(c_raw, (x = 0.4, y = 0.9)) ≈ logdensityof(c_simp, (x = 0.4, y = 0.9))
-        @test logdensityof(marginalize_circuit(c_simp, :y), 0.9) ≈ logdensityof(Exponential(1.5), 0.9)
+        @test logdensityof(marginal_measure(c_simp, :y), 0.9) ≈ logdensityof(Exponential(1.5), 0.9)
 
-        # 19. Language models: local vs global sequence mixtures
+        # 19. Language models: local vs global sequence mixtures & foldl prequential MDL
         k1 = ctx -> Categorical(ctx[end] == 1 ? [0.9, 0.1] : [0.2, 0.8])
         k2 = _ -> Categorical([0.5, 0.5])
         loc_ar = autoregressive(interpolate_kernels(k1, k2, 0.6), [1], 3)
@@ -437,22 +437,37 @@ end
         @test logdensityof(loc_1, [1]) ≈ logdensityof(glob_1, [1])
         @test abs(logdensityof(loc_ar, [1, 1, 1]) - logdensityof(glob_ar, [1, 1, 1])) > 1e-3
 
+        α0_lm = [1.0, 1.0, 1.0]
+        seq_lm = [2, 2, 3, 1, 2]
+        dir_post, dir_mass = normalize_and_mass(
+            foldl(bayesian_update(Categorical; normalize = false), seq_lm; init = Dirichlet(α0_lm)),
+        )
+        lg = MeasureTheory.SpecialFunctions.loggamma
+        αp = MeasureBase.paramsof(dir_post).α
+        @test -log(dir_mass) ≈ -((sum(lg, αp) - lg(sum(αp))) - (sum(lg, α0_lm) - lg(sum(α0_lm))))
+
         # 20. Infinite stochastic object (`InfiniteIID` & `InfiniteGaussianProcess`)
         inf_coins = InfiniteIID(Beta(2.0, 2.0))
         idxs = [1, 37, 1, 1_000_000_000, 37]
         obs_b = [true, false, true, true, true]
-        q_inf = project_conjugate_bernoulli(inf_coins, idxs, obs_b)
-        @test q_inf.distinct_indices == [1, 37, 1_000_000_000]
+        proj_inf = project_finite(inf_coins, idxs)
+        @test proj_inf.distinct_indices == [1, 37, 1_000_000_000]
+        slot_pms = [
+            normalize_and_mass(
+                foldl(
+                    bayesian_update(Bernoulli; normalize = false),
+                    Bool[obs_b[t] for t in eachindex(idxs) if proj_inf.slot_map[t] == s];
+                    init = Beta(2.0, 2.0),
+                ),
+            )
+            for s in eachindex(proj_inf.distinct_indices)
+        ]
         # Exact grouped Beta-Bernoulli marginal probability:
-        #   j=1 (s=2,f=0): B(4,2)/B(2,2) = (1/20)/(1/6) = 3/10
-        #   j=37 (s=1,f=1): B(3,3)/B(2,2) = (1/30)/(1/6) = 1/5
-        #   j=10^9 (s=1,f=0): B(3,2)/B(2,2) = (1/12)/(1/6) = 1/2
-        #   Product = (3/10) * (1/5) * (1/2) = 0.03!
-        @test isapprox(q_inf.evidence, 0.03; rtol = 1e-13)
-        @test q_inf.posterior_at(1) == Beta(4.0, 2.0)
-        @test q_inf.posterior_at(37) == Beta(3.0, 3.0)
-        @test q_inf.posterior_at(1_000_000_000) == Beta(3.0, 2.0)
-        @test q_inf.posterior_at(999) == Beta(2.0, 2.0)
+        #   j=1 (s=2,f=0): B(4,2)/B(2,2) = 3/10; j=37 (s=1,f=1): 1/5; j=10^9 (s=1,f=0): 1/2 => 0.03!
+        @test isapprox(prod(pm[2] for pm in slot_pms), 0.03; rtol = 1e-13)
+        @test slot_pms[1][1] == Beta(4.0, 2.0)
+        @test slot_pms[2][1] == Beta(3.0, 3.0)
+        @test slot_pms[3][1] == Beta(3.0, 2.0)
 
         # Correlated infinite Gaussian process consumed by the exact same finite index query!
         igp = InfiniteGaussianProcess(_ -> 0.0, (x, y) -> exp(-0.5 * (x - y)^2))
@@ -464,5 +479,240 @@ end
         gp_proj = project_finite(igp, [1.0, 2.0, 1.0])
         @test length(gp_proj.distinct_indices) == 2
         @test gp_proj.measure isa MvNormal
+    end
+
+    @testset "Edge cases, MeasureBase contracts, AD, type stability & posterior_predictive" begin
+        # (a) `@inferred` type stability of `accumulate(bayesian_update(...), ...)` (never Vector{Any}!)
+        t_beta = @inferred accumulate(bayesian_update(p -> Bernoulli(p)), [true, false, true]; init = Beta(2.0, 2.0))
+        @test eltype(t_beta) <: Beta
+        @test eltype(t_beta) !== Any
+        t_norm = @inferred accumulate(bayesian_update(θ -> Normal(2 * θ - 1.0, 0.5)), [0.4, 1.1]; init = Normal(0.0, 1.0))
+        @test eltype(t_norm) <: Normal
+        t_dir = @inferred accumulate(bayesian_update(Categorical), [1, 3, 2]; init = Dirichlet([1.0, 1.0, 1.0]))
+        @test eltype(t_dir) <: Dirichlet
+
+        # (b) 5-stage sensor pipeline exact `logdensityof` & `insupportof` summing to 1.0 + nested MissingAtRandom
+        sensor5 =
+            Normal(25.0, 8.0) |>
+            contaminate(Normal(90.0, 25.0), 0.10) |>
+            round_to(0.5) |>
+            censor(0.0, 100.0) |>
+            missing_at_random(0.05)
+        @test logdensityof(sensor5, missing) ≈ log(0.05)
+        @test isfinite(logdensityof(sensor5, 25.0))
+        @test isfinite(logdensityof(sensor5, 0.0))
+        @test isfinite(logdensityof(sensor5, 100.0))
+        @test !MeasureBase.insupportof(sensor5, 25.3)
+        @test logdensityof(sensor5, 25.3) == -Inf
+        @test !MeasureBase.insupportof(censor(Normal(), -1.0, 1.0), 999.0)
+        tot_mass = exp(logdensityof(sensor5, missing)) + sum(exp(logdensityof(sensor5, g)) for g in 0.0:0.5:100.0)
+        @test isapprox(tot_mass, 1.0; atol = 1e-12)
+
+        mar_nested = missing_at_random(missing_at_random(Normal(), 0.1), 0.2)
+        @test logdensityof(mar_nested, missing) ≈ log(0.28)
+        @test MeasureBase.insupportof(missing_at_random(missing_at_random(Normal(), 0.1), 0.0), missing)
+
+        # (c) Radon–Nikodym separation on continuous + Dirac mixture & `basemeasure` / `as` / `ForwardDiff`
+        mix_atom = mixture([0.8, 0.2], [Normal(0.0, 0.01), Dirac(0.0)])
+        @test logdensityof(mix_atom, 0.0) ≈ log(0.2)
+        @test logdensityof(mix_atom, 0.05) ≈ log(0.8) + logdensityof(Normal(0.0, 0.01), 0.05)
+        mix_cont = mixture([0.4, 0.6], [Normal(-1.0, 0.5), Normal(2.0, 0.8)])
+        @test MeasureBase.basemeasure(mix_cont) == MeasureBase.rootmeasure(Normal())
+        @test MeasureBase.logdensity_def(mix_cont, 0.3) + logdensityof(MeasureBase.basemeasure(mix_cont), 0.3) ≈
+              logdensityof(mix_cont, 0.3)
+        @test MeasureTheory.as(mix_cont) == MeasureTheory.asℝ
+        prod_ci = independent(Normal(), Exponential())
+        @test MeasureBase.basemeasure(prod_ci) isa MeasureBase.ProductMeasure
+
+        g_mix = ForwardDiff.gradient(
+            v -> logdensityof(mixture([v[1], 1 - v[1]], [Normal(v[2], 1.0), Normal(2.0, 1.0)]), v[3]),
+            [0.3, -1.0, 0.4],
+        )
+        @test all(isfinite, g_mix)
+
+        ar_diff = autoregressive(_ -> Normal(0.0, 1.0), [0.0], 3)
+        g_ar = ForwardDiff.gradient(v -> logdensityof(ar_diff, v), [0.2, -0.4, 0.7])
+        @test g_ar ≈ [-0.2, 0.4, -0.7]
+
+        # (d) Conditioning `@model` sites drawn from `zero_inflate`, `contaminate`, and `add_noise`
+        m_zi = @model (λ, p) begin
+            y ~ zero_inflate(Poisson(λ), p)
+        end
+        @test logdensityof(m_zi(3.0, 0.2) | (y = 0,), (;)) ≈ log(0.2 + 0.8 * exp(-3.0))
+        m_an = @model μ begin
+            y ~ add_noise(Normal(μ, 1.0), Normal(0.0, 0.5))
+        end
+        @test logdensityof(m_an(1.0) | (y = 1.2,), (;)) ≈ logdensityof(Normal(1.0, sqrt(1.25)), 1.2)
+
+        # (e) Nested `normalized_posterior` trace hierarchy + `logdensityof` + `posterior_return` scalar fallback
+        m_nest = observe(prior = observe(prior = Normal(0.0, 1.0), sensor = x -> Normal(x, 0.1)), sensor = x -> Normal(x, 0.2))
+        p_nest = m_nest | (y = 0.85,)
+        np_nest = normalized_posterior(p_nest)
+        dr_nest = rand(Xoshiro(1), np_nest)
+        @test dr_nest isa NamedTuple && dr_nest.x isa NamedTuple
+        @test isfinite(logdensityof(np_nest, dr_nest))
+        @test isfinite(logdensityof(p_nest, dr_nest))
+
+        rline_m = @model begin
+            α ~ Normal(0.0, 1.0)
+            β ~ Normal(0.0, 1.0)
+            return x -> α + β * x
+        end
+        scalar_fn_obs = @model (fns, x0) begin
+            f ~ fns
+            y ~ Normal(f(x0), 0.2)
+            return y
+        end
+        pf_scalar = posterior_return(scalar_fn_obs(rline_m(), 1.5) | (y = 2.0,), :f)
+        @test isfinite(rand(Xoshiro(2), pf_scalar)(1.5))
+
+        # (f) `parameterize` non-`:y` sites, `prior` preserving `L1SetIndex`, `intervene` scope guard, `invert` transforming source
+        counts_m = @model (x, α) begin
+            counts ~ Poisson(exp(α * x))
+            return counts
+        end
+        α_pri = @model begin
+            α ~ Normal(0.0, 1.0)
+            return (; α)
+        end
+        p_counts = parameterize(counts_m, α_pri)
+        @test isfinite(logdensityof(p_counts(0.5) | (counts = 2,), (θ = (α = 0.3,),)))
+        shown_pc = sprint(show, p_counts)
+        @test !occursin("local ", shown_pc) && !occursin("apply_type", shown_pc)
+
+        mut_m = @model n begin
+            α ~ Normal(0.0, 1.0)
+            μ = zeros(n)
+            for i in 1:n
+                μ[i] = α + i
+            end
+            y ~ For(1:n) do i
+                Normal(μ[i], 0.1)
+            end
+            return y
+        end
+        pri_y = prior(mut_m, :y)
+        draw_py = predict(Xoshiro(3), pri_y(3))
+        @test length(draw_py.y) == 3 && draw_py.y[3] - draw_py.y[1] > 1.0
+
+        bad_pol = @model y begin
+            a ~ Normal(y, 1.0)
+            return a
+        end
+        seq_m = @model begin
+            x ~ Normal(0.0, 1.0)
+            y ~ Normal(x, 1.0)
+        end
+        @test_throws ArgumentError intervene(seq_m; x = bad_pol)
+
+        ballistic_src = (@model begin
+            v ~ Normal(10.0, 0.5)
+            return v - 4.9 * 1.0^2
+        end)()
+        inv_b = invert(h -> Normal(h, 0.2), ballistic_src)(5.3)
+        @test inv_b isa Normal
+
+        # (g) 3-arg `+`, `Dirac` in conditioned Gaussian DAG, 2D `For(3, 4)`, closure hash distinction in `storage.jl`
+        m_3plus = @model begin
+            u ~ Normal(1.0, 0.5)
+            v ~ Normal(2.0, 0.5)
+            y ~ Normal(u + v + 1.0, 0.5)
+            return y
+        end
+        rm_3p = return_measure(m_3plus())
+        @test rm_3p isa Normal && isapprox(MeasureBase.paramsof(rm_3p).μ, 4.0; rtol = 1e-12)
+
+        m_dirac_dag = @model begin
+            c ~ Dirac(2.0)
+            x ~ Normal(c, 1.0)
+            y ~ Normal(x + c, 1.0)
+            return y
+        end
+        @test marginal_posterior(m_dirac_dag() | (y = 5.0,), :x) isa Normal
+
+        m_grid2d = @model begin
+            z ~ For(3, 4) do i, j
+                Normal(i + j, 0.1)
+            end
+        end
+        @test size(rand(Xoshiro(5), m_grid2d()).z) == (3, 4)
+
+        # Two interventions with different captured constants in `censor` must not hash-collide!
+        iv_c1 = intervene(seq_m; x = censor(Normal(), 0.0, 1.0))
+        iv_c2 = intervene(seq_m; x = censor(Normal(), -5.0, 5.0))
+        @test iv_c1 != iv_c2
+
+        # (h) Exact `statespace` HMM & Kalman `log_evidence` verified against brute-force / MvNormal
+        ssm_ev = @model (initial, transition, observation, n) begin
+            x ~ markov_chain(initial, transition, n)
+            y ~ For(1:n) do t
+                observation(x[t])
+            end
+            return (; x, y)
+        end
+        π_ev = [0.6, 0.4]
+        P_ev = [0.8 0.2; 0.3 0.7]
+        y_ev = [-0.9, -1.1, 1.2]
+        hmm_ev_post = ssm_ev(
+            initial = Categorical(π_ev),
+            transition = s -> Categorical(vec(P_ev[s, :])),
+            observation = s -> Normal(s == 1 ? -1.0 : 1.0, 0.5),
+            n = 3,
+        ) | (y = y_ev,)
+        # Brute-force sum over all 2^3 = 8 state sequences
+        bf_mass = sum(
+            π_ev[s1] * P_ev[s1, s2] * P_ev[s2, s3] *
+            exp(logdensityof(Normal(s1 == 1 ? -1.0 : 1.0, 0.5), y_ev[1])) *
+            exp(logdensityof(Normal(s2 == 1 ? -1.0 : 1.0, 0.5), y_ev[2])) *
+            exp(logdensityof(Normal(s3 == 1 ? -1.0 : 1.0, 0.5), y_ev[3]))
+            for s1 in 1:2, s2 in 1:2, s3 in 1:2
+        )
+        @test isapprox(log_evidence(hmm_ev_post), log(bf_mass); rtol = 1e-12)
+
+        lg_ev_post = ssm_ev(
+            initial = Normal(0.0, 1.0),
+            transition = x -> Normal(0.8 * x, 0.5),
+            observation = x -> Normal(1.5 * x, 0.4),
+            n = 3,
+        ) | (y = y_ev,)
+        # Exact 3-step covariance of X: Var(X1)=1, Var(X2)=0.64+0.25=0.89, Var(X3)=0.64*0.89+0.25=0.8196
+        Σ_x3 = [1.0 0.8 0.64; 0.8 0.89 0.8*0.89; 0.64 0.8*0.89 0.8196]
+        Σ_y3 = (1.5^2) .* Σ_x3 .+ (0.4^2) .* [i == j ? 1.0 : 0.0 for i in 1:3, j in 1:3]
+        @test isapprox(
+            log_evidence(lg_ev_post),
+            logdensityof(MvNormal(μ = zeros(3), Σ = cholesky(Symmetric(Σ_y3))), y_ev);
+            rtol = 1e-12,
+        )
+
+        # (i) `posterior_predictive` (`y_rep` exact conjugate collapse, Box's loop PPC, and `joint = true`)
+        coin_ppc = @model (a, b, n) begin
+            p ~ Beta(a, b)
+            k ~ Binomial(n, p)
+            return k
+        end
+        pp_bb = posterior_predictive(coin_ppc(2.0, 6.0, 20) | (k = 5,); n = 200)
+        @test pp_bb == BetaBinomial(200, 7.0, 21.0)
+
+        y_zi = [0, 0, 0, 0, 0, 0, 0, 0, 3, 4, 2, 5, 3, 4, 0, 0, 4, 3, 2, 5]
+        m_plain_p = @model n begin
+            logλ ~ Normal(0.8, 1.0)
+            y ~ Poisson(exp(logλ))^n
+            return y
+        end
+        m_zip_p = @model n begin
+            logλ ~ Normal(0.8, 1.0)
+            p0 ~ Beta(2.0, 2.0)
+            y ~ zero_inflate(Poisson(exp(logλ)), p0)^n
+            return y
+        end
+        pp_plain = posterior_predictive(m_plain_p(length(y_zi)) | (y = y_zi,); n_draws = 500, rng = Xoshiro(7))
+        pp_zip = posterior_predictive(m_zip_p(length(y_zi)) | (y = y_zi,); n_draws = 500, rng = Xoshiro(8))
+        zf(v) = count(==(0), v) / length(v)
+        @test prob_of(r -> zf(r) >= zf(y_zi), pp_plain; rng = Xoshiro(9), n_draws = 500) < 0.02
+        @test 0.1 < prob_of(r -> zf(r) >= zf(y_zi), pp_zip; rng = Xoshiro(10), n_draws = 500) < 0.9
+
+        pp_j = posterior_predictive(m_plain_p(length(y_zi)) | (y = y_zi,); joint = true, n_draws = 200, rng = Xoshiro(11))
+        dj = rand(Xoshiro(12), pp_j)
+        @test haskey(dj, :θ) && haskey(dj, :y_rep)
     end
 end

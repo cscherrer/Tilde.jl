@@ -22,11 +22,58 @@ end
 Construct a [`MappedMeasure`](@ref) pushing `origin` forward through `f` (or return
 the curried decorator `origin -> MappedMeasure(f, origin)`).
 """
-mapped_measure(f, origin::AbstractMeasure) = MappedMeasure(f, origin)
-mapped_measure(f) = origin -> MappedMeasure(f, origin)
+mapped_measure(f, origin::AbstractMeasure) = f === identity ? origin : MappedMeasure(f, origin)
+mapped_measure(f) = origin -> mapped_measure(f, origin)
 
 MeasureBase.massof(m::MappedMeasure) = MeasureBase.massof(m.origin)
-MeasureBase.basemeasure(m::MappedMeasure) = MeasureBase.OpaqueRoot(m)
+
+function MeasureBase.basemeasure(m::MappedMeasure)
+    _finite_weighted_atoms(m) !== nothing && return MeasureBase.CountingBase()
+    return MeasureBase.OpaqueRoot(m)
+end
+
+function MeasureBase.insupportof(m::MappedMeasure, x)
+    atoms = _finite_weighted_atoms(m)
+    atoms === nothing && return MeasureBase.NoFastInsupport()
+    return any(a -> isequal(a[1], x) && a[2] > 0.0, atoms)
+end
+
+function _mapped_finite_logd(m::MappedMeasure, x)
+    atoms = _finite_weighted_atoms(m)
+    atoms === nothing && throw(
+        ArgumentError(
+            "MappedMeasure over continuous/infinite domain does not define an analytical density; " *
+            "use `censor`, `round_to`, `quantize`, or `pushfwd` with an invertible transform",
+        ),
+    )
+    tot = 0.0
+    for (v, w) in atoms
+        isequal(v, x) && (tot += w)
+    end
+    return tot > 0.0 ? log(tot) : -Inf
+end
+
+MeasureBase.logdensity_def(m::MappedMeasure, x) = _mapped_finite_logd(m, x)
+MeasureBase.logdensityof_impl(m::MappedMeasure, x) = _mapped_finite_logd(m, x)
+
+function _is_counting_rooted(b)::Bool
+    b isa MeasureBase.CountingBase && return true
+    b isa MeasureBase.Counting && return true
+    if b isa MeasureBase.PowerMeasure
+        return _is_counting_rooted(b.parent)
+    end
+    return false
+end
+
+_has_atom_at(d::MeasureBase.Dirac, x) = isequal(x, d.x)
+function _has_atom_at(m::MappedMeasure, x)
+    atoms = _finite_weighted_atoms(m)
+    atoms === nothing && return false
+    return any(a -> isequal(a[1], x) && a[2] > 0.0, atoms)
+end
+function _has_atom_at(μ::AbstractMeasure, x)
+    return _is_counting_rooted(MeasureBase.basemeasure(μ)) && (MeasureBase.insupportof(μ, x) == true)
+end
 
 @inline function _convert_numeric_draw(::Type{T}, y) where {T<:Real}
     y isa AbstractFloat && return T(y)

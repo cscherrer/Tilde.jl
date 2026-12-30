@@ -189,14 +189,15 @@ end
 Return the [`ModelSemantics`](@ref) of a Tilde `Model`, `ModelClosure`, or `ModelPosterior`
 (after inlining any statically concrete non-recursive submodels on `mc`).
 """
-model_semantics(m::AbstractModel) = lower_model_semantics(model_ir(m)::L1Model)
+model_semantics(m::AbstractModel; in_generated::Bool = false) =
+    lower_model_semantics(model_ir(m)::L1Model; in_generated)
 
-function model_semantics(mc::AbstractConditionalModel)
+function model_semantics(mc::AbstractConditionalModel; in_generated::Bool = false)
     m = model(mc)
     root_id = typeof(m).parameters[3]::UInt64
     ir1 = model_ir(m)::L1Model
     ir_inlined = inline_submodels(ir1, argvalstype(mc), obstype(mc), NamedTuple{(),Tuple{}}; root_id)
-    return lower_model_semantics(ir_inlined)
+    return lower_model_semantics(ir_inlined; in_generated)
 end
 
 export model_semantics
@@ -212,12 +213,12 @@ const _NON_KERNEL_STAGE_FNS = Set{Any}([
     MeasureTheory.SpecialFunctions.logbeta,
 ])
 
-function _try_invoke_bound_callable(fn, args::Vector{Any})
+function _try_invoke_bound_callable(fn, args::Vector{Any}; in_generated::Bool = false)
     if fn isa Model
-        sm = _symbolic_model_call_measure(fn, Pair{Symbol,Any}[], args)
+        sm = _symbolic_model_call_measure(fn, Pair{Symbol,Any}[], args; in_generated)
         sm !== nothing && return sm
-    elseif fn isa Function && !(fn in _PURE_FOLDABLE_FNS) && !(fn in _NON_KERNEL_STAGE_FNS) &&
-           any(a -> a isa MTS.SymTerm, args)
+    elseif !in_generated && fn isa Function && !(fn in _PURE_FOLDABLE_FNS) &&
+           !(fn in _NON_KERNEL_STAGE_FNS) && any(a -> a isa MTS.SymTerm, args)
         try
             res = fn(args...)
             if res isa ModelClosure
@@ -231,102 +232,71 @@ function _try_invoke_bound_callable(fn, args::Vector{Any})
     return nothing
 end
 
-function _resolve_bound_callables(t)
+function _resolve_bound_callables(t; in_generated::Bool = false)
     if t isa ModelClosure
-        return _collapse_multi_stage_return(return_measure_sym(t))
+        return _collapse_multi_stage_return(return_measure_sym(t; in_generated))
     elseif t isa AbstractMeasure
         return MTS.tosym(t)
     elseif !(t isa MTS.SymTerm)
         return t
     elseif t isa MTS.Lambda
-        return MTS.Lambda(t.vars, _resolve_bound_callables(t.body))
+        return MTS.Lambda(t.vars, _resolve_bound_callables(t.body; in_generated))
     elseif t isa MTS.GetField
-        obj = _resolve_bound_callables(t.obj)
-        obj isa NamedTuple && haskey(obj, t.field) && return _resolve_bound_callables(getproperty(obj, t.field))
+        obj = _resolve_bound_callables(t.obj; in_generated)
+        obj isa NamedTuple && haskey(obj, t.field) && return _resolve_bound_callables(getproperty(obj, t.field); in_generated)
         if obj isa MTS.NamedTupleTerm
             pos = findfirst(==(t.field), obj.names)
-            pos !== nothing && return _resolve_bound_callables(obj.vals[pos])
+            pos !== nothing && return _resolve_bound_callables(obj.vals[pos]; in_generated)
         end
         return MTS.GetField(obj, t.field)
     elseif t isa MTS.Apply
-        fn = _resolve_bound_callables(t.fn)
-        args = Any[_resolve_bound_callables(a) for a in t.args]
+        fn = _resolve_bound_callables(t.fn; in_generated)
+        args = Any[_resolve_bound_callables(a; in_generated) for a in t.args]
         if fn isa MTS.Lambda
-            return _resolve_bound_callables(MTS.beta_reduce(MTS.Apply(fn, args)))
+            return _resolve_bound_callables(MTS.beta_reduce(MTS.Apply(fn, args)); in_generated)
         end
-        invoked = _try_invoke_bound_callable(fn, args)
+        invoked = _try_invoke_bound_callable(fn, args; in_generated)
         invoked !== nothing && return invoked
         return MTS.Apply(fn, args)
     elseif t isa MTS.SymCall
         if t.op === Tilde.argvals && length(t.args) == 1 && t.args[1] isa AbstractConditionalModel
             return argvals(t.args[1])
         end
-        op = _resolve_bound_callables(t.op)
-        args = Any[_resolve_bound_callables(a) for a in t.args]
+        op = _resolve_bound_callables(t.op; in_generated)
+        args = Any[_resolve_bound_callables(a; in_generated) for a in t.args]
         if (op === Base.getproperty || op === Core.getfield) && length(args) == 2 && args[2] isa Symbol
             args[1] isa NamedTuple && haskey(args[1], args[2]) &&
-                return _resolve_bound_callables(getproperty(args[1], args[2]))
-            args[1] isa MTS.SymTerm && return _resolve_bound_callables(MTS.GetField(args[1], args[2]))
+                return _resolve_bound_callables(getproperty(args[1], args[2]); in_generated)
+            args[1] isa MTS.SymTerm && return _resolve_bound_callables(MTS.GetField(args[1], args[2]); in_generated)
         elseif op === Tilde.argvals && length(args) == 1 && args[1] isa AbstractConditionalModel
             return argvals(args[1])
+        elseif op === Core.apply_type && !isempty(args) && !any(a -> a isa MTS.SymTerm, args)
+            return Core.apply_type(args...)
+        elseif op isa DataType && op <: Val && isempty(args) && !isempty(op.parameters)
+            return op()
+        elseif op === Base.literal_pow && length(args) == 3
+            p = _extract_val_param(args[3])
+            p !== nothing && return _resolve_bound_callables(_apply_symbolic_call(args[1], Pair{Symbol,Any}[], Any[args[2], p]; in_generated); in_generated)
         elseif op isa MTS.Lambda
-            return _resolve_bound_callables(MTS.beta_reduce(MTS.Apply(op, args)))
+            return _resolve_bound_callables(MTS.beta_reduce(MTS.Apply(op, args)); in_generated)
         end
-        invoked = _try_invoke_bound_callable(op, args)
+        invoked = _try_invoke_bound_callable(op, args; in_generated)
         invoked !== nothing && return invoked
         if !any(a -> a isa MTS.SymTerm, args) && op in _PURE_FOLDABLE_FNS
             return op(args...)
         end
         return MTS.SymCall(op, args)
-    elseif t isa MTS.Dist
-        kws = MTS.KwArg[MTS.KwArg(kw.key, _resolve_bound_callables(kw.val)) for kw in t.kwargs]
-        pos = Any[_resolve_bound_callables(a) for a in t.args]
-        return MTS.Dist(t.ctor, kws, pos)
-    elseif t isa MTS.NamedProduct
-        return MTS.NamedProduct(t.names, Any[_resolve_bound_callables(f) for f in t.factors])
-    elseif t isa MTS.Product
-        return MTS.Product(Any[_resolve_bound_callables(f) for f in t.factors])
-    elseif t isa MTS.Power
-        return MTS.Power(_resolve_bound_callables(t.base), _resolve_bound_callables(t.dims))
-    elseif t isa MTS.IndexedProduct
-        return MTS.IndexedProduct(_resolve_bound_callables(t.index_set), _resolve_bound_callables(t.kernel))
-    elseif t isa MTS.Joint
-        return MTS.Joint(_resolve_bound_callables(t.base), _resolve_bound_callables(t.kernel), t.combinator)
-    elseif t isa MTS.SymBind
-        return MTS.SymBind(_resolve_bound_callables(t.base), _resolve_bound_callables(t.kernel))
-    elseif t isa MTS.SymPushforward
-        return MTS.SymPushforward(_resolve_bound_callables(t.map), _resolve_bound_callables(t.base))
-    elseif t isa MTS.LogWeight
-        return MTS.LogWeight(_resolve_bound_callables(t.logpotential), _resolve_bound_callables(t.base))
-    elseif t isa MTS.Weight
-        return MTS.Weight(_resolve_bound_callables(t.potential), _resolve_bound_callables(t.base))
-    elseif t isa MTS.Scale
-        return MTS.Scale(_resolve_bound_callables(t.factor), _resolve_bound_callables(t.base))
-    elseif t isa MTS.Superpose
-        return MTS.Superpose(Any[_resolve_bound_callables(c) for c in t.components])
-    elseif t isa MTS.RestrictTerm
-        return MTS.RestrictTerm(_resolve_bound_callables(t.predicate), _resolve_bound_callables(t.base))
-    elseif t isa MTS.DiracTerm
-        return MTS.DiracTerm(_resolve_bound_callables(t.atom))
-    elseif t isa MTS.HalfTerm
-        return MTS.HalfTerm(_resolve_bound_callables(t.base))
     elseif t isa MTS.IfTerm
-        c = _resolve_bound_callables(t.cond)
-        c === true && return _resolve_bound_callables(t.then_branch)
-        c === false && return _resolve_bound_callables(t.else_branch)
+        c = _resolve_bound_callables(t.cond; in_generated)
+        c === true && return _resolve_bound_callables(t.then_branch; in_generated)
+        c === false && return _resolve_bound_callables(t.else_branch; in_generated)
         return MTS.IfTerm(
             c,
-            _resolve_bound_callables(t.then_branch),
-            _resolve_bound_callables(t.else_branch),
+            _resolve_bound_callables(t.then_branch; in_generated),
+            _resolve_bound_callables(t.else_branch; in_generated),
         )
-    elseif t isa MTS.TupleTerm
-        return MTS.TupleTerm(Any[_resolve_bound_callables(e) for e in t.elems])
-    elseif t isa MTS.NamedTupleTerm
-        return MTS.NamedTupleTerm(t.names, Any[_resolve_bound_callables(v) for v in t.vals])
-    elseif t isa MTS.GetIndex
-        return MTS.GetIndex(_resolve_bound_callables(t.arr), Any[_resolve_bound_callables(i) for i in t.indices])
     end
-    return t
+    return _map_sym_children(c -> _resolve_bound_callables(c; in_generated), t)
 end
 
 function _subst_var_incl_symcall_op(t, target::MTS.Variable, val)
@@ -349,7 +319,7 @@ function _subst_var_incl_symcall_op(t, target::MTS.Variable, val)
 end
 
 # Substitute concrete argument values from `argvals(mc)` into a symbolic term
-function _bind_model_args(term, sem::ModelSemantics, mc::AbstractConditionalModel)
+function _bind_model_args(term, sem::ModelSemantics, mc::AbstractConditionalModel; in_generated::Bool = false)
     av = argvals(mc)
     out = term
     for (k, v_sym) in sem.arg_vars
@@ -358,7 +328,7 @@ function _bind_model_args(term, sem::ModelSemantics, mc::AbstractConditionalMode
             out = _subst_var_incl_symcall_op(out, v_sym, val)
         end
     end
-    return _resolve_bound_callables(out)
+    return _resolve_bound_callables(out; in_generated)
 end
 
 function _collect_observed_stages(sem::ModelSemantics, obs::NamedTuple)::Vector{Pair{Symbol,Any}}
@@ -387,11 +357,11 @@ end
 Return the `MeasureTheory.Symbolic` measure expression denoting the full execution
 trace of `mc` (or the unnormalized conditioned posterior measure of `post`).
 """
-function trace_measure_sym(mc::ModelClosure)
-    sem = model_semantics(mc)
+function trace_measure_sym(mc::ModelClosure; in_generated::Bool = false)
+    sem = model_semantics(mc; in_generated)
     sem.has_residual &&
         throw(ArgumentError("Model contains residual imperative control flow and cannot be represented purely as a symbolic trace measure"))
-    return _bind_model_args(sem.trace_measure, sem, mc)
+    return _bind_model_args(sem.trace_measure, sem, mc; in_generated)
 end
 
 function trace_measure_sym(post::ModelPosterior)
@@ -427,12 +397,12 @@ end
 Return the `MeasureTheory.Symbolic` expression `SymPushforward(return_map, trace_measure)`
 denoting the distribution of `mc`'s return value.
 """
-function return_measure_sym(mc::ModelClosure)
-    sem = model_semantics(mc)
+function return_measure_sym(mc::ModelClosure; in_generated::Bool = false)
+    sem = model_semantics(mc; in_generated)
     sem.has_residual &&
         throw(ArgumentError("Model contains residual imperative control flow and cannot be represented purely as a symbolic return measure"))
-    tr_m = _bind_model_args(sem.trace_measure, sem, mc)
-    ret_f = _bind_model_args(sem.return_map, sem, mc)
+    tr_m = _bind_model_args(sem.trace_measure, sem, mc; in_generated)
+    ret_f = _bind_model_args(sem.return_map, sem, mc; in_generated)
     return MTS.SymPushforward(ret_f, tr_m)
 end
 
