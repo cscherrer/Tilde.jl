@@ -220,7 +220,7 @@ function _try_invoke_bound_callable(fn, args::Vector{Any}; in_generated::Bool = 
     elseif !in_generated && fn isa Function && !(fn in _PURE_FOLDABLE_FNS) &&
            !(fn in _NON_KERNEL_STAGE_FNS) && any(a -> a isa MTS.SymTerm, args)
         try
-            res = fn(args...)
+            res = MTS.trace_call(fn, args...)
             if res isa ModelClosure
                 return _collapse_multi_stage_return(return_measure_sym(res))
             elseif res isa AbstractMeasure || res isa MTS.SymTerm

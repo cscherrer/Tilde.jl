@@ -1,4 +1,5 @@
 using Tilde
+using MeasureTheory
 using Documenter
 import Literate
 
@@ -49,7 +50,8 @@ DocMeta.setdocmeta!(
 )
 
 makedocs(;
-    modules = [Tilde],
+    modules = [Tilde, MeasureTheory],
+    remotes = Dict(pkgdir(MeasureTheory) => (Remotes.GitHub("JuliaMath", "MeasureTheory.jl"), "cas")),
     format = Documenter.HTML(;
         prettyurls = get(ENV, "CI", nothing) == "true",
         assets = ["assets/mermaid.js"],

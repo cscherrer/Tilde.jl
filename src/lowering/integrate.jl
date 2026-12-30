@@ -1382,7 +1382,7 @@ function normalize_and_mass(
 end
 
 export ExecutionContext, query_plan, trace_measure, return_measure, marginal
-export log_evidence, normalize_and_mass
+export log_evidence
 
 ###############################################################################
 # Closure-free Julia `Expr` emitter from `MeasureTheory.Symbolic` expressions

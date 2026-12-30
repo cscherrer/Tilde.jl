@@ -17,6 +17,11 @@ enabled(g) = GROUPS === nothing || g in GROUPS
 
 Aqua.test_all(Tilde; ambiguities = false)
 
+@testset "Names shared with MeasureTheory mean the same thing" begin
+    differs(n) = isdefined(Tilde, n) && getglobal(Tilde, n) !== getglobal(MeasureTheory, n)
+    @test filter(differs, intersect(names(Tilde), names(MeasureTheory))) == Symbol[]
+end
+
 include("examples-list.jl")
 
 if enabled("storage")

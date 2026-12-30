@@ -1,10 +1,8 @@
 # Composable distribution & model decorators (curried and direct forms):
-# `contaminate`, `zero_inflate`, `round_to`, `censor`, `truncated`,
-# `missing_at_random`, `add_noise`, `quantize`.
+# `round_to`, `add_noise`, `quantize`, and MeasureTheory's `contaminate`,
+# `zero_inflate`, `censor`, `truncated`, and `missing_at_random` for models.
 
 import LinearAlgebra
-
-const .. = MeasureBase.IntervalSets.:(..)
 
 ###############################################################################
 # ForwardDiff-safe tail & interval log-probability helpers for `round_to`,
@@ -134,13 +132,22 @@ function _log_ccdf_ge(d::MeasureTheory.Poisson, x::Real)
     return MeasureTheory.LogExpFunctions.log1mexp(l_lt)
 end
 
+_log_cdf_le(w::MeasureBase.WeightedMeasure, x::Real) = w.logweight + _log_cdf_le(w.base, x)
+_log_ccdf_ge(w::MeasureBase.WeightedMeasure, x::Real) = w.logweight + _log_ccdf_ge(w.base, x)
+_log_cdf_le(s::MeasureBase.SuperpositionMeasure, x::Real) =
+    mapreduce(c -> _log_cdf_le(c, x), MeasureTheory.LogExpFunctions.logaddexp, s.components)
+_log_ccdf_ge(s::MeasureBase.SuperpositionMeasure, x::Real) =
+    mapreduce(c -> _log_ccdf_ge(c, x), MeasureTheory.LogExpFunctions.logaddexp, s.components)
+
 function _log_cdf_le(d::AbstractMeasure, x::Real)
     atoms = _finite_weighted_atoms(d)
     if atoms !== nothing
         tot = sum(w for (v, w) in atoms if v isa Real && v <= x; init = 0.0)
         return tot > 0.0 ? log(tot) : -Inf
     end
-    throw(ArgumentError("Analytical CDF not implemented for $(typeof(d))"))
+    l = MeasureBase.logsmf(d, x)
+    l isa MeasureBase.NoSMF && throw(ArgumentError("Analytical CDF not implemented for $(typeof(d))"))
+    return l
 end
 
 function _log_ccdf_ge(d::AbstractMeasure, x::Real)
@@ -149,7 +156,10 @@ function _log_ccdf_ge(d::AbstractMeasure, x::Real)
         tot = sum(w for (v, w) in atoms if v isa Real && v >= x; init = 0.0)
         return tot > 0.0 ? log(tot) : -Inf
     end
-    throw(ArgumentError("Analytical CCDF not implemented for $(typeof(d))"))
+    l = MeasureBase.logcsmf(d, x) # of the open interval above `x`
+    l isa MeasureBase.NoSMF && throw(ArgumentError("Analytical CCDF not implemented for $(typeof(d))"))
+    _has_atom_at(d, x) || return l
+    return MeasureTheory.LogExpFunctions.logaddexp(l, DensityInterface.logdensityof(d, x))
 end
 
 function _log_interval_prob(d::AbstractMeasure, lo::Real, hi::Real)
@@ -176,35 +186,28 @@ function _log_interval_prob(d::AbstractMeasure, lo::Real, hi::Real)
 end
 
 ###############################################################################
-# 1. `contaminate` and `zero_inflate`
+# 1. MeasureTheory's decorators, applied to models
+#
+# A decorator acts on the value a model returns, so a model stands for its return measure.
 
-"""
-    contaminate(μ, ν, ε)
-    contaminate(ν, ε)
+contaminate(μ::ModelClosure, ν::AbstractMeasure, ε::Real) = contaminate(return_measure(μ), ν, ε)
+contaminate(μ::AbstractMeasure, ν::ModelClosure, ε::Real) = contaminate(μ, return_measure(ν), ε)
+contaminate(μ::ModelClosure, ν::ModelClosure, ε::Real) =
+    contaminate(return_measure(μ), return_measure(ν), ε)
+contaminate(μ::Model, ν::AbstractMeasure, ε::Real) = contaminate(_coerce_measure(μ), ν, ε)
+contaminate(μ::AbstractMeasure, ν::Model, ε::Real) = contaminate(μ, _coerce_measure(ν), ε)
+contaminate(μ::Model, ν::Model, ε::Real) = contaminate(_coerce_measure(μ), _coerce_measure(ν), ε)
+contaminate(ν::Model, ε::Real) = contaminate(_coerce_measure(ν), ε)
 
-Wrap measure or model `μ` with `ε`-probability outlier/contamination mechanism `ν`,
-returning the first-class convex mixture `(1 - ε) * μ + ε * ν`. Supports direct
-`rand`, exact `logdensityof` (including mixed continuous + discrete point-mass laws
-and `ForwardDiff` differentiation), conditioning inside `@model`, and curried `|>`
-pipelines via `contaminate(ν, ε)`.
-"""
-function contaminate(μ, ν, ε::Real)
-    0 <= ε <= 1 || throw(ArgumentError("contaminate probability ε must be in [0, 1], got $ε"))
-    return CircuitMixture([one(ε) - ε, ε], [_coerce_measure(μ), _coerce_measure(ν)])
-end
-contaminate(ν, ε::Real) = μ -> contaminate(μ, ν, ε)
+zero_inflate(μ::ModelClosure, p::Real) = zero_inflate(return_measure(μ), p)
+missing_at_random(μ::ModelClosure, p::Real) = missing_at_random(return_measure(μ), p)
+censor(μ::ModelClosure, lo::Real, hi::Real) = censor(return_measure(μ), lo, hi)
+truncated(μ::ModelClosure, lo::Real, hi::Real) = truncated(return_measure(μ), lo, hi)
 
-"""
-    zero_inflate(μ, p)
-    zero_inflate(p)
-
-Inflate measure or model `μ` with a point mass `Dirac(0)` of probability `p`.
-Works seamlessly on both discrete measures (`zero_inflate(Poisson(λ), p)`) and
-continuous measures (`zero_inflate(Exponential(λ), p)`), supporting exact
-`rand`, `insupportof`, `logdensityof`, and `@model` conditioning.
-"""
-zero_inflate(μ, p::Real) = contaminate(μ, Dirac(0), p)
-zero_inflate(p::Real) = μ -> zero_inflate(μ, p)
+zero_inflate(μ::Model, p::Real) = zero_inflate(_coerce_measure(μ), p)
+missing_at_random(μ::Model, p::Real) = missing_at_random(_coerce_measure(μ), p)
+censor(μ::Model, lo::Real, hi::Real) = censor(_coerce_measure(μ), lo, hi)
+truncated(μ::Model, lo::Real, hi::Real) = truncated(_coerce_measure(μ), lo, hi)
 
 ###############################################################################
 # 2. `RoundToMeasure` (`round_to`) and `BinQuantizedMeasure` (`quantize`)
@@ -215,6 +218,8 @@ struct RoundToMeasure{M<:AbstractMeasure,T<:Real} <: AbstractMeasure
 end
 
 MeasureBase.massof(r::RoundToMeasure) = MeasureBase.massof(r.base)
+MeasureBase.mspace_flatsize(::Type{<:RoundToMeasure}) = ()
+MeasureBase.mspace_elsize(::RoundToMeasure) = ()
 MeasureBase.basemeasure(::RoundToMeasure) = MeasureBase.CountingBase()
 
 function _on_round_grid(x::Real, h::Real)::Bool
@@ -260,6 +265,15 @@ function _log_ccdf_ge(r::RoundToMeasure, x::Real)
     return _log_ccdf_ge(r.base, (k - 0.5) * h)
 end
 
+MeasureBase.logsmf(r::RoundToMeasure, x::Real) = _log_cdf_le(r, x)
+MeasureBase.smf(r::RoundToMeasure, x::Real) = exp(_log_cdf_le(r, x))
+function MeasureBase.logcsmf(r::RoundToMeasure, x::Real)
+    h = r.resolution
+    k = floor(Float64(x) / Float64(h) + 1e-12)
+    return _log_ccdf_ge(r.base, (k + 0.5) * h)
+end
+MeasureBase.csmf(r::RoundToMeasure, x::Real) = exp(MeasureBase.logcsmf(r, x))
+
 @inline function _apply_round(x::Real, h::Real)
     h == 1 && h isa Integer && return round(Int, x)
     return round(x / h) * h
@@ -294,207 +308,7 @@ end
 round_to(resolution::Real) = μ -> round_to(μ, resolution)
 
 ###############################################################################
-# 3. `CensoredMeasure` (`censor`) and `truncated`
-
-struct CensoredMeasure{M<:AbstractMeasure,Tlo<:Real,Thi<:Real} <: AbstractMeasure
-    base::M
-    lo::Tlo
-    hi::Thi
-end
-
-MeasureBase.massof(c::CensoredMeasure) = MeasureBase.massof(c.base)
-MeasureBase.basemeasure(c::CensoredMeasure) =
-    MeasureBase.superpose(MeasureBase.superpose(Dirac(c.lo), Dirac(c.hi)), MeasureBase.basemeasure(c.base))
-
-function MeasureBase.insupportof(c::CensoredMeasure, x)
-    (x isa Real && c.lo <= x <= c.hi) || return false
-    if c.lo == c.hi
-        return x == c.lo
-    elseif x == c.lo
-        return (try isfinite(_log_cdf_le(c.base, c.lo)) catch; true end)
-    elseif x == c.hi
-        return (try isfinite(_log_ccdf_ge(c.base, c.hi)) catch; true end)
-    end
-    return MeasureBase.insupportof(c.base, x) == true
-end
-
-function _has_atom_at(c::CensoredMeasure, x)
-    (x isa Real && c.lo <= x <= c.hi) || return false
-    (x == c.lo || x == c.hi) && return MeasureBase.insupportof(c, x)
-    return _has_atom_at(c.base, x)
-end
-
-function _censor_logd(c::CensoredMeasure, x)
-    (x isa Real && c.lo <= x <= c.hi) || return -Inf
-    if c.lo == c.hi
-        m = Static.dynamic(MeasureBase.massof(c.base))
-        return m isa Real && m > 0 ? log(float(m)) : 0.0
-    elseif x == c.lo
-        return _log_cdf_le(c.base, c.lo)
-    elseif x == c.hi
-        return _log_ccdf_ge(c.base, c.hi)
-    end
-    return DensityInterface.logdensityof(c.base, x)
-end
-
-MeasureBase.logdensity_def(c::CensoredMeasure, x) = _censor_logd(c, x)
-MeasureBase.logdensityof_impl(c::CensoredMeasure, x) = _censor_logd(c, x)
-
-function _log_cdf_le(c::CensoredMeasure, x::Real)
-    x < c.lo && return -Inf
-    x >= c.hi && return 0.0
-    return _log_cdf_le(c.base, x)
-end
-
-function _log_ccdf_ge(c::CensoredMeasure, x::Real)
-    x <= c.lo && return 0.0
-    x > c.hi && return -Inf
-    return _log_ccdf_ge(c.base, x)
-end
-
-@inline MeasureBase.rand_impl(ctx::MeasureBase.GenContext, c::CensoredMeasure) =
-    clamp(rand(ctx, c.base), c.lo, c.hi)
-Base.rand(rng::Random.AbstractRNG, ::Type{T}, c::CensoredMeasure) where {T} =
-    clamp(rand(rng, T, c.base), c.lo, c.hi)
-Base.rand(rng::Random.AbstractRNG, c::CensoredMeasure) = rand(rng, Float64, c)
-Base.rand(c::CensoredMeasure) = rand(Random.default_rng(), Float64, c)
-Base.rand(rng::Random.AbstractRNG, c::CensoredMeasure, n::Integer) = [rand(rng, c) for _ in 1:n]
-Base.rand(c::CensoredMeasure, n::Integer) = rand(Random.default_rng(), c, n)
-
-function Base.show(io::IO, c::CensoredMeasure)
-    print(io, "censor(", c.base, ", ", c.lo, ", ", c.hi, ")")
-end
-
-"""
-    censor(μ, lo, hi)
-    censor(lo, hi)
-
-Push measure or model `μ` forward through `x -> clamp(x, lo, hi)`, creating a
-mixed measure with interior behaviour inherited from `μ` on `(lo, hi)` and exact
-tail-probability point-mass atoms at the censoring thresholds `lo` and `hi`.
-"""
-function censor(μ::AbstractMeasure, lo::Real, hi::Real)
-    lo <= hi || throw(ArgumentError("censor requires lo <= hi, got ($lo, $hi)"))
-    src = μ isa ModelClosure ? return_measure(μ) : μ
-    return CensoredMeasure(src, lo, hi)
-end
-censor(lo::Real, hi::Real) = μ -> censor(μ, lo, hi)
-
-"""
-    truncated(μ, lo, hi)
-    truncated(lo, hi)
-
-Restrict scalar measure `μ` to the interval `lo .. hi` and renormalize
-(`LinearAlgebra.normalize(truncate(μ, lo .. hi))`), contrasting directly with
-pushforward [`censor`](@ref).
-"""
-function truncated(μ::AbstractMeasure, lo::Real, hi::Real)
-    lo <= hi || throw(ArgumentError("truncated requires lo <= hi, got ($lo, $hi)"))
-    src = μ isa ModelClosure ? return_measure(μ) : μ
-    return LinearAlgebra.normalize(Base.truncate(src, lo .. hi))
-end
-truncated(lo::Real, hi::Real) = μ -> truncated(μ, lo, hi)
-
-###############################################################################
-# 4. `MissingAtRandom` (`missing_at_random`)
-
-"""
-    MissingAtRandom(base, p)
-
-Mixed measure on `Union{Missing, T}` that yields `missing` with probability `p`
-and draws from `base` with probability `1 - p`. Closed under self-composition
-(`MissingAtRandom(MissingAtRandom(μ, p₁), p₂) == MissingAtRandom(μ, p₂ + (1 - p₂) p₁)`),
-supporting `rand`, `massof`, `insupportof`, and `logdensityof`.
-"""
-struct MissingAtRandom{M<:AbstractMeasure,T<:Real} <: AbstractMeasure
-    base::M
-    p::T
-
-    function MissingAtRandom(base::M, p::T) where {M<:AbstractMeasure,T<:Real}
-        0 <= p <= 1 || throw(ArgumentError("missing_at_random probability p must be in [0, 1], got $p"))
-        if base isa MissingAtRandom
-            p_comb = p + (one(p) - p) * base.p
-            B0 = typeof(base.base)
-            return new{B0,typeof(p_comb)}(base.base, p_comb)
-        end
-        return new{M,T}(base, p)
-    end
-end
-
-MeasureBase.massof(m::MissingAtRandom) =
-    m.p + (1 - m.p) * MeasureBase.massof(m.base)
-
-MeasureBase.basemeasure(m::MissingAtRandom) =
-    MeasureBase.superpose(Dirac(missing), MeasureBase.basemeasure(m.base))
-
-MeasureBase.insupportof(m::MissingAtRandom, ::Missing) =
-    (m.p > 0) || (m.p < 1 && MeasureBase.insupportof(m.base, missing) == true)
-MeasureBase.insupportof(m::MissingAtRandom, x) = (m.p < 1) && (MeasureBase.insupportof(m.base, x) == true)
-
-_has_atom_at(m::MissingAtRandom, ::Missing) = MeasureBase.insupportof(m, missing)
-_has_atom_at(m::MissingAtRandom, x) = (m.p < 1) && _has_atom_at(m.base, x)
-
-function _mar_missing_logd(m::MissingAtRandom)
-    base_has_miss = (m.p < 1) && (MeasureBase.insupportof(m.base, missing) == true)
-    if m.p > 0 && base_has_miss
-        return MeasureTheory.LogExpFunctions.logaddexp(
-            log(float(m.p)),
-            log1p(-float(m.p)) + DensityInterface.logdensityof(m.base, missing),
-        )
-    elseif m.p > 0
-        return log(float(m.p))
-    elseif base_has_miss
-        return log1p(-float(m.p)) + DensityInterface.logdensityof(m.base, missing)
-    end
-    return -Inf
-end
-
-MeasureBase.logdensity_def(m::MissingAtRandom, ::Missing) = _mar_missing_logd(m)
-function MeasureBase.logdensity_def(m::MissingAtRandom, x)
-    m.p >= 1 && return -Inf
-    return log1p(-float(m.p)) + MeasureBase.logdensity_def(m.base, x)
-end
-
-MeasureBase.logdensityof_impl(m::MissingAtRandom, ::Missing) = _mar_missing_logd(m)
-function MeasureBase.logdensityof_impl(m::MissingAtRandom, x)
-    m.p >= 1 && return -Inf
-    return log1p(-float(m.p)) + DensityInterface.logdensityof(m.base, x)
-end
-
-@inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, m::MissingAtRandom)
-    rng = MeasureBase.get_rng(ctx)
-    rand(rng) < m.p && return missing
-    return rand(ctx, m.base)
-end
-
-function Base.rand(rng::Random.AbstractRNG, ::Type{T}, m::MissingAtRandom) where {T}
-    rand(rng) < m.p && return missing
-    return rand(rng, T, m.base)
-end
-Base.rand(rng::Random.AbstractRNG, m::MissingAtRandom) = rand(rng, Float64, m)
-Base.rand(m::MissingAtRandom) = rand(Random.default_rng(), Float64, m)
-Base.rand(rng::Random.AbstractRNG, m::MissingAtRandom, n::Integer) = [rand(rng, m) for _ in 1:n]
-Base.rand(m::MissingAtRandom, n::Integer) = rand(Random.default_rng(), m, n)
-
-function Base.show(io::IO, m::MissingAtRandom)
-    print(io, "MissingAtRandom(", m.base, ", ", m.p, ")")
-end
-
-"""
-    missing_at_random(μ, p)
-    missing_at_random(p)
-
-Decorate measure or model `μ` with missing-completely-at-random dropout of
-probability `p`, returning a [`MissingAtRandom`](@ref) measure over `Union{Missing, T}`.
-"""
-function missing_at_random(μ::AbstractMeasure, p::Real)
-    src = μ isa ModelClosure ? return_measure(μ) : μ
-    return MissingAtRandom(src, p)
-end
-missing_at_random(p::Real) = μ -> missing_at_random(μ, p)
-
-###############################################################################
-# 5. `add_noise` and `BinQuantizedMeasure` (`quantize`)
+# 3. `add_noise` and `BinQuantizedMeasure` (`quantize`)
 
 const _ADD_NOISE_MODEL = @model (μ, noise) begin
     x ~ μ
@@ -528,6 +342,8 @@ struct BinQuantizedMeasure{M<:AbstractMeasure} <: AbstractMeasure
 end
 
 MeasureBase.massof(q::BinQuantizedMeasure) = MeasureBase.massof(q.base)
+MeasureBase.mspace_flatsize(::Type{<:BinQuantizedMeasure}) = ()
+MeasureBase.mspace_elsize(::BinQuantizedMeasure) = ()
 MeasureBase.basemeasure(::BinQuantizedMeasure) = MeasureBase.CountingBase()
 
 function _quantize_slot(q::BinQuantizedMeasure, x::Real)::Int
@@ -561,6 +377,17 @@ function _bin_quant_logd(q::BinQuantizedMeasure, x)
     slot == length(q.edges) && return _log_ccdf_ge(q.base, q.edges[end])
     return _log_interval_prob(q.base, q.edges[slot], q.edges[slot + 1])
 end
+
+# Tail masses add up the atoms: both end points and every bin midpoint
+_bin_quant_logmass(keep, q::BinQuantizedMeasure) = mapreduce(
+    a -> keep(a) ? Float64(_bin_quant_logd(q, a)) : -Inf,
+    MeasureTheory.LogExpFunctions.logaddexp,
+    Iterators.flatten((first(q.edges), q.midpoints, last(q.edges))),
+)
+MeasureBase.logsmf(q::BinQuantizedMeasure, x::Real) = _bin_quant_logmass(<=(x), q)
+MeasureBase.logcsmf(q::BinQuantizedMeasure, x::Real) = _bin_quant_logmass(>(x), q)
+MeasureBase.smf(q::BinQuantizedMeasure, x::Real) = exp(MeasureBase.logsmf(q, x))
+MeasureBase.csmf(q::BinQuantizedMeasure, x::Real) = exp(MeasureBase.logcsmf(q, x))
 
 MeasureBase.logdensity_def(q::BinQuantizedMeasure, x) = _bin_quant_logd(q, x)
 MeasureBase.logdensityof_impl(q::BinQuantizedMeasure, x) = _bin_quant_logd(q, x)
@@ -596,5 +423,4 @@ function quantize(μ::AbstractMeasure, edges::AbstractVector{<:Real})
 end
 quantize(edges::AbstractVector{<:Real}) = μ -> quantize(μ, edges)
 
-export MissingAtRandom
-export contaminate, zero_inflate, round_to, censor, truncated, missing_at_random, add_noise, quantize
+export round_to, add_noise, quantize

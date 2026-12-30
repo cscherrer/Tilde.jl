@@ -107,7 +107,7 @@ function _construct_sym_measure(
     elseif !in_generated && fn_val isa Function && isempty(kws_val) &&
            any(a -> a isa MTS.SymTerm, args_val) && !(fn_val in _PURE_FOLDABLE_FNS)
         try
-            res = fn_val(args_val...)
+            res = MTS.trace_call(fn_val, args_val...)
             if res isa ModelClosure
                 return _collapse_multi_stage_return(return_measure_sym(res))
             elseif res isa AbstractMeasure || res isa MTS.SymTerm

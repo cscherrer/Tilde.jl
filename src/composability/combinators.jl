@@ -277,50 +277,7 @@ yields arbitrarily deep multilevel hierarchical models without specialized synta
 exchangeable(population, n::Integer) = _EXCHANGEABLE_MODEL(_coerce_measure(population), n)
 
 ###############################################################################
-# 5. Discrete `Categorical` measure & Probabilistic Circuit combinators
-
-struct CategoricalMeasure{V<:AbstractVector{<:Real}} <: AbstractMeasure
-    probs::V
-
-    function CategoricalMeasure(probs::V) where {V<:AbstractVector{<:Real}}
-        !isempty(probs) || throw(ArgumentError("Categorical requires a non-empty probability vector"))
-        all(p -> p >= 0, probs) || throw(ArgumentError("Categorical probabilities must be nonnegative"))
-        s = sum(probs)
-        isapprox(s, one(s); rtol = 1e-6, atol = 1e-8) ||
-            throw(ArgumentError("Categorical probabilities must sum to 1, got $s"))
-        return new{V}(probs)
-    end
-end
-
-"""
-    Categorical(probs)
-
-Probability measure over integer categories `1:length(probs)` with probability
-vector `probs` (`sum(probs) ≈ 1`), base measure `CountingBase()`, exact
-`ForwardDiff`-compatible `logdensityof`, and `rand`.
-"""
-Categorical(probs::AbstractVector{<:Real}) = CategoricalMeasure(probs)
-
-MeasureBase.massof(::CategoricalMeasure) = 1.0
-MeasureBase.basemeasure(::CategoricalMeasure) = MeasureBase.CountingBase()
-MeasureBase.insupportof(d::CategoricalMeasure, k) =
-    k isa Integer && 1 <= k <= length(d.probs) && d.probs[k] > 0
-
-function MeasureBase.logdensity_def(d::CategoricalMeasure, k::Integer)
-    T = float(eltype(d.probs))
-    (1 <= k <= length(d.probs) && d.probs[k] > 0) || return T(-Inf)
-    return log(float(d.probs[k]))
-end
-
-function MeasureBase.logdensityof_impl(d::CategoricalMeasure, k)
-    T = float(eltype(d.probs))
-    k isa Integer || return T(-Inf)
-    return MeasureBase.logdensity_def(d, k)
-end
-
-@inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::CategoricalMeasure)
-    return _sample_categorical(MeasureBase.get_rng(ctx), d.probs)
-end
+# 5. Probabilistic circuit combinators
 
 function _sample_categorical(rng::Random.AbstractRNG, probs::AbstractVector{<:Real})::Int
     u = rand(rng)
@@ -333,17 +290,9 @@ function _sample_categorical(rng::Random.AbstractRNG, probs::AbstractVector{<:Re
     return n
 end
 
-Base.rand(rng::Random.AbstractRNG, ::Type, d::CategoricalMeasure) = _sample_categorical(rng, d.probs)
-Base.rand(rng::Random.AbstractRNG, d::CategoricalMeasure) = _sample_categorical(rng, d.probs)
-Base.rand(d::CategoricalMeasure) = _sample_categorical(Random.default_rng(), d.probs)
-MeasureBase.testvalue(::Type, ::CategoricalMeasure) = 1
-
-function Base.show(io::IO, d::CategoricalMeasure)
-    print(io, "Categorical(", d.probs, ")")
-end
-
-function Base.:(==)(a::CategoricalMeasure, b::CategoricalMeasure)
-    return a.probs == b.probs
+struct CircuitProduct{L<:AbstractMeasure,R<:AbstractMeasure} <: AbstractMeasure
+    left::L
+    right::R
 end
 
 struct CircuitMixture{W<:AbstractVector{<:Real},C<:AbstractVector} <: AbstractMeasure
@@ -363,16 +312,11 @@ struct CircuitMixture{W<:AbstractVector{<:Real},C<:AbstractVector} <: AbstractMe
     end
 end
 
-"""
-    mixture(weights, components)
-
-Construct a convex mixture `∑_k weights[k] * components[k]` of measures or models,
-supporting generative sampling, exact `ForwardDiff`-compatible `logdensityof`
-(respecting mutual singularity of continuous Lebesgue densities vs discrete point-mass
-atoms), `basemeasure`, `as`, and algebraic factorization via [`simplify_circuit`](@ref).
-"""
-mixture(weights::AbstractVector{<:Real}, components::AbstractVector) =
+# A mixture of circuits stays a circuit, so that `simplify_circuit` can factor it
+mixture(weights::AbstractVector, components::AbstractVector{<:Union{CircuitProduct,CircuitMixture}}) =
     CircuitMixture(weights, components)
+mixture(weights::AbstractVector, components::AbstractVector{<:Union{Model,ModelClosure}}) =
+    mixture(weights, [return_measure(_coerce_measure(c)) for c in components])
 
 function MeasureBase.massof(m::CircuitMixture)
     acc = 0.0
@@ -509,11 +453,6 @@ function Base.show(io::IO, m::CircuitMixture)
     print(io, "mixture(", m.weights, ", ", m.components, ")")
 end
 
-struct CircuitProduct{L<:AbstractMeasure,R<:AbstractMeasure} <: AbstractMeasure
-    left::L
-    right::R
-end
-
 """
     independent(left, right)
 
@@ -612,6 +551,12 @@ function simplify_circuit(m::CircuitMixture)
     return CircuitMixture(m.weights, simp_cs)
 end
 
+function simplify_circuit(m::MeasureBase.SuperpositionMeasure)
+    length(m.components) == 1 || return m
+    c = only(m.components)
+    return c isa MeasureBase.WeightedMeasure && iszero(c.logweight) ? simplify_circuit(c.base) : m
+end
+
 simplify_circuit(m) = m
 
 function marginalize_circuit(p::CircuitProduct, keep::Symbol)
@@ -635,403 +580,34 @@ function marginal(c::Union{CircuitProduct,CircuitMixture}, site; kwargs...)
 end
 
 ###############################################################################
-# 6. Markov chains, autoregressive sequence generators & kernel interpolation
+# 6. Markov chains
 
-struct MarkovChainMeasure{I<:AbstractMeasure,K} <: AbstractMeasure
-    initial::I
-    transition::K
-    n::Int
+# MeasureTheory's `markov_chain`, with models as the initial measure or as the transition
 
-    function MarkovChainMeasure(initial::I, transition::K, n::Integer) where {I<:AbstractMeasure,K}
-        n >= 1 || throw(ArgumentError("markov_chain length n must be >= 1, got $n"))
-        return new{I,K}(initial, transition, Int(n))
-    end
+struct _ModelKernel{M<:Model} <: Function
+    model::M
 end
+(k::_ModelKernel)(x) = return_measure(_eval_kernel_step(k.model, x))
+(k::_ModelKernel)(x::MTS.SymTerm) =
+    MTS.untraced(() -> _collapse_multi_stage_return(return_measure_sym(_eval_kernel_step(k.model, x))))
 
-"""
+_eval_kernel_step(k::Model, x) =
+    length(arguments(k)) == 1 ? k(NamedTuple{Tuple(arguments(k))}((x,))) : k(x)
+
+markov_chain(initial::AbstractMeasure, transition::Model, n::Integer) =
+    markov_chain(initial, _ModelKernel(transition), n)
+markov_chain(initial::ModelClosure, transition, n::Integer) =
+    markov_chain(return_measure(initial), transition, n)
+markov_chain(initial::ModelClosure, transition::Model, n::Integer) =
+    markov_chain(return_measure(initial), transition, n)
+markov_chain(initial::ModelClosure, transition::AbstractMeasure, n::Integer) =
+    markov_chain(return_measure(initial), transition, n)
+markov_chain(initial::Model, transition, n::Integer) =
+    markov_chain(_coerce_measure(initial), transition, n)
+markov_chain(initial::Model, transition::Model, n::Integer) =
+    markov_chain(_coerce_measure(initial), transition, n)
+markov_chain(transition::Model, initial::AbstractMeasure, n::Integer) =
     markov_chain(initial, transition, n)
-
-Construct a first-order Markov trajectory measure of length `n`: `x[1] ~ initial`
-and `x[t] ~ transition(x[t - 1])` for `t = 2:n`. Works identically for discrete
-finite-state chains, linear-Gaussian chains, and nonlinear transitions, and
-lowers symbolically to `MeasureTheory.Symbolic.Scan`.
-"""
-markov_chain(initial, transition, n::Integer) =
-    MarkovChainMeasure(_coerce_measure(initial), transition, n)
-
-MeasureBase.massof(mc::MarkovChainMeasure) = MeasureBase.massof(_eval_component_measure(mc.initial))
-MeasureBase.basemeasure(mc::MarkovChainMeasure) =
-    MeasureBase.basemeasure(_eval_component_measure(mc.initial))^mc.n
-
-function MeasureBase.insupportof(mc::MarkovChainMeasure, xs::AbstractVector)
-    length(xs) == mc.n || return false
-    MeasureBase.insupportof(_eval_component_measure(mc.initial), xs[1]) == true || return false
-    @inbounds for t in 2:mc.n
-        MeasureBase.insupportof(_eval_component_measure(_eval_kernel_step(mc.transition, xs[t - 1])), xs[t]) == true ||
-            return false
-    end
-    return true
-end
-MeasureBase.insupportof(::MarkovChainMeasure, _) = false
-
-function _eval_kernel_step(k, x)
-    if k isa Model
-        args = arguments(k)
-        length(args) == 1 && return k(NamedTuple{(args[1],)}((x,)))
-    end
-    return k(x)
-end
-
-function _mc_logd(mc::MarkovChainMeasure, xs::AbstractVector)
-    length(xs) == mc.n || return -Inf
-    ℓ = DensityInterface.logdensityof(_eval_component_measure(mc.initial), xs[1])
-    (isinf(ℓ) && signbit(ℓ)) && return ℓ
-    @inbounds for t in 2:mc.n
-        ℓ += DensityInterface.logdensityof(_eval_component_measure(_eval_kernel_step(mc.transition, xs[t - 1])), xs[t])
-        (isinf(ℓ) && signbit(ℓ)) && return ℓ
-    end
-    return ℓ
-end
-MeasureBase.logdensity_def(mc::MarkovChainMeasure, xs::AbstractVector) = _mc_logd(mc, xs)
-MeasureBase.logdensityof_impl(mc::MarkovChainMeasure, xs::AbstractVector) = _mc_logd(mc, xs)
-MeasureBase.logdensityof_impl(::MarkovChainMeasure, _) = -Inf
-
-function _draw_mc(rng::Random.AbstractRNG, mc::MarkovChainMeasure)
-    x1 = _sample_value(rng, mc.initial)
-    xs = Vector{typeof(x1)}(undef, mc.n)
-    xs[1] = x1
-    @inbounds for t in 2:mc.n
-        xs[t] = _sample_value(rng, _eval_kernel_step(mc.transition, xs[t - 1]))
-    end
-    return xs
-end
-
-@inline MeasureBase.rand_impl(ctx::MeasureBase.GenContext, mc::MarkovChainMeasure) =
-    _draw_mc(MeasureBase.get_rng(ctx), mc)
-Base.rand(rng::Random.AbstractRNG, ::Type, mc::MarkovChainMeasure) = _draw_mc(rng, mc)
-Base.rand(rng::Random.AbstractRNG, mc::MarkovChainMeasure) = _draw_mc(rng, mc)
-Base.rand(mc::MarkovChainMeasure) = _draw_mc(Random.default_rng(), mc)
-
-function MeasureBase.testvalue(::Type{T}, mc::MarkovChainMeasure) where {T}
-    v1 = MeasureBase.testvalue(T, _eval_component_measure(mc.initial))
-    out = Vector{typeof(v1)}(undef, mc.n)
-    out[1] = v1
-    for t in 2:mc.n
-        out[t] = MeasureBase.testvalue(T, _eval_component_measure(_eval_kernel_step(mc.transition, out[t - 1])))
-    end
-    return out
-end
-
-MeasureTheory.as(mc::MarkovChainMeasure) = TV.as(Array, MeasureTheory.as(_eval_component_measure(mc.initial)), mc.n)
-
-function MeasureTheory.SymbolicCodegen.tosym(mc::MarkovChainMeasure)
-    init_sym = MTS.tosym(_eval_component_measure(mc.initial))
-    mc.n == 1 && return MTS.Power(init_sym, 1)
-    tv = MTS.variable(:t)
-    xv = MTS.variable(:x_prev)
-    step_sym = try
-        res = _eval_kernel_step(mc.transition, xv)
-        res isa ModelClosure ? _collapse_multi_stage_return(return_measure_sym(res)) : MTS.tosym(res)
-    catch
-        MTS.SymCall(mc.transition, Any[xv])
-    end
-    return MTS.Scan(init_sym, MTS.Lambda((tv, xv), step_sym), 2:(mc.n))
-end
-
-struct AutoregressiveMeasure{K,P<:AbstractVector} <: AbstractMeasure
-    kernel::K
-    prefix::P
-    n::Int
-
-    function AutoregressiveMeasure(kernel::K, prefix::P, n::Integer) where {K,P<:AbstractVector}
-        n >= 0 || throw(ArgumentError("autoregressive length n must be >= 0, got $n"))
-        return new{K,P}(kernel, prefix, Int(n))
-    end
-end
-
-"""
-    autoregressive(kernel, prefix, n)
-
-Construct an autoregressive sequence measure generating `n` tokens `x₁, ..., x_n`
-where each `x_t ~ kernel(vcat(prefix, x_{1:t-1}))`, with exact `ForwardDiff`-compatible
-sequence `logdensityof` `∑_{t=1}^n log p(x_t | prefix, x_{<t})`.
-"""
-autoregressive(kernel, prefix::AbstractVector, n::Integer) =
-    AutoregressiveMeasure(kernel, prefix, n)
-
-MeasureBase.massof(::AutoregressiveMeasure) = 1.0
-function MeasureBase.basemeasure(ar::AutoregressiveMeasure)
-    d1 = _eval_component_measure(ar.kernel(ar.prefix))
-    return MeasureBase.basemeasure(d1)^ar.n
-end
-
-function MeasureBase.insupportof(ar::AutoregressiveMeasure, xs::AbstractVector)
-    length(xs) == ar.n || return false
-    CT = promote_type(eltype(ar.prefix), eltype(xs))
-    ctx = Vector{CT}(undef, length(ar.prefix))
-    copyto!(ctx, ar.prefix)
-    for x in xs
-        MeasureBase.insupportof(_eval_component_measure(ar.kernel(ctx)), x) == true || return false
-        push!(ctx, x)
-    end
-    return true
-end
-MeasureBase.insupportof(::AutoregressiveMeasure, _) = false
-
-function _ar_logd(ar::AutoregressiveMeasure, xs::AbstractVector)
-    length(xs) == ar.n || return -Inf
-    ar.n == 0 && return 0.0
-    CT = promote_type(eltype(ar.prefix), eltype(xs))
-    ctx = Vector{CT}(undef, length(ar.prefix))
-    copyto!(ctx, ar.prefix)
-    ℓ1 = DensityInterface.logdensityof(_eval_component_measure(ar.kernel(ctx)), xs[1])
-    (isinf(ℓ1) && signbit(ℓ1)) && return ℓ1
-    push!(ctx, xs[1])
-    ℓ = ℓ1
-    for t in 2:ar.n
-        x = xs[t]
-        ℓ += DensityInterface.logdensityof(_eval_component_measure(ar.kernel(ctx)), x)
-        (isinf(ℓ) && signbit(ℓ)) && return ℓ
-        push!(ctx, x)
-    end
-    return ℓ
-end
-MeasureBase.logdensity_def(ar::AutoregressiveMeasure, xs::AbstractVector) = _ar_logd(ar, xs)
-MeasureBase.logdensityof_impl(ar::AutoregressiveMeasure, xs::AbstractVector) = _ar_logd(ar, xs)
-MeasureBase.logdensityof_impl(::AutoregressiveMeasure, _) = -Inf
-
-function _draw_ar(rng::Random.AbstractRNG, ar::AutoregressiveMeasure)
-    ar.n == 0 && return similar(ar.prefix, 0)
-    x1 = _sample_value(rng, ar.kernel(collect(ar.prefix)))
-    CT = promote_type(eltype(ar.prefix), typeof(x1))
-    ctx = Vector{CT}(undef, length(ar.prefix) + 1)
-    copyto!(ctx, 1, ar.prefix, 1, length(ar.prefix))
-    ctx[end] = x1
-    out = Vector{typeof(x1)}(undef, ar.n)
-    out[1] = x1
-    for t in 2:ar.n
-        xt = _sample_value(rng, ar.kernel(ctx))
-        out[t] = xt
-        push!(ctx, xt)
-    end
-    return out
-end
-
-@inline MeasureBase.rand_impl(ctx::MeasureBase.GenContext, ar::AutoregressiveMeasure) =
-    _draw_ar(MeasureBase.get_rng(ctx), ar)
-Base.rand(rng::Random.AbstractRNG, ::Type, ar::AutoregressiveMeasure) = _draw_ar(rng, ar)
-Base.rand(rng::Random.AbstractRNG, ar::AutoregressiveMeasure) = _draw_ar(rng, ar)
-Base.rand(ar::AutoregressiveMeasure) = _draw_ar(Random.default_rng(), ar)
-
-"""
-    interpolate_kernels(k1, k2, λ)
-
-Construct a convexly interpolated stochastic kernel
-`context -> mixture([w, 1 - w], [k1(context), k2(context)])`, where `λ` may be
-either a constant weight `0 <= λ <= 1` or a context-dependent function
-`λ(context) -> weight`.
-"""
-function interpolate_kernels(k1, k2, λ::Real)
-    0 <= λ <= 1 || throw(ArgumentError("interpolation weight λ must be in [0, 1], got $λ"))
-    w = [λ, one(λ) - λ]
-    return ctx -> CircuitMixture(w, [k1(ctx), k2(ctx)])
-end
-
-function interpolate_kernels(k1, k2, λ_fn::Function)
-    return ctx -> begin
-        w = λ_fn(ctx)
-        0 <= w <= 1 || throw(ArgumentError("context weight λ(ctx) must be in [0, 1], got $w"))
-        CircuitMixture([w, one(w) - w], [k1(ctx), k2(ctx)])
-    end
-end
-
-###############################################################################
-# 7. Projective infinite stochastic collections (`InfiniteIID`, `InfiniteGaussianProcess`)
-
-mutable struct MemoizedSequence{S,RNG<:Random.AbstractRNG}
-    const source::S
-    const rng::RNG
-    const cache::Dict{Int,Any}
-end
-
-"""
-    InfiniteIID(base)
-
-Projective measure `base^(⊗ ℕ)` over infinite sequences with i.i.d. marginals `base`
-(well-defined by Kolmogorov's extension theorem via its finite-dimensional projections
-[`project_finite`](@ref)). Sampling draws a lazy memoized sequence that materializes
-only the finite set of queried coordinates.
-"""
-struct InfiniteIID{M<:AbstractMeasure} <: AbstractMeasure
-    base::M
-end
-
-function Base.getindex(seq::MemoizedSequence{<:InfiniteIID}, i::Integer)
-    idx = Int(i)
-    return get!(seq.cache, idx) do
-        _sample_value(seq.rng, seq.source.base)
-    end
-end
-
-MeasureBase.massof(inf::InfiniteIID) =
-    MeasureBase.massof(_eval_component_measure(inf.base)) == 1 ? 1.0 : MeasureBase.UnknownMass()
-
-@inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, inf::InfiniteIID)
-    sub_rng = Random.Xoshiro(rand(MeasureBase.get_rng(ctx), UInt64))
-    return MemoizedSequence(inf, sub_rng, Dict{Int,Any}())
-end
-
-Base.rand(rng::Random.AbstractRNG, ::Type, inf::InfiniteIID) =
-    MemoizedSequence(inf, Random.Xoshiro(rand(rng, UInt64)), Dict{Int,Any}())
-Base.rand(rng::Random.AbstractRNG, inf::InfiniteIID) =
-    MemoizedSequence(inf, Random.Xoshiro(rand(rng, UInt64)), Dict{Int,Any}())
-Base.rand(inf::InfiniteIID) = rand(Random.default_rng(), inf)
-
-"""
-    InfiniteGaussianProcess(mean_fn, kernel_fn; nugget = 1e-10)
-
-Projective Gaussian process over index domain `ℤ` (or `ℝ`), specified by its
-consistent finite-dimensional `MvNormal` marginals at any queried index vector.
-Sampling returns a persistent memoized callable / indexable realization that
-updates an incremental Cholesky factor in `O(k²)` per newly queried coordinate.
-"""
-struct InfiniteGaussianProcess{MF,KF} <: AbstractMeasure
-    mean_fn::MF
-    kernel_fn::KF
-    nugget::Float64
-
-    function InfiniteGaussianProcess(mean_fn::MF, kernel_fn::KF; nugget::Real = 1e-10) where {MF,KF}
-        nugget >= 0 || throw(ArgumentError("nugget must be >= 0, got $nugget"))
-        return new{MF,KF}(mean_fn, kernel_fn, Float64(nugget))
-    end
-end
-
-mutable struct MemoizedGPRealization{GP<:InfiniteGaussianProcess,RNG<:Random.AbstractRNG} <: Function
-    const gp::GP
-    const rng::RNG
-    const xs::Vector{Float64}
-    const fs::Vector{Float64}
-    const means::Vector{Float64}
-    L::Matrix{Float64}
-    const z_std::Vector{Float64}
-end
-
-function _new_gp_realization(gp::InfiniteGaussianProcess, rng::Random.AbstractRNG)
-    return MemoizedGPRealization(gp, rng, Float64[], Float64[], Float64[], zeros(Float64, 0, 0), Float64[])
-end
-
-function _eval_gp_at!(r::MemoizedGPRealization, x_raw::Real)::Float64
-    x = Float64(x_raw)
-    for (k, xk) in enumerate(r.xs)
-        xk == x && return r.fs[k]
-    end
-    m_x = Float64(r.gp.mean_fn(x))
-    k_xx = Float64(r.gp.kernel_fn(x, x)) + r.gp.nugget
-    n = length(r.xs)
-    if n == 0
-        s = sqrt(max(0.0, k_xx))
-        z1 = randn(r.rng)
-        val = m_x + s * z1
-        push!(r.xs, x)
-        push!(r.fs, val)
-        push!(r.means, m_x)
-        push!(r.z_std, z1)
-        r.L = fill(max(s, 1e-15), 1, 1)
-        return val
-    end
-    # Forward-substitute `L * w = k_nx` in O(n²)
-    w = Vector{Float64}(undef, n)
-    @inbounds for i in 1:n
-        acc = Float64(r.gp.kernel_fn(r.xs[i], x))
-        for j in 1:(i - 1)
-            acc -= r.L[i, j] * w[j]
-        end
-        w[i] = acc / r.L[i, i]
-    end
-    cond_mean = m_x + LinearAlgebra.dot(w, r.z_std)
-    rem_var = max(0.0, k_xx - LinearAlgebra.dot(w, w))
-    s_new = sqrt(rem_var)
-    z_new = randn(r.rng)
-    val = cond_mean + s_new * z_new
-
-    L_new = zeros(Float64, n + 1, n + 1)
-    L_new[1:n, 1:n] .= r.L
-    L_new[n + 1, 1:n] .= w
-    L_new[n + 1, n + 1] = max(s_new, 1e-15)
-    r.L = L_new
-    push!(r.xs, x)
-    push!(r.fs, val)
-    push!(r.means, m_x)
-    push!(r.z_std, z_new)
-    return val
-end
-
-(r::MemoizedGPRealization)(x::Real) = _eval_gp_at!(r, x)
-Base.getindex(r::MemoizedGPRealization, i::Real) = _eval_gp_at!(r, i)
-
-MeasureBase.massof(::InfiniteGaussianProcess) = 1.0
-
-@inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, gp::InfiniteGaussianProcess)
-    sub_rng = Random.Xoshiro(rand(MeasureBase.get_rng(ctx), UInt64))
-    return _new_gp_realization(gp, sub_rng)
-end
-
-Base.rand(rng::Random.AbstractRNG, ::Type, gp::InfiniteGaussianProcess) =
-    _new_gp_realization(gp, Random.Xoshiro(rand(rng, UInt64)))
-Base.rand(rng::Random.AbstractRNG, gp::InfiniteGaussianProcess) =
-    _new_gp_realization(gp, Random.Xoshiro(rand(rng, UInt64)))
-Base.rand(gp::InfiniteGaussianProcess) = rand(Random.default_rng(), gp)
-
-"""
-    project_finite(inf::InfiniteIID, indices::AbstractVector{<:Integer})
-    project_finite(gp::InfiniteGaussianProcess, indices::AbstractVector{<:Real})
-
-Symbolically project an infinite stochastic collection onto the finite set of
-distinct coordinates demanded by `indices`, returning `(; distinct_indices, measure, slot_map)`
-where `length(distinct_indices) <= length(indices)` and `slot_map[t]` gives the
-active parameter slot for `indices[t]`.
-"""
-function project_finite(inf::InfiniteIID, indices::AbstractVector{<:Integer})
-    distinct = Int[]
-    pos_of = Dict{Int,Int}()
-    slot_map = Vector{Int}(undef, length(indices))
-    for (t, raw_i) in enumerate(indices)
-        idx = Int(raw_i)
-        slot = get!(pos_of, idx) do
-            push!(distinct, idx)
-            length(distinct)
-        end
-        slot_map[t] = slot
-    end
-    finite_m = MeasureBase.powermeasure(_eval_component_measure(inf.base), length(distinct))
-    return (; distinct_indices = distinct, measure = finite_m, slot_map)
-end
-
-function project_finite(gp::InfiniteGaussianProcess, indices::AbstractVector{<:Real})
-    distinct = Float64[]
-    pos_of = Dict{Float64,Int}()
-    slot_map = Vector{Int}(undef, length(indices))
-    for (t, raw_x) in enumerate(indices)
-        x = Float64(raw_x)
-        slot = get!(pos_of, x) do
-            push!(distinct, x)
-            length(distinct)
-        end
-        slot_map[t] = slot
-    end
-    k = length(distinct)
-    μ = Float64[Float64(gp.mean_fn(x)) for x in distinct]
-    Σ = Matrix{Float64}(undef, k, k)
-    for i in 1:k
-        Σ[i, i] = Float64(gp.kernel_fn(distinct[i], distinct[i])) + gp.nugget
-        for j in 1:(i - 1)
-            v = Float64(gp.kernel_fn(distinct[i], distinct[j]))
-            Σ[i, j] = v
-            Σ[j, i] = v
-        end
-    end
-    return (; distinct_indices = distinct, measure = MeasureTheory.MvNormal(μ = μ, Σ = LinearAlgebra.cholesky(LinearAlgebra.Symmetric(Σ))), slot_map)
-end
 
 # Internal helper retained for convenience; finite `@model` projection uses `project_finite` directly
 function project_conjugate_bernoulli(
@@ -1084,7 +660,4 @@ export observe, errors_in_variables, parameterize
 export add_functions, multiply_functions, compose_functions
 export shift_functions, scale_functions, differentiate_functions
 export exchangeable
-export Categorical
-export mixture, independent, simplify_circuit
-export markov_chain, autoregressive, interpolate_kernels
-export InfiniteIID, InfiniteGaussianProcess, project_finite
+export independent, simplify_circuit

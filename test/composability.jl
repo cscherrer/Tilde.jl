@@ -100,6 +100,90 @@ end
         @test isapprox(log_evidence(post), logdensityof(Normal(0.0, sqrt(1.05)), y_val); rtol = 1e-12)
     end
 
+    @testset "MeasureTheory's combinators accept models" begin
+        # `m(μ)` returns y ~ Normal(μ, √2)
+        m = @model μ begin
+            z ~ Normal(μ, 1.0)
+            y ~ Normal(z, 1.0)
+            return y
+        end
+        m0 = @model begin
+            z ~ Normal(0.3, 1.0)
+            y ~ Normal(z, 1.0)
+            return y
+        end
+        d = Normal(0.3, sqrt(2.0))
+        o = Normal(2.0, 1.0)
+        ld(μ) = logdensityof(μ, 0.7)
+        for c in (m(0.3), m0)
+            @test ld(contaminate(c, o, 0.6)) ≈ ld(contaminate(d, o, 0.6))
+            @test ld(contaminate(o, c, 0.6)) ≈ ld(contaminate(o, d, 0.6))
+            @test ld(contaminate(c, c, 0.6)) ≈ ld(d)
+            @test ld(o |> contaminate(c, 0.6)) ≈ ld(contaminate(o, d, 0.6))
+            @test ld(zero_inflate(c, 0.2)) ≈ ld(zero_inflate(d, 0.2))
+            @test ld(missing_at_random(c, 0.2)) ≈ ld(missing_at_random(d, 0.2))
+            @test ld(censor(c, -1.0, 1.0)) ≈ ld(censor(d, -1.0, 1.0))
+            @test ld(truncated(c, -1.0, 1.0)) ≈ ld(truncated(d, -1.0, 1.0))
+            @test ld(mixture([0.4, 0.6], [c, c])) ≈ ld(d)
+            @test logdensityof(markov_chain(c, x -> Normal(x, 1.0), 2), [0.2, 0.5]) ≈
+                  logdensityof(d, 0.2) + logdensityof(Normal(0.2, 1.0), 0.5)
+        end
+        # A model as the transition: x[t] ~ Normal(x[t-1], √2)
+        steps = markov_chain(Normal(), m, 3)
+        @test logdensityof(steps, [0.2, 0.5, 0.1]) ≈
+              logdensityof(Normal(), 0.2) + logdensityof(Normal(0.2, sqrt(2.0)), 0.5) + logdensityof(Normal(0.5, sqrt(2.0)), 0.1)
+        @test rand(Xoshiro(1), steps) isa Vector{Float64}
+        # ... which keeps its closed form
+        ssm = @model (step, n) begin
+            x ~ markov_chain(Normal(), step, n)
+            y ~ For(t -> Normal(x[t], 0.4), 1:n)
+            return (; x, y)
+        end
+        ys = [0.2, 0.5, 0.1]
+        @test log_evidence(ssm(m, 3) | (; y = ys)) ≈ log_evidence(ssm(x -> Normal(x, sqrt(2.0)), 3) | (; y = ys))
+    end
+
+    @testset "Functions that branch on a latent value" begin
+        pri = Categorical([0.25, 0.75])
+        k = i -> i == 1 ? Normal(-1.0, 0.5) : Normal(2.0, 0.5)
+        y = -0.8
+        m = @model (pri, k) begin
+            i ~ pri
+            y ~ k(i)
+            return y
+        end
+        # Tilde can't sum out `i` here yet. It must say so, and not use one branch for every `i`.
+        @test_throws ArgumentError logdensityof(return_measure(m(pri, k)), y)
+        @test_throws ArgumentError logdensityof(push_kernel(pri, k), y)
+        @test log_evidence(m(pri, k) | (; y)) isa MeasureBase.AbstractUnknownMass
+        @test logdensityof(m(pri, k), (i = 1, y = y)) ≈ log(0.25) + logdensityof(k(1), y)
+
+        # The same function as the transition of a chain
+        P = [0.8 0.2; 0.3 0.7]
+        tr = i -> i == 1 ? Categorical([0.8, 0.2]) : Categorical([0.3, 0.7])
+        hmm = @model (tr, n) begin
+            x ~ markov_chain(Categorical([0.5, 0.5]), tr, n)
+            y ~ For(t -> Normal(x[t], 0.4), 1:n)
+            return (; x, y)
+        end
+        ys = [0.9, 2.1, 1.8]
+        mass = sum(
+            0.5 * P[a, b] * P[b, c] * exp(sum(logdensityof(Normal(s, 0.4), v) for (s, v) in zip((a, b, c), ys)))
+            for a in 1:2, b in 1:2, c in 1:2
+        )
+        @test log_evidence(hmm(tr, 3) | (; y = ys)) ≈ log(mass)
+    end
+
+    @testset "round_to and quantize compose with censor" begin
+        # The atoms of each composition carry all of the mass
+        r = censor(round_to(Normal(0.2, 1.0), 0.5), -1.0, 1.0)
+        @test sum(exp(logdensityof(r, x)) for x in -1.0:0.5:1.0) ≈ 1
+        q = censor(quantize(Normal(0.2, 1.0), [-2.0, 0.0, 2.0]), -1.0, 1.5)
+        @test sum(exp(logdensityof(q, x)) for x in (-1.0, 1.0, 1.5)) ≈ 1
+        rc = round_to(censor(Normal(0.2, 1.0), -1.0, 1.0), 0.5)
+        @test sum(exp(logdensityof(rc, x)) for x in -1.0:0.5:1.0) ≈ 1
+    end
+
     @testset "2. Distribution decorators, non-commutativity, censor vs truncated" begin
         c_norm = return_measure(contaminate(Normal(0.0, 1.0), Normal(0.0, 10.0), 0.05))
         @test logdensityof(c_norm, 0.5) ≈
@@ -124,14 +208,14 @@ end
             round_to(0.1) |>
             censor(0.0, 100.0) |>
             missing_at_random(0.08)
-        draws = rand(Xoshiro(42), sensor, 1000)
+        draws = rand(Xoshiro(42), sensor^1000)
         @test any(ismissing, draws)
         nonmiss = Float64[v for v in draws if !ismissing(v)]
         @test all(v -> 0.0 <= v <= 100.0, nonmiss)
         @test any(v -> v == 0.0 || v == 100.0, nonmiss)
 
         mar_n = missing_at_random(Normal(0.0, 1.0), 0.15)
-        @test massof(mar_n) ≈ 1.0
+        @test massof(mar_n) == 1.0
         @test logdensityof(mar_n, missing) ≈ log(0.15)
         @test logdensityof(mar_n, 0.4) ≈ log(0.85) + logdensityof(Normal(0.0, 1.0), 0.4)
 
@@ -148,7 +232,7 @@ end
         @test logdensityof(tr_n, 2.0) == -Inf
         @test logdensityof(tr_n, 0.0) > logdensityof(Normal(0.0, 1.0), 0.0)
         cs_n = censor(Normal(0.0, 1.0), -1.0, 1.0)
-        @test any(x -> abs(x) == 1.0, rand(Xoshiro(5), cs_n, 200))
+        @test any(x -> abs(x) == 1.0, rand(Xoshiro(5), cs_n^200))
         @test !any(x -> abs(x) == 1.0, rand(Xoshiro(5), tr_n^200))
     end
 
@@ -524,7 +608,7 @@ end
         @test MeasureBase.basemeasure(mix_cont) == MeasureBase.rootmeasure(Normal())
         @test MeasureBase.logdensity_def(mix_cont, 0.3) + logdensityof(MeasureBase.basemeasure(mix_cont), 0.3) ≈
               logdensityof(mix_cont, 0.3)
-        @test MeasureTheory.as(mix_cont) == MeasureTheory.asℝ
+        @test MeasureTheory.as(mix_cont) == Tilde.asℝ
         prod_ci = independent(Normal(), Exponential())
         @test MeasureBase.basemeasure(prod_ci) isa MeasureBase.ProductMeasure
 

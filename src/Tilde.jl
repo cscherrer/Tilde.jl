@@ -5,6 +5,9 @@ using Random
 using Reexport: @reexport
 
 @reexport using MeasureTheory
+using MeasureTheory: insert, delete # Accessors exports these names too
+import MeasureTheory:
+    Categorical, contaminate, zero_inflate, censor, truncated, missing_at_random, mixture, markov_chain, normalize_and_mass
 using MeasureBase: productmeasure
 using LinearAlgebra: normalize
 export normalize
@@ -31,7 +34,8 @@ import RuntimeGeneratedFunctions
 
 using Static
 
-using TransformVariables: asℝ, as𝕀, asℝ₊
+using TransformVariables: asℝ, as𝕀, asℝ₊, transform
+export transform
 import TransformVariables as TV
 
 # using SimplePosets: SimplePoset
@@ -101,7 +105,6 @@ include("ir/level1.jl")
 include("core/models/closure.jl")
 include("maybeobserved.jl")
 include("core/models/posterior.jl")
-include("distributions/iid.jl")
 
 include("primitives/rand.jl")
 include("primitives/logdensity.jl")

@@ -103,7 +103,7 @@ sensor =
     censor(0.0, 100.0) |>
     missing_at_random(0.05)
 
-draws = rand(Xoshiro(7), sensor, 2_000)
+draws = rand(Xoshiro(7), sensor^2_000)
 non_missing = Float64[x for x in draws if !ismissing(x)];
 
 (

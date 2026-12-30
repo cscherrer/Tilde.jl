@@ -71,6 +71,10 @@ function _has_atom_at(m::MappedMeasure, x)
     atoms === nothing && return false
     return any(a -> isequal(a[1], x) && a[2] > 0.0, atoms)
 end
+_has_atom_at(w::MeasureBase.WeightedMeasure, x) = isfinite(w.logweight) && _has_atom_at(w.base, x)
+_has_atom_at(s::MeasureBase.SuperpositionMeasure, x) = any(c -> _has_atom_at(c, x), s.components)
+_has_atom_at(c::CensoredMeasure, x) = x == c.lo || x == c.hi || _has_atom_at(c.parent, x)
+_has_atom_at(m::MissingAtRandom, x) = ismissing(x) || _has_atom_at(m.base, x)
 function _has_atom_at(μ::AbstractMeasure, x)
     return _is_counting_rooted(MeasureBase.basemeasure(μ)) && (MeasureBase.insupportof(μ, x) == true)
 end
@@ -123,8 +127,8 @@ function _finite_discrete_support(μ::AbstractMeasure)
         return 0:n
     elseif μ isa MeasureBase.Dirac
         return (μ.x,)
-    elseif isdefined(Tilde, :CategoricalMeasure) && μ isa CategoricalMeasure
-        return 1:length(μ.probs)
+    elseif μ isa MeasureTheory.Categorical
+        return 1:length(first(MeasureBase.paramsof(μ)))
     end
     return nothing
 end

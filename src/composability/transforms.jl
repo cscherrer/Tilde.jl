@@ -394,7 +394,7 @@ struct _ProbedCategorical end
 
 function _sym_likelihood_kernel(likelihood, x_var::MTS.Variable)
     res = try
-        likelihood(x_var)
+        MTS.trace_call(likelihood, x_var)
     catch
         nothing
     end
@@ -602,11 +602,7 @@ function bayesian_update(
 end
 
 bayesian_update(likelihood; normalize::Bool = true, theories = MTS.DEFAULT_THEORY_NAMES) =
-    _BayesianUpdater{typeof(likelihood),normalize,typeof(theories)}(likelihood, theories)
-
-function normalize_and_mass(μ::AbstractMeasure)
-    return (LinearAlgebra.normalize(μ), MeasureBase.massof(μ))
-end
+    _BayesianUpdater{Core.Typeof(likelihood),normalize,typeof(theories)}(likelihood, theories)
 
 ###############################################################################
 # 4. Bayesian channel inversion & forward kernel chaining
@@ -630,6 +626,7 @@ analytically when `MeasureTheory.Symbolic` discovers a closed form, and returnin
 a symbolic `SymTerm` when `source` contains free symbolic variables).
 """
 function push_kernel(source, channel)
+    MTS.is_tracing() && return MTS.untraced(() -> push_kernel(source, channel))
     src_sym = if source isa MTS.SymTerm
         source
     elseif source isa ModelClosure
@@ -638,7 +635,11 @@ function push_kernel(source, channel)
         MTS.tosym(_coerce_measure(source))
     end
     xv = MTS.variable(:x)
-    ky_raw = _eval_kernel(channel, xv)
+    ky_raw = try
+        MTS.trace_call(_eval_kernel, channel, xv)
+    catch # a channel that can't be traced, such as one that branches on `x`, stays opaque
+        MTS.SymCall(channel, Any[xv])
+    end
     ky_sym = ky_raw isa ModelClosure ? _collapse_multi_stage_return(return_measure_sym(ky_raw)) : MTS.tosym(ky_raw)
     tr_v = MTS.variable(:tr)
     j_sym = MTS.Joint(
@@ -674,7 +675,7 @@ measure `source`. Satisfies the reverse chaining identity
 """
 function invert(channel, source)
     src_m = source isa ModelClosure ? return_measure(source) : _coerce_measure(source)
-    return y -> begin
+    return y -> MTS.untraced() do
         mc = observe(prior = src_m, sensor = x -> _eval_kernel(channel, x))
         if y isa MTS.SymTerm
             dis = MTS.simplify(MTS.Disintegrate(trace_measure_sym(mc), :y))
@@ -693,85 +694,6 @@ end
 
 ###############################################################################
 # 5. Submodel marginalization & Rao–Blackwellized collapse (`CompoundNormal`, `collapse`)
-
-"""
-    CompoundNormal(μ, τ, σ, n)
-
-Exact marginal distribution of a Normal random-effects group
-`θ ~ Normal(μ, τ); y ~ Normal(θ, σ)^n` after integrating out `θ`:
-
-    Y ~ N(μ 1_n, σ² I_n + τ² 1_n 1_nᵀ).
-
-Evaluates `logdensityof` and `rand` in `O(n)` time and `O(1)` auxiliary memory
-via the matrix determinant lemma and Sherman–Morrison–Woodbury identity without
-materializing or factoring an `n × n` covariance matrix.
-"""
-struct CompoundNormal{Tμ<:Real,Tτ<:Real,Tσ<:Real} <: AbstractMeasure
-    μ::Tμ
-    τ::Tτ
-    σ::Tσ
-    n::Int
-end
-
-MeasureBase.massof(d::CompoundNormal) = (d.τ > 0 && d.σ > 0 && d.n >= 0) ? 1.0 : 0.0
-MeasureBase.basemeasure(d::CompoundNormal) = MeasureBase.Lebesgue(MeasureBase.ℝ)^d.n
-
-function MeasureBase.insupportof(d::CompoundNormal, y::AbstractVector{<:Real})
-    return length(y) == d.n && d.τ > 0 && d.σ > 0 && all(isfinite, y)
-end
-MeasureBase.insupportof(::CompoundNormal, _) = false
-
-function _compound_normal_logd(d::CompoundNormal, y::AbstractVector)
-    n = d.n
-    T = promote_type(typeof(float(d.μ)), typeof(float(d.τ)), typeof(float(d.σ)), float(eltype(y)))
-    length(y) == n || return T(-Inf)
-    (d.τ > 0 && d.σ > 0) || return T(-Inf)
-    n == 0 && return zero(T)
-
-    μ = d.μ
-    σ2 = d.σ * d.σ
-    τ2 = d.τ * d.τ
-
-    s1 = zero(T)
-    s2 = zero(T)
-    @inbounds for i in 1:n
-        δ = y[i] - μ
-        s1 += δ
-        s2 += δ * δ
-    end
-    denom = σ2 + n * τ2
-    logdet_Σ = (n - 1) * log(σ2) + log(denom)
-    quad = s2 / σ2 - (τ2 * (s1 * s1)) / (σ2 * denom)
-    return -T(0.5) * (n * T(log(2π)) + logdet_Σ + quad)
-end
-
-MeasureBase.logdensity_def(d::CompoundNormal, y::AbstractVector) = _compound_normal_logd(d, y)
-MeasureBase.logdensityof_impl(d::CompoundNormal, y::AbstractVector) = _compound_normal_logd(d, y)
-MeasureBase.logdensityof_impl(::CompoundNormal, _) = -Inf
-
-function _draw_compound_normal(rng::Random.AbstractRNG, d::CompoundNormal)
-    θ = Float64(d.μ) + Float64(d.τ) * randn(rng)
-    s = Float64(d.σ)
-    return Float64[θ + s * randn(rng) for _ in 1:d.n]
-end
-
-@inline MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::CompoundNormal) =
-    _draw_compound_normal(MeasureBase.get_rng(ctx), d)
-Base.rand(rng::Random.AbstractRNG, ::Type, d::CompoundNormal) = _draw_compound_normal(rng, d)
-Base.rand(rng::Random.AbstractRNG, d::CompoundNormal) = _draw_compound_normal(rng, d)
-Base.rand(d::CompoundNormal) = _draw_compound_normal(Random.default_rng(), d)
-MeasureBase.testvalue(::Type{T}, d::CompoundNormal) where {T} = zeros(T <: Real ? T : Float64, d.n)
-MeasureTheory.as(d::CompoundNormal) = TV.as(Array, asℝ, d.n)
-MeasureTheory.SymbolicCodegen.tosym(d::CompoundNormal) =
-    MTS.Dist(CompoundNormal, MTS.KwArg[], Any[d.μ, d.τ, d.σ, d.n])
-
-function Base.show(io::IO, d::CompoundNormal)
-    print(io, "CompoundNormal(μ = ", d.μ, ", τ = ", d.τ, ", σ = ", d.σ, ", n = ", d.n, ")")
-end
-
-function Base.:(==)(a::CompoundNormal, b::CompoundNormal)
-    return a.μ == b.μ && a.τ == b.τ && a.σ == b.σ && a.n == b.n
-end
 
 function _match_replicated_normal_group(m::Model, site::Symbol)
     sem = model_semantics(m)
@@ -1570,5 +1492,5 @@ end
 export predictive, prior, compose_models, intervene
 export bayesian_update
 export push_kernel, chain_kernels, compose_kernels, invert
-export CompoundNormal, collapse
+export collapse
 export explain_logdensity
