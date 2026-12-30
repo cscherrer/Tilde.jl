@@ -36,7 +36,7 @@ z_obs = standardize_temp(temps_F);
 # gap down to the $31^\circ\text{F}$ launch-morning forecast:
 
 let #hide
-    fig = Figure(size = (740, 290), figure_padding = 14) #hide
+    fig = Figure(size = (740, 330), figure_padding = 14) #hide
     ax = Axis( #hide
         fig[1, 1]; #hide
         title = "Step 1: Observed Pre-1986 Flights & the 31°F Extrapolation Gap", #hide
@@ -50,7 +50,8 @@ let #hide
     vlines!(ax, [31.0]; color = :crimson, linestyle = :dash, linewidth = 2.4, label = "31°F launch morning (unobserved)") #hide
     scatter!(ax, temps_F[.!distress], zeros(count(!, distress)); color = :steelblue, markersize = 10, label = "No distress (16 flights)") #hide
     scatter!(ax, temps_F[distress], ones(count(identity, distress)); color = :darkorange, marker = :utriangle, markersize = 12, label = "Thermal distress (7 flights)") #hide
-    axislegend(ax; position = :rc, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9), colgap = 12) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -80,7 +81,7 @@ let #hide
     zg = standardize_temp(tg) #hide
     prior_totals = vec(sum(prior_sim.y; dims = 1)) #hide
     counts_by_k = [count(==(k), prior_totals) / length(prior_totals) for k in 0:23] #hide
-    fig = Figure(size = (880, 320), figure_padding = 15) #hide
+    fig = Figure(size = (880, 365), figure_padding = 15) #hide
     ax1 = Axis( #hide
         fig[1, 1]; #hide
         title = "Step 2a: Prior Dose–Response Curves (50 Draws)", #hide
@@ -89,8 +90,9 @@ let #hide
         ylabel = "Prior P(distress)", #hide
     ) #hide
     for k in 1:50 #hide
-        lines!(ax1, tg, [logistic_prob(prior_sim.α[k] + prior_sim.β[k] * z) for z in zg]; color = (:steelblue, 0.25), linewidth = 1.3) #hide
+        lines!(ax1, tg, [logistic_prob(prior_sim.α[k] + prior_sim.β[k] * z) for z in zg]; color = (:steelblue, 0.25), linewidth = 1.3, label = k == 1 ? "Prior logistic(α + β z)" : nothing) #hide
     end #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9)) #hide
     ax2 = Axis( #hide
         fig[1, 2]; #hide
         title = "Step 2b: Prior Predictive Total Failures (Out of 23)", #hide
@@ -100,7 +102,8 @@ let #hide
     ) #hide
     barplot!(ax2, collect(0:23), counts_by_k; color = (:steelblue, 0.70), label = "Prior y_sim totals") #hide
     vlines!(ax2, [count(identity, distress)]; color = :crimson, linestyle = :dash, linewidth = 2.4, label = "Observed = 7") #hide
-    axislegend(ax2; position = :rt, labelsize = 9.5) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9), colgap = 12) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -122,7 +125,7 @@ draws_logit = sample(Xoshiro(2), post_logit, 2_000);
 let #hide
     αs = [d.α for d in draws_logit] #hide
     βs = [d.β for d in draws_logit] #hide
-    fig = Figure(size = (880, 320), figure_padding = 15) #hide
+    fig = Figure(size = (880, 375), figure_padding = 15) #hide
     ax1 = Axis( #hide
         fig[1, 1]; #hide
         title = "Step 3a: Joint Posterior Draws of (α, β)", #hide
@@ -130,9 +133,9 @@ let #hide
         xlabel = "Intercept α (log-odds at 70°F)", #hide
         ylabel = "Slope β (per +7°F)", #hide
     ) #hide
-    hlines!(ax1, [0.0]; color = :black, linestyle = :dash, linewidth = 1.8, label = "β = 0 (no temperature effect)") #hide
+    hlines!(ax1, [0.0]; color = :black, linestyle = :dash, linewidth = 1.8, label = "β = 0 (no temp effect)") #hide
     scatter!(ax1, αs, βs; color = (:steelblue, 0.30), markersize = 6, label = "Posterior draws") #hide
-    axislegend(ax1; position = :rt, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9), colgap = 12) #hide
     ax2 = Axis( #hide
         fig[1, 2]; #hide
         title = "Step 3b: Marginal Posterior of Temperature Slope β", #hide
@@ -141,8 +144,9 @@ let #hide
         ylabel = "Posterior draws", #hide
     ) #hide
     hist!(ax2, βs; bins = 30, color = (:steelblue, 0.72), label = "P(β < 0 | y) > 0.99") #hide
-    vlines!(ax2, [0.0]; color = :crimson, linestyle = :dash, linewidth = 2.2) #hide
-    axislegend(ax2; position = :lt, labelsize = 9.5) #hide
+    vlines!(ax2, [0.0]; color = :crimson, linestyle = :dash, linewidth = 2.2, label = "β = 0") #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9), colgap = 12) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -181,7 +185,7 @@ let #hide
     rep_lo  = [quantile([mean(r[m]) for r in reps], 0.05) for m in masks] #hide
     rep_med = [quantile([mean(r[m]) for r in reps], 0.50) for m in masks] #hide
     rep_hi  = [quantile([mean(r[m]) for r in reps], 0.95) for m in masks] #hide
-    fig = Figure(size = (880, 340), figure_padding = 15) #hide
+    fig = Figure(size = (880, 410), figure_padding = 15) #hide
     ax1 = Axis( #hide
         fig[1, 1]; #hide
         title = "Step 4a: Posterior Dose–Response & 31°F Launch Risk", #hide
@@ -193,9 +197,9 @@ let #hide
     band!(ax1, tg, q05, q95; color = (:steelblue, 0.20), label = "90% credible band") #hide
     band!(ax1, tg, q25, q75; color = (:steelblue, 0.36), label = "50% credible band") #hide
     lines!(ax1, tg, q50; color = :steelblue, linewidth = 2.6, label = "Posterior median") #hide
-    vlines!(ax1, [31.0]; color = :crimson, linestyle = :dash, linewidth = 2.2, label = "31°F forecast (median > 0.99)") #hide
+    vlines!(ax1, [31.0]; color = :crimson, linestyle = :dash, linewidth = 2.2, label = "31°F forecast (>0.99)") #hide
     scatter!(ax1, temps_F, Float64.(distress); color = :black, markersize = 8, label = "Observed flights") #hide
-    axislegend(ax1; position = :lb, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, nbanks = 3, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
     ax2 = Axis( #hide
         fig[1, 2]; #hide
         title = "Step 4b: Regime PPC (y_rep 90% PI vs Observed Rate)", #hide
@@ -208,6 +212,7 @@ let #hide
     rangebars!(ax2, 1:3, rep_lo, rep_hi; color = :steelblue, whiskerwidth = 10, linewidth = 2.6) #hide
     scatter!(ax2, 1:3, rep_med; color = :steelblue, markersize = 10, label = "y_rep median & 90% PI") #hide
     scatter!(ax2, 1:3, obs_rates; color = :crimson, marker = :diamond, markersize = 12, label = "Observed failure rate") #hide
-    axislegend(ax2; position = :rt, labelsize = 9.5) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide

@@ -72,21 +72,22 @@ end;
 # the independent `IndexedProduct` loop vs the autoregressive `Scan` loop:
 
 let #hide
-    fig = Figure(size = (880, 320), figure_padding = 15) #hide
+    fig = Figure(size = (880, 380), figure_padding = 15) #hide
     y1g = collect(range(-3.0, 5.0; length = 90)) #hide
     y3g = collect(range(-2.0, 6.0; length = 90)) #hide
     z13 = [exp(logdensityof(proj_13, (u, v))) for u in y1g, v in y3g] #hide
     ax1 = Axis(fig[1, 1]; title = "Finite Projection marginal(..., :y; indices = (1, 3))", titlesize = 12.5, xlabel = "Coordinate y₁ (μ₁ = 1.0)", ylabel = "Coordinate y₃ (μ₃ = 2.0)") #hide
     contourf!(ax1, y1g, y3g, z13; levels = 12, colormap = :Blues) #hide
     scatter!(ax1, [1.0], [2.0]; color = :crimson, marker = :xcross, markersize = 12, label = "Exact mean (1.0, 2.0)") #hide
-    axislegend(ax1; position = :lt, labelsize = 9.0) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9)) #hide
     ax2 = Axis(fig[1, 2]; title = "IndexedProduct (Independent) vs Scan (Markov AR(1))", titlesize = 12.5, xlabel = "Index i", ylabel = "y[i]") #hide
     ts = collect(1:28) #hide
     for k in 1:3 #hide
         lines!(ax2, ts, predict(Xoshiro(10 + k), m_iid_loop(0.0, 0.55, 28)); color = (:gray50, 0.55), linestyle = :dash, linewidth = 1.5, label = k == 1 ? "IndexedProduct (i.i.d.)" : nothing) #hide
         lines!(ax2, ts, predict(Xoshiro(20 + k), m_markov(0.55, 28)); color = (:steelblue, 0.85), linewidth = 2.2, label = k == 1 ? "Scan (y[i] ~ N(0.85 y[i-1], σ))" : nothing) #hide
     end #hide
-    axislegend(ax2; position = :lt, labelsize = 9.0) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -122,13 +123,14 @@ ret_θ = return_measure(m_dependent_mass())
 # (shifting the peak to $\theta = 1$ and scaling total mass to $e^{1/2} \approx 1.65$):
 
 let #hide
-    fig = Figure(size = (740, 295), figure_padding = 14) #hide
+    fig = Figure(size = (740, 355), figure_padding = 14) #hide
     θg = range(-3.2, 4.2; length = 260) #hide
     ax = Axis(fig[1, 1]; title = "Mass-Preserving Projection Induces Marginal Potential e^θ", titlesize = 13, xlabel = "θ", ylabel = "Density wrt Lebesgue") #hide
     lines!(ax, θg, [exp(logdensityof(Normal(0.0, 1.0), u)) for u in θg]; color = :gray45, linestyle = :dash, linewidth = 2.2, label = "Base prior Normal(0, 1)  (mass = 1)") #hide
     lines!(ax, θg, [exp(logdensityof(ret_θ, u)) for u in θg]; color = :steelblue, linewidth = 2.7, label = "Projected return_measure  e^θ · Normal(0, 1)  (mass = √e ≈ 1.65)") #hide
     vlines!(ax, [0.0, 1.0]; color = [:gray45, :steelblue], linestyle = :dot, linewidth = 1.8) #hide
-    axislegend(ax; position = :lt, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9), rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -159,15 +161,16 @@ leb2  = MTS.Product(Lebesgue(), Lebesgue())
 )
 
 let #hide
-    fig = Figure(size = (840, 320), figure_padding = 15) #hide
+    fig = Figure(size = (840, 365), figure_padding = 15) #hide
     pts_s = [rand(Xoshiro(100 + k), return_measure(m_shared())) for k in 1:220] #hide
     pts_i = [rand(Xoshiro(300 + k), return_measure(m_indep()))  for k in 1:220] #hide
     ax1 = Axis(fig[1, 1]; title = "Diagonal Sharing (x, x): Singular wrt Lebesgue²", titlesize = 12.5, xlabel = "First coordinate", ylabel = "Second coordinate", limits = ((-3.3, 3.3), (-3.3, 3.3)), aspect = 1) #hide
     lines!(ax1, [-3.2, 3.2], [-3.2, 3.2]; color = (:crimson, 0.35), linewidth = 2.0) #hide
     scatter!(ax1, first.(pts_s), last.(pts_s); color = (:crimson, 0.65), markersize = 7, label = "220 draws on 1D diagonal") #hide
-    axislegend(ax1; position = :lt, labelsize = 9.0) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9)) #hide
     ax2 = Axis(fig[1, 2]; title = "Product (x, y): Normal(0,1) ⊗ Normal(0,1)", titlesize = 12.5, xlabel = "First coordinate", ylabel = "Second coordinate", limits = ((-3.3, 3.3), (-3.3, 3.3)), aspect = 1) #hide
     scatter!(ax2, first.(pts_i), last.(pts_i); color = (:steelblue, 0.65), markersize = 7, label = "220 draws in ℝ²") #hide
-    axislegend(ax2; position = :lt, labelsize = 9.0) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9)) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide

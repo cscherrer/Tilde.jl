@@ -54,15 +54,16 @@ logdensity_rel(target_post, proposal_mc, probe)
 )
 
 let #hide
-    fig = Figure(size = (720, 310), figure_padding = 15) #hide
+    fig = Figure(size = (720, 355), figure_padding = 15) #hide
     αg = collect(range(-2.5, 4.5; length = 100)) #hide
     βg = collect(range(-1.0, 4.5; length = 100)) #hide
     wmat = [exp(logdensity_rel(target_post, proposal_mc, (α = a, β = b))) for a in αg, b in βg] #hide
     ax = Axis(fig[1, 1]; title = "Finite Radon–Nikodym Weight dμ/dν(α, β) Despite Improper α ~ Lebesgue()", titlesize = 12.5, xlabel = "Improper intercept α", ylabel = "Slope β") #hide
     cf = contourf!(ax, αg, βg, wmat; levels = 14, colormap = :viridis) #hide
     lines!(ax, [-2.0, 3.5], 2.5 .- [-2.0, 3.5]; color = :white, linestyle = :dash, linewidth = 2.2, label = "Likelihood ridge α + β = 2.5") #hide
-    axislegend(ax; position = :rt, labelsize = 9.5) #hide
     Colorbar(fig[1, 2], cf; label = "dμ / dν") #hide
+    Legend(fig[2, 1], ax; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (18, 9)) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -79,7 +80,7 @@ end;
 
 is_proposal = @model begin
     α ~ Cauchy(0.0, 2.0)
-    β ~ Normal(1.3, 0.6)
+    β ~ Normal(1.3, 1.4)
 end;
 
 post_is = is_target() | (y = 1.5,)
@@ -100,17 +101,18 @@ ws   ./= sum(ws);
 # posterior of $\beta$, and inspecting weight stability across extreme Cauchy $\alpha$ tails:
 
 let #hide
-    fig = Figure(size = (880, 320), figure_padding = 15) #hide
+    fig = Figure(size = (880, 375), figure_padding = 15) #hide
     βs = [d.β for d in draws] #hide
     αs = [d.α for d in draws] #hide
-    βg = range(-1.0, 3.5; length = 220) #hide
-    ax1 = Axis(fig[1, 1]; title = "Proposal vs Importance-Weighted Posterior of β", titlesize = 12.5, xlabel = "Slope β", ylabel = "Density") #hide
-    hist!(ax1, βs; weights = ws, bins = 34, normalization = :pdf, color = (:steelblue, 0.68), label = "Weighted target posterior") #hide
-    lines!(ax1, βg, [exp(logdensityof(Normal(1.3, 0.6), b)) for b in βg]; color = :darkorange, linestyle = :dash, linewidth = 2.5, label = "Proposal Normal(1.3, 0.6)") #hide
-    axislegend(ax1; position = :lt, labelsize = 9.5) #hide
+    βg = range(-2.5, 4.8; length = 220) #hide
+    ax1 = Axis(fig[1, 1]; title = "Proposal vs Importance-Weighted Posterior of β", titlesize = 12.5, xlabel = "Slope β", ylabel = "Density", limits = ((-2.5, 4.8), (0.0, 0.72))) #hide
+    hist!(ax1, βs; weights = ws, bins = -2.5:0.2:4.8, normalization = :pdf, color = (:steelblue, 0.68), label = "Weighted target posterior") #hide
+    lines!(ax1, βg, [exp(logdensityof(Normal(1.3, 1.4), b)) for b in βg]; color = :darkorange, linestyle = :dash, linewidth = 2.5, label = "Proposal Normal(1.3, 1.4)") #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9), colgap = 12) #hide
     keep = findall(a -> abs(a) <= 25.0, αs)[1:min(600, end)] #hide
     ax2 = Axis(fig[1, 2]; title = "Bounded Weights Across Heavy Cauchy α Tails", titlesize = 12.5, xlabel = "Shared Cauchy nuisance α", ylabel = "Normalized weight × N") #hide
     scatter!(ax2, αs[keep], ws[keep] .* length(ws); color = (:teal, 0.45), markersize = 6, label = "ESS = $(round(Int, 1.0 / sum(abs2, ws))) / 4000") #hide
-    axislegend(ax2; position = :rt, labelsize = 9.5) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9)) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide

@@ -33,7 +33,7 @@ round(pooled_mean; digits = 2)
 # complete-pooling line shows why neither extreme is satisfactory on its own:
 
 let #hide
-    fig = Figure(size = (720, 300), figure_padding = 14) #hide
+    fig = Figure(size = (720, 340), figure_padding = 14) #hide
     ax = Axis( #hide
         fig[1, 1]; #hide
         title = "Step 1: Raw School Estimates (yⱼ ± 1 SE) vs Complete Pooling", #hide
@@ -46,7 +46,8 @@ let #hide
     vlines!(ax, [0.0]; color = (:black, 0.35), linestyle = :dot, linewidth = 1.5) #hide
     rangebars!(ax, 1:8, y_schools .- σ_schools, y_schools .+ σ_schools; direction = :x, color = :darkorange, whiskerwidth = 7, linewidth = 2.2) #hide
     scatter!(ax, y_schools, 1:8; color = :darkorange, markersize = 10, label = "No pooling (yⱼ ± σⱼ)") #hide
-    axislegend(ax; position = :rb, labelsize = 10) #hide
+    Legend(fig[2, 1], ax; orientation = :horizontal, framevisible = false, labelsize = 10, tellwidth = false, patchsize = (16, 9), colgap = 14) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -84,7 +85,7 @@ let #hide
     μs = [d.μ for d in draws_schools] #hide
     τs = [d.τ for d in draws_schools] #hide
     θ1s = [d.μ + d.τ * d.z[1] for d in draws_schools] #hide
-    fig = Figure(size = (880, 320), figure_padding = 15) #hide
+    fig = Figure(size = (880, 365), figure_padding = 15) #hide
     ax1 = Axis( #hide
         fig[1, 1]; #hide
         title = "Step 2a: Hyperparameter Posterior Draws (μ, τ)", #hide
@@ -93,9 +94,9 @@ let #hide
         ylabel = "Between-school SD τ", #hide
         limits = ((-12, 26), (0, 26)), #hide
     ) #hide
-    scatter!(ax1, μs, τs; color = (:steelblue, 0.28), markersize = 6) #hide
+    scatter!(ax1, μs, τs; color = (:steelblue, 0.28), markersize = 6, label = "(μ, τ) draws") #hide
     vlines!(ax1, [median(μs)]; color = :black, linestyle = :dash, linewidth = 1.8, label = "Median μ = $(round(median(μs); digits = 1))") #hide
-    axislegend(ax1; position = :rt, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9), colgap = 12) #hide
     ax2 = Axis( #hide
         fig[1, 2]; #hide
         title = "Step 2b: Smooth Non-Centered Exploration of Neal's Funnel", #hide
@@ -105,7 +106,8 @@ let #hide
         limits = ((-18, 42), (-2.4, 1.6)), #hide
     ) #hide
     scatter!(ax2, θ1s, log10.(τs); color = (:teal, 0.28), markersize = 6, label = "(θ₁, log₁₀ τ) draws") #hide
-    axislegend(ax2; position = :rb, labelsize = 9.5) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9)) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -130,7 +132,7 @@ end #hide
 # toward no pooling ($\tau \to \infty$):
 
 let #hide
-    fig = Figure(size = (880, 340), figure_padding = 15) #hide
+    fig = Figure(size = (880, 395), figure_padding = 15) #hide
     ax1 = Axis( #hide
         fig[1, 1]; #hide
         title = "Step 3a: No Pooling vs Partial Pooling (±80% Intervals)", #hide
@@ -146,7 +148,7 @@ let #hide
     scatter!(ax1, y_schools, ys_idx .+ 0.16; color = :darkorange, markersize = 8, label = "No pooling (yⱼ ± 80% SE)") #hide
     rangebars!(ax1, ys_idx .- 0.16, θ_lo80, θ_hi80; direction = :x, color = :steelblue, whiskerwidth = 6, linewidth = 2.4) #hide
     scatter!(ax1, θ_medians, ys_idx .- 0.16; color = :steelblue, markersize = 9, label = "Partial pooling (posterior)") #hide
-    axislegend(ax1; position = :rb, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
     ax2 = Axis( #hide
         fig[1, 2]; #hide
         title = "Step 3b: Conditional Shrinkage Profile E[θⱼ | τ, y]", #hide
@@ -164,10 +166,11 @@ let #hide
             push!(curve, (1.0 - shrink) * μ_hat + shrink * y_schools[j]) #hide
         end #hide
         is_a = (j == 1) #hide
-        lines!(ax2, τ_grid, curve; linewidth = is_a ? 2.6 : 1.6, color = is_a ? :crimson : (:steelblue, 0.7), label = is_a ? "School A (y₁ = 28)" : nothing) #hide
+        lines!(ax2, τ_grid, curve; linewidth = is_a ? 2.6 : 1.6, color = is_a ? :crimson : (:steelblue, 0.7), label = is_a ? "School A (y₁ = 28)" : (j == 2 ? "Schools B–H" : nothing)) #hide
     end #hide
     vlines!(ax2, [median(d.τ for d in draws_schools)]; color = :black, linestyle = :dot, linewidth = 2.0, label = "Posterior median τ") #hide
-    axislegend(ax2; position = :rb, labelsize = 9.5) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -200,7 +203,7 @@ let #hide
     rep_med = [quantile([r[j] for r in reps], 0.50) for j in 1:8] #hide
     rep_hi  = [quantile([r[j] for r in reps], 0.95) for j in 1:8] #hide
     max_reps = [maximum(r) for r in reps] #hide
-    fig = Figure(size = (880, 330), figure_padding = 15) #hide
+    fig = Figure(size = (880, 375), figure_padding = 15) #hide
     ax1 = Axis( #hide
         fig[1, 1]; #hide
         title = "Step 4a: School-Level 90% Posterior Predictive Intervals", #hide
@@ -212,7 +215,7 @@ let #hide
     rangebars!(ax1, 1:8, rep_lo, rep_hi; color = (:steelblue, 0.75), whiskerwidth = 9, linewidth = 2.4) #hide
     scatter!(ax1, 1:8, rep_med; color = :steelblue, markersize = 9, label = "y_rep median & 90% PI") #hide
     scatter!(ax1, 1:8, y_schools; color = :crimson, marker = :diamond, markersize = 11, label = "Observed yⱼ") #hide
-    axislegend(ax1; position = :rt, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9), colgap = 12) #hide
     ax2 = Axis( #hide
         fig[1, 2]; #hide
         title = "Step 4b: PPC on Largest School Estimate max(y_rep)", #hide
@@ -222,6 +225,7 @@ let #hide
     ) #hide
     hist!(ax2, max_reps; bins = 28, color = (:steelblue, 0.70), label = "max(y_rep) draws") #hide
     vlines!(ax2, [maximum(y_schools)]; color = :crimson, linestyle = :dash, linewidth = 2.4, label = "Observed max = 28") #hide
-    axislegend(ax2; position = :rt, labelsize = 9.5) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9), colgap = 12) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide

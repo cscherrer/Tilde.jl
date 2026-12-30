@@ -52,7 +52,7 @@ law_cond = return_measure(upstream_dep() | (x = 2.0,))
 (syntactic_predictive = law_pred, bayesian_conditioned = law_cond)
 
 let #hide
-    fig = Figure(size = (720, 290), figure_padding = 14) #hide
+    fig = Figure(size = (720, 350), figure_padding = 14) #hide
     yg = range(-2.5, 7.5; length = 260) #hide
     ax = Axis( #hide
         fig[1, 1]; #hide
@@ -63,7 +63,8 @@ let #hide
     ) #hide
     lines!(ax, yg, [exp(logdensityof(law_pred, y)) for y in yg]; color = :darkorange, linestyle = :dash, linewidth = 2.6, label = "predictive(m, :x)(2.0) → N(2, √2)  [u stays N(0,1)]") #hide
     lines!(ax, yg, [exp(logdensityof(law_cond, y)) for y in yg]; color = :steelblue, linewidth = 2.6, label = "m() | (x = 2.0) → N(3, √1.5)  [u updated by x=2]") #hide
-    axislegend(ax; position = :lt, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9), rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -86,7 +87,7 @@ final_posterior, stream_evidence = normalize_and_mass(
 (eltype_trajectory = eltype(posterior_trajectory), final_posterior, stream_evidence = round(stream_evidence; digits = 5))
 
 let #hide
-    fig = Figure(size = (740, 300), figure_padding = 14) #hide
+    fig = Figure(size = (740, 365), figure_padding = 14) #hide
     ax = Axis(fig[1, 1]; title = "Sequential Bayesian Updating via accumulate(bayesian_update(Bernoulli), data)", titlesize = 13, xlabel = "Coin bias p", ylabel = "Posterior density") #hide
     pg = range(0.005, 0.995; length = 250) #hide
     lines!(ax, pg, [exp(logdensityof(Beta(2.0, 2.0), p)) for p in pg]; linestyle = :dash, color = :gray40, linewidth = 2, label = "Prior Beta(2, 2)") #hide
@@ -94,7 +95,8 @@ let #hide
         d_step = posterior_trajectory[step_idx] #hide
         lines!(ax, pg, [exp(logdensityof(d_step, p)) for p in pg]; linewidth = 2.3, label = "t = $step_idx: $d_step") #hide
     end #hide
-    axislegend(ax; position = :lt, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9), colgap = 12, rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -139,16 +141,16 @@ opt_plugin = argmax(s -> expectation(identity, return_measure(inventory(demand =
 # naive plug-in $\hat{p} = 0.25$ under-stocks by 10 units:
 
 let #hide
-    fig = Figure(size = (880, 320), figure_padding = 15) #hide
+    fig = Figure(size = (880, 385), figure_padding = 15) #hide
     ks = collect(0:90) #hide
     p_dem = [exp(logdensityof(predictive_demand, d)) for d in ks] #hide
     prof_k = [24 * min(60, d) - 4 * 60 - (60 - min(60, d)) for d in ks] #hide
     ax1 = Axis(fig[1, 1]; title = "Profit Distribution at Stock = 60 (Loss Tail Highlighted)", titlesize = 12.5, xlabel = "Realized profit (\$)", ylabel = "Probability mass") #hide
     neg = prof_k .< 0 #hide
-    barplot!(ax1, prof_k[neg], p_dem[neg]; width = 18.0, color = :crimson, label = "Loss outcomes (P < 0)") #hide
-    barplot!(ax1, prof_k[.!neg], p_dem[.!neg]; width = 18.0, color = :steelblue, label = "Profitable outcomes") #hide
+    barplot!(ax1, prof_k[neg], p_dem[neg]; width = 18.0, color = :crimson, label = "Loss (P < 0)") #hide
+    barplot!(ax1, prof_k[.!neg], p_dem[.!neg]; width = 18.0, color = :steelblue, label = "Profitable") #hide
     vlines!(ax1, [expectation(identity, profit_60)]; color = :black, linestyle = :dash, linewidth = 2.0, label = "E[profit] = $(round(Int, expectation(identity, profit_60)))") #hide
-    axislegend(ax1; position = :lt, labelsize = 9.0) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
     stocks = collect(0:130) #hide
     ep_bayes  = [expectation(identity, return_measure(inventory(demand = predictive_demand, stock = s))) for s in stocks] #hide
     ep_plugin = [expectation(identity, return_measure(inventory(demand = plugin_demand, stock = s))) for s in stocks] #hide
@@ -157,7 +159,8 @@ let #hide
     lines!(ax2, stocks, ep_plugin; linewidth = 2.4, linestyle = :dash, color = :darkorange, label = "Plug-in p̂ = 0.25 (opt = $opt_plugin)") #hide
     vlines!(ax2, [opt_bayes]; color = :steelblue, linestyle = :dot, linewidth = 2) #hide
     vlines!(ax2, [opt_plugin]; color = :darkorange, linestyle = :dot, linewidth = 2) #hide
-    axislegend(ax2; position = :lb, labelsize = 9.0) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -185,14 +188,15 @@ rev_shifted  = invert(chain_kernels(K_channel, L_channel), Normal(-2.0, 0.6))
 (direct_at_2_4 = rev_direct(2.4), factored_at_2_4 = rev_factored(2.4))
 
 let #hide
-    fig = Figure(size = (740, 295), figure_padding = 14) #hide
+    fig = Figure(size = (740, 360), figure_padding = 14) #hide
     xg = range(-4.0, 5.0; length = 280) #hide
     ax = Axis(fig[1, 1]; title = "Bayesian Channel Inversion at z = 2.4: (KL)†_μ = L†_{μK} K†_μ", titlesize = 13, xlabel = "Source state x", ylabel = "Density") #hide
     lines!(ax, xg, [exp(logdensityof(source, x)) for x in xg]; color = (:gray40, 0.7), linestyle = :dot, linewidth = 2.0, label = "Prior μ = Normal(1.0, 1.5)") #hide
     lines!(ax, xg, [exp(logdensityof(rev_direct(2.4), x)) for x in xg]; color = :steelblue, linewidth = 3.2, label = "Direct inverse (KL)†_μ(2.4)") #hide
     lines!(ax, xg, [exp(logdensityof(rev_factored(2.4), x)) for x in xg]; color = :darkorange, linestyle = :dash, linewidth = 2.2, label = "Factored reverse (L†_{μK} K†_μ)(2.4)") #hide
-    lines!(ax, xg, [exp(logdensityof(rev_shifted(2.4), x)) for x in xg]; color = :teal, linewidth = 2.2, label = "Inverse under shifted prior N(-2, 0.6)") #hide
-    axislegend(ax; position = :lt, labelsize = 9.0) #hide
+    lines!(ax, xg, [exp(logdensityof(rev_shifted(2.4), x)) for x in xg]; color = :teal, linewidth = 2.2, label = "Shifted prior N(-2, 0.6)") #hide
+    Legend(fig[2, 1], ax; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9), colgap = 14, rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -236,7 +240,7 @@ end;
 )
 
 let #hide
-    fig = Figure(size = (880, 320), figure_padding = 15) #hide
+    fig = Figure(size = (880, 390), figure_padding = 15) #hide
     yg = range(-3.8, 9.2; length = 280) #hide
     ax1 = Axis(fig[1, 1]; title = "Conditioning X = 2 vs Intervening do(X = 2)", titlesize = 12.5, xlabel = "y", ylabel = "Density") #hide
     d_cond = return_measure(causal_m() | (x = 2.0,)) #hide
@@ -245,14 +249,15 @@ let #hide
     lines!(ax1, yg, [exp(logdensityof(d_cond, y)) for y in yg]; color = :steelblue, linewidth = 2.5, label = "Y | X = 2 ~ N(5, √1.5)") #hide
     lines!(ax1, yg, [exp(logdensityof(d_do, y)) for y in yg]; color = :darkorange, linewidth = 2.5, label = "Y | do(X = 2) ~ N(4, √2)") #hide
     lines!(ax1, yg, [exp(logdensityof(d_pol, y)) for y in yg]; color = :teal, linestyle = :dash, linewidth = 2.2, label = "Y | do(X ~ policy(U))") #hide
-    axislegend(ax1; position = :lt, labelsize = 9.0) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
     yg2 = range(-4.2, 5.5; length = 260) #hide
     ax2 = Axis(fig[1, 2]; title = "Same Observational Law, Different do(X = 2)", titlesize = 12.5, xlabel = "y", ylabel = "Density under do(X = 2)") #hide
     d_p1 = return_measure(intervene(prog_x_causes_y; x = 2.0)()) #hide
     d_p2 = return_measure(intervene(prog_y_causes_x; x = 2.0)()) #hide
     lines!(ax2, yg2, [exp(logdensityof(d_p1, y)) for y in yg2]; color = :steelblue, linewidth = 2.5, label = "X → Y under do(X=2): N(2, 1)") #hide
     lines!(ax2, yg2, [exp(logdensityof(d_p2, y)) for y in yg2]; color = :crimson, linestyle = :dash, linewidth = 2.5, label = "Y → X under do(X=2): N(0, √2)") #hide
-    axislegend(ax2; position = :lt, labelsize = 9.0) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -289,16 +294,17 @@ y_rep_zi    = predictive(zi_poisson(length(y_counts))    | (y = y_counts,); n_dr
 let #hide
     reps_plain = rand(Xoshiro(41), y_rep_plain, 800) #hide
     reps_zi    = rand(Xoshiro(42), y_rep_zi, 800) #hide
-    fig = Figure(size = (880, 320), figure_padding = 15) #hide
+    fig = Figure(size = (880, 385), figure_padding = 15) #hide
     ax1 = Axis(fig[1, 1]; title = "PPC 1: Sample Mean T(y_rep) vs T(y_obs)", titlesize = 13, xlabel = "Mean count", ylabel = "Replicated datasets") #hide
     hist!(ax1, [mean(r) for r in reps_plain]; bins = 22, color = (:darkorange, 0.58), label = "Plain Poisson y_rep") #hide
-    hist!(ax1, [mean(r) for r in reps_zi]; bins = 22, color = (:steelblue, 0.58), label = "zero_inflate(Poisson) y_rep") #hide
+    hist!(ax1, [mean(r) for r in reps_zi]; bins = 22, color = (:steelblue, 0.58), label = "zero_inflate(Poisson)") #hide
     vlines!(ax1, [mean(y_counts)]; color = :black, linewidth = 2.4, linestyle = :dash, label = "Observed mean") #hide
-    axislegend(ax1; position = :rt, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
     ax2 = Axis(fig[1, 2]; title = "PPC 2: Zero Fraction T(y_rep) vs T(y_obs)", titlesize = 13, xlabel = "Fraction of zeros", ylabel = "Replicated datasets") #hide
-    hist!(ax2, [zero_fraction(r) for r in reps_plain]; bins = 0.0:0.04:0.85, color = (:darkorange, 0.62), label = "Plain Poisson (fails: p ≈ 0)") #hide
-    hist!(ax2, [zero_fraction(r) for r in reps_zi]; bins = 0.0:0.04:0.85, color = (:steelblue, 0.62), label = "zero_inflate(Poisson) (passes)") #hide
+    hist!(ax2, [zero_fraction(r) for r in reps_plain]; bins = 0.0:0.04:0.85, color = (:darkorange, 0.62), label = "Plain Poisson (p ≈ 0)") #hide
+    hist!(ax2, [zero_fraction(r) for r in reps_zi]; bins = 0.0:0.04:0.85, color = (:steelblue, 0.62), label = "zero_inflate (passes)") #hide
     vlines!(ax2, [zero_fraction(y_counts)]; color = :black, linewidth = 2.4, linestyle = :dash, label = "Observed = 0.50") #hide
-    axislegend(ax2; position = :rt, labelsize = 9.5) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide

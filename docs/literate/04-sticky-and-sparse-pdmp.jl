@@ -72,21 +72,22 @@ incl_probs = [mean(x -> !iszero(x[j]), kept_lr) for j in 1:d_cov];
 # posterior inclusion probabilities $P(\theta_j \neq 0 \mid y)$ across all 12 features:
 
 let #hide
-    fig = Figure(size = (880, 330), figure_padding = 15) #hide
-    win = findall(t -> 30.0 <= t <= 120.0, ts_lr) #hide
-    ax1 = Axis(fig[1, 1]; title = "Sticky Zig-Zag Paths: Active vs Frozen-at-Zero Coordinates", titlesize = 12, xlabel = "Continuous PDMP time t", ylabel = "Coordinate value θⱼ(t)") #hide
+    fig = Figure(size = (880, 395), figure_padding = 15) #hide
+    win = findall(t -> 105.0 <= t <= 180.0, ts_lr) #hide
+    ax1 = Axis(fig[1, 1]; title = "Sticky Zig-Zag Paths: Active vs Frozen-at-Zero Coordinates", titlesize = 12, xlabel = "Continuous PDMP time t (post-warmup)", ylabel = "Coordinate value θⱼ(t)") #hide
     hlines!(ax1, [0.0]; color = (:black, 0.35), linestyle = :dot) #hide
-    lines!(ax1, ts_lr[win], [xs_lr[k][4] for k in win]; color = :steelblue, linewidth = 2.2, label = "θ₄ (active, true = 1.1)") #hide
-    lines!(ax1, ts_lr[win], [xs_lr[k][8] for k in win]; color = :teal, linewidth = 2.0, label = "θ₈ (active, true = -0.9)") #hide
-    lines!(ax1, ts_lr[win], [xs_lr[k][2] for k in win]; color = :crimson, linewidth = 2.2, label = "θ₂ (null, sticks at 0.0)") #hide
-    lines!(ax1, ts_lr[win], [xs_lr[k][5] for k in win]; color = :darkorange, linestyle = :dash, linewidth = 1.9, label = "θ₅ (null, sticks at 0.0)") #hide
-    axislegend(ax1; position = :rc, labelsize = 8.5) #hide
-    ax2 = Axis(fig[1, 2]; title = "Spike-and-Slab Inclusion Probabilities P(θⱼ ≠ 0 | y)", titlesize = 12, xlabel = "Feature index j", ylabel = "Posterior inclusion probability", xticks = 1:12, limits = ((0.3, 12.7), (-0.04, 1.12))) #hide
+    lines!(ax1, ts_lr[win], [xs_lr[k][4] for k in win]; color = :steelblue, linewidth = 2.2, label = "θ₄ (true = 1.1)") #hide
+    lines!(ax1, ts_lr[win], [xs_lr[k][8] for k in win]; color = :teal, linewidth = 2.0, label = "θ₈ (true = -0.9)") #hide
+    lines!(ax1, ts_lr[win], [xs_lr[k][2] for k in win]; color = :crimson, linewidth = 2.2, label = "θ₂ (sticks at 0.0)") #hide
+    lines!(ax1, ts_lr[win], [xs_lr[k][5] for k in win]; color = :darkorange, linestyle = :dash, linewidth = 1.9, label = "θ₅ (sticks at 0.0)") #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
+    ax2 = Axis(fig[1, 2]; title = "Spike-and-Slab Inclusion Probabilities P(θⱼ ≠ 0 | y)", titlesize = 12, xlabel = "Feature index j", ylabel = "Posterior inclusion probability", xticks = 1:12, limits = ((0.3, 12.7), (-0.06, 1.12))) #hide
     clrs = [iszero(b) ? :darkorange : :steelblue for b in β_true] #hide
     barplot!(ax2, 1:12, incl_probs; color = clrs) #hide
-    scatter!(ax2, active_idx, ones(length(active_idx)); color = :steelblue, markersize = 10, label = "True active features (1, 4, 8)") #hide
+    scatter!(ax2, active_idx, ones(length(active_idx)); color = :steelblue, markersize = 10, label = "True active (1, 4, 8)") #hide
     scatter!(ax2, findall(iszero, β_true), zeros(count(iszero, β_true)); color = :darkorange, marker = :xcross, markersize = 10, label = "True zero features") #hide
-    axislegend(ax2; position = :rt, labelsize = 8.5) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), colgap = 10) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -135,7 +136,7 @@ _, xs_ar = ZZB.sep(ZZB.discretize(trace_ar, 1.0));
 # the exact tridiagonal Kalman smoother and raw noisy observations:
 
 let #hide
-    fig = Figure(size = (780, 320), figure_padding = 15) #hide
+    fig = Figure(size = (780, 380), figure_padding = 15) #hide
     ts = collect(1:T_steps) #hide
     zz_mean = mean(xs_ar) #hide
     zz_lo = [quantile([x[t] for x in xs_ar], 0.05) for t in 1:T_steps] #hide
@@ -146,6 +147,7 @@ let #hide
     lines!(ax, ts, μ_kalman; color = :crimson, linestyle = :dash, linewidth = 2.2, label = "Exact Kalman smoother mean") #hide
     lines!(ax, ts, sim.x; color = (:black, 0.55), linestyle = :dot, linewidth = 1.8, label = "True latent xₜ") #hide
     scatter!(ax, ts, sim.y; color = :darkorange, markersize = 7.5, label = "Noisy observations yₜ") #hide
-    axislegend(ax; position = :lb, labelsize = 9.0, nbanks = 2) #hide
+    Legend(fig[2, 1], ax; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9), colgap = 14, rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide

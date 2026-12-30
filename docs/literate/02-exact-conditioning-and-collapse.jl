@@ -53,7 +53,7 @@ unnorm = marginal(post_diffuse, :p; normalize = false)
 # the normalized and evidence-weighted posteriors:
 
 let #hide
-    fig = Figure(size = (880, 320), figure_padding = 15) #hide
+    fig = Figure(size = (880, 390), figure_padding = 15) #hide
     ks = collect(0:20) #hide
     pk_diff = marginal(diffuse_prior, :k) #hide
     pk_skep = marginal(skeptical_prior, :k) #hide
@@ -61,15 +61,16 @@ let #hide
     barplot!(ax1, ks .- 0.18, [exp(logdensityof(pk_skep, k)) for k in ks]; width = 0.34, color = :darkorange, label = "Skeptical Beta(20, 20)") #hide
     barplot!(ax1, ks .+ 0.18, [exp(logdensityof(pk_diff, k)) for k in ks]; width = 0.34, color = :steelblue, label = "Diffuse Beta(1, 1)") #hide
     vlines!(ax1, [17.0]; color = :crimson, linestyle = :dash, linewidth = 2.2, label = "Observed k = 17") #hide
-    axislegend(ax1; position = :lt, labelsize = 9.0) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
     pg = range(0.005, 0.995; length = 260) #hide
     p_diff = marginal(post_diffuse, :p) #hide
     p_skep = marginal(post_skeptical, :p) #hide
     ax2 = Axis(fig[1, 2]; title = "Normalized vs Evidence-Weighted Posteriors", titlesize = 12.5, xlabel = "Coin bias p", ylabel = "Density") #hide
-    lines!(ax2, pg, [exp(logdensityof(p_diff, p)) for p in pg]; color = :steelblue, linewidth = 2.5, label = "Diffuse posterior Beta(18, 4)") #hide
-    lines!(ax2, pg, [exp(logdensityof(p_skep, p)) for p in pg]; color = :darkorange, linewidth = 2.5, label = "Skeptical posterior Beta(37, 23)") #hide
-    lines!(ax2, pg, [20.0 * exp(logdensityof(unnorm, p)) for p in pg]; color = :crimson, linestyle = :dot, linewidth = 2.4, label = "20 × unnormalized μ₁₇(dp)") #hide
-    axislegend(ax2; position = :lt, labelsize = 9.0) #hide
+    lines!(ax2, pg, [exp(logdensityof(p_diff, p)) for p in pg]; color = :steelblue, linewidth = 2.5, label = "Diffuse Beta(18, 4)") #hide
+    lines!(ax2, pg, [exp(logdensityof(p_skep, p)) for p in pg]; color = :darkorange, linewidth = 2.5, label = "Skeptical Beta(37, 23)") #hide
+    lines!(ax2, pg, [20.0 * exp(logdensityof(unnorm, p)) for p in pg]; color = :crimson, linestyle = :dot, linewidth = 2.4, label = "20 × unnormalized μ₁₇") #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -99,17 +100,18 @@ recon_x_given_y = marginal(mc | (y = 2.2,), :x)
 # three exact 1D Gaussian marginals/conditionals:
 
 let #hide
-    fig = Figure(size = (880, 320), figure_padding = 15) #hide
+    fig = Figure(size = (880, 390), figure_padding = 15) #hide
     tr_batch = rand(Xoshiro(7), mc^320) #hide
     ax1 = Axis(fig[1, 1]; title = "Full Joint Trace Draws (x, y) & Conditioning Slice", titlesize = 12.5, xlabel = "Latent x", ylabel = "Observation y") #hide
-    scatter!(ax1, tr_batch.x, tr_batch.y; color = (:steelblue, 0.42), markersize = 6.5, label = "rand(mc^320) joint trace") #hide
-    hlines!(ax1, [2.2]; color = :crimson, linestyle = :dash, linewidth = 2.4, label = "Conditioning slice y = 2.2") #hide
-    axislegend(ax1; position = :lt, labelsize = 9.0) #hide
+    scatter!(ax1, tr_batch.x, tr_batch.y; color = (:steelblue, 0.42), markersize = 6.5, label = "rand(mc^320) trace") #hide
+    hlines!(ax1, [2.2]; color = :crimson, linestyle = :dash, linewidth = 2.4, label = "Slice y = 2.2") #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9), colgap = 12) #hide
     ug = range(-7.5, 10.5; length = 260) #hide
     ax2 = Axis(fig[1, 2]; title = "Prior x, Collapsed Return y & Posterior x | y = 2.2", titlesize = 12.5, xlabel = "Value", ylabel = "Exact density") #hide
     lines!(ax2, ug, [exp(logdensityof(Normal(1.5, 2.0), u)) for u in ug]; color = :gray45, linestyle = :dash, linewidth = 2.1, label = "Prior x ~ N(1.5, 2)") #hide
     lines!(ax2, ug, [exp(logdensityof(d_collapsed, u)) for u in ug]; color = :darkorange, linewidth = 2.4, label = "Collapsed y ~ N(1.5, √13)") #hide
     lines!(ax2, ug, [exp(logdensityof(recon_x_given_y, u)) for u in ug]; color = :crimson, linewidth = 2.6, label = "Disintegrated x | y=2.2") #hide
-    axislegend(ax2; position = :rt, labelsize = 9.0) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide

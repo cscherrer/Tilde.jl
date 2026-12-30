@@ -33,7 +33,7 @@ disasters = [
 # reveals a sharp break in slope near the late 1880s:
 
 let #hide
-    fig = Figure(size = (880, 310), figure_padding = 15) #hide
+    fig = Figure(size = (880, 355), figure_padding = 15) #hide
     ax1 = Axis( #hide
         fig[1, 1]; #hide
         title = "Step 1a: Annual UK Coal-Mining Disasters (1851–1962)", #hide
@@ -41,7 +41,8 @@ let #hide
         xlabel = "Year", #hide
         ylabel = "Disasters per year", #hide
     ) #hide
-    barplot!(ax1, years, disasters; color = (:steelblue, 0.78), width = 0.85) #hide
+    barplot!(ax1, years, disasters; color = (:steelblue, 0.78), width = 0.85, label = "Annual count") #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9)) #hide
     ax2 = Axis( #hide
         fig[1, 2]; #hide
         title = "Step 1b: Cumulative Disasters (Slope = Annual Rate)", #hide
@@ -50,7 +51,8 @@ let #hide
         ylabel = "Cumulative disasters", #hide
     ) #hide
     lines!(ax2, years, cumsum(disasters); color = :crimson, linewidth = 2.6, label = "Observed cumulative count") #hide
-    axislegend(ax2; position = :lt, labelsize = 10) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9)) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -87,7 +89,7 @@ switch_years = [years[d.τ] for d in draws_cp];
 
 let #hide
     yr_probs = [count(==(y), switch_years) / length(switch_years) for y in years] #hide
-    fig = Figure(size = (880, 320), figure_padding = 15) #hide
+    fig = Figure(size = (880, 380), figure_padding = 15) #hide
     ax1 = Axis( #hide
         fig[1, 1]; #hide
         title = "Step 2a: Posterior Switchpoint Year P(τ = year | y)", #hide
@@ -98,7 +100,7 @@ let #hide
     ) #hide
     barplot!(ax1, years, yr_probs; color = :crimson, width = 0.8, label = "P(τ | y)") #hide
     vlines!(ax1, [median(switch_years)]; color = :black, linestyle = :dash, linewidth = 2.0, label = "Median = $(round(Int, median(switch_years)))") #hide
-    axislegend(ax1; position = :rt, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9), colgap = 12) #hide
     ax2 = Axis( #hide
         fig[1, 2]; #hide
         title = "Step 2b: Pre- vs Post-Change Annual Rate Posteriors", #hide
@@ -106,9 +108,10 @@ let #hide
         xlabel = "Poisson disaster rate λ (events / year)", #hide
         ylabel = "Posterior draws", #hide
     ) #hide
-    hist!(ax2, [d.late for d in draws_cp]; bins = 24, color = (:teal, 0.72), label = "Post-switch rate (late ≈ 0.9/yr)") #hide
-    hist!(ax2, [d.early for d in draws_cp]; bins = 24, color = (:darkorange, 0.72), label = "Pre-switch rate (early ≈ 3.1/yr)") #hide
-    axislegend(ax2; position = :rt, labelsize = 9.5) #hide
+    hist!(ax2, [d.late for d in draws_cp]; bins = 24, color = (:teal, 0.72), label = "Post-switch (late ≈ 0.9/yr)") #hide
+    hist!(ax2, [d.early for d in draws_cp]; bins = 24, color = (:darkorange, 0.72), label = "Pre-switch (early ≈ 3.1/yr)") #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9), rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -126,7 +129,7 @@ rate_mean = [mean(view(rate_mat, :, t)) for t in 1:T_len];
 let #hide
     r_lo = [quantile(view(rate_mat, :, t), 0.05) for t in 1:T_len] #hide
     r_hi = [quantile(view(rate_mat, :, t), 0.95) for t in 1:T_len] #hide
-    fig = Figure(size = (780, 310), figure_padding = 14) #hide
+    fig = Figure(size = (780, 355), figure_padding = 14) #hide
     ax = Axis( #hide
         fig[1, 1]; #hide
         title = "Step 3: Posterior Expected Rate Trajectory E[λₜ | y] & 90% Band", #hide
@@ -137,7 +140,8 @@ let #hide
     scatter!(ax, years, disasters; color = (:black, 0.60), markersize = 6.5, label = "Observed annual count") #hide
     band!(ax, years, r_lo, r_hi; color = (:steelblue, 0.30), label = "90% credible band") #hide
     lines!(ax, years, rate_mean; color = :steelblue, linewidth = 2.8, label = "Posterior mean rate E[λₜ | y]") #hide
-    axislegend(ax; position = :rt, labelsize = 10) #hide
+    Legend(fig[2, 1], ax; orientation = :horizontal, framevisible = false, labelsize = 10, tellwidth = false, patchsize = (16, 9), colgap = 14) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -171,7 +175,7 @@ let #hide
     c_lo  = [quantile(view(cum_mat, t, :), 0.05) for t in 1:T_len] #hide
     c_med = [quantile(view(cum_mat, t, :), 0.50) for t in 1:T_len] #hide
     c_hi  = [quantile(view(cum_mat, t, :), 0.95) for t in 1:T_len] #hide
-    fig = Figure(size = (880, 330), figure_padding = 15) #hide
+    fig = Figure(size = (880, 390), figure_padding = 15) #hide
     ax1 = Axis( #hide
         fig[1, 1]; #hide
         title = "Step 4a: Replicated Cumulative Disaster Envelope (90% PI)", #hide
@@ -182,7 +186,7 @@ let #hide
     band!(ax1, years, c_lo, c_hi; color = (:steelblue, 0.28), label = "y_rep 90% envelope") #hide
     lines!(ax1, years, c_med; color = :steelblue, linestyle = :dash, linewidth = 2.0, label = "y_rep median") #hide
     lines!(ax1, years, cumsum(disasters); color = :crimson, linewidth = 2.5, label = "Observed cumulative") #hide
-    axislegend(ax1; position = :lt, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
     ax2 = Axis( #hide
         fig[1, 2]; #hide
         title = "Step 4b: Regime Totals PPC (Pre-1890 vs Post-1890)", #hide
@@ -191,9 +195,10 @@ let #hide
         ylabel = "Replicated datasets", #hide
     ) #hide
     hist!(ax2, [post_1890_sum(r) for r in reps]; bins = 22, color = (:teal, 0.65), label = "Post-1890 y_rep") #hide
-    vlines!(ax2, [post_1890_sum(disasters)]; color = :teal, linestyle = :dash, linewidth = 2.4, label = "Obs post-1890 = $(post_1890_sum(disasters))") #hide
+    vlines!(ax2, [post_1890_sum(disasters)]; color = :teal, linestyle = :dash, linewidth = 2.4, label = "Obs post = $(post_1890_sum(disasters))") #hide
     hist!(ax2, [pre_1890_sum(r) for r in reps]; bins = 22, color = (:darkorange, 0.65), label = "Pre-1890 y_rep") #hide
-    vlines!(ax2, [pre_1890_sum(disasters)]; color = :crimson, linestyle = :dash, linewidth = 2.4, label = "Obs pre-1890 = $(pre_1890_sum(disasters))") #hide
-    axislegend(ax2; position = :rt, labelsize = 9.0) #hide
+    vlines!(ax2, [pre_1890_sum(disasters)]; color = :crimson, linestyle = :dash, linewidth = 2.4, label = "Obs pre = $(pre_1890_sum(disasters))") #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide

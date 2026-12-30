@@ -91,15 +91,16 @@ f_post = rand(Xoshiro(42), posterior_functions)
 # $\pm 2\,\text{sd}$ forecasts:
 
 let #hide
-    fig = Figure(size = (880, 330), figure_padding = 14) #hide
+    fig = Figure(size = (880, 380), figure_padding = 14) #hide
     xs_plot = range(-2.0, 3.3; length = 120) #hide
     ax1 = Axis(fig[1, 1]; title = "Prior Function Draws: random_line()", titlesize = 13, xlabel = "x", ylabel = "f(x)", limits = ((-2.0, 3.3), (-5.0, 5.0))) #hide
-    for f in rand(Xoshiro(11), return_measure(random_line()), 50) #hide
-        lines!(ax1, xs_plot, [f(x) for x in xs_plot]; color = (:steelblue, 0.25), linewidth = 1.2) #hide
+    for (k, f) in enumerate(rand(Xoshiro(11), return_measure(random_line()), 50)) #hide
+        lines!(ax1, xs_plot, [f(x) for x in xs_plot]; color = (:steelblue, 0.25), linewidth = 1.2, label = k == 1 ? "50 prior f draws" : nothing) #hide
     end #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9)) #hide
     ax2 = Axis(fig[1, 2]; title = "Posterior Functions & Future Forecast (±2 sd)", titlesize = 13, xlabel = "x", ylabel = "f(x)", limits = ((-2.0, 3.3), (-2.2, 3.5))) #hide
-    for f in rand(Xoshiro(12), posterior_functions, 50) #hide
-        lines!(ax2, xs_plot, [f(x) for x in xs_plot]; color = (:darkorange, 0.28), linewidth = 1.3) #hide
+    for (k, f) in enumerate(rand(Xoshiro(12), posterior_functions, 50)) #hide
+        lines!(ax2, xs_plot, [f(x) for x in xs_plot]; color = (:darkorange, 0.28), linewidth = 1.3, label = k == 1 ? "Posterior f" : nothing) #hide
     end #hide
     scatter!(ax2, x_grid, y_data; color = :black, markersize = 6, label = "Observed y") #hide
     fut_draws = [predict(Xoshiro(100 + k), future) for k in 1:200] #hide
@@ -107,7 +108,8 @@ let #hide
     fut_2sd  = [2.0 * std(d[j] for d in fut_draws) for j in eachindex(new_x)] #hide
     errorbars!(ax2, new_x, fut_mean, fut_2sd; color = :crimson, whiskerwidth = 8, linewidth = 1.8) #hide
     scatter!(ax2, new_x, fut_mean; color = :crimson, marker = :diamond, markersize = 10, label = "Forecast (±2 sd)") #hide
-    axislegend(ax2; position = :rt, labelsize = 9.5) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (14, 9), colgap = 10) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -136,15 +138,15 @@ non_gaussian_product = multiply_functions(random_line(), random_quadratic())
 deriv_quadratic = differentiate_functions(random_quadratic(); diff_op = ForwardDiff.derivative);
 
 let #hide
-    fig = Figure(size = (880, 330), figure_padding = 14) #hide
+    fig = Figure(size = (880, 390), figure_padding = 14) #hide
     tg = range(0.0, 2.0; length = 200) #hide
     ax1 = Axis(fig[1, 1]; title = "Additive Posterior: add_functions(trend, season)", titlesize = 13, xlabel = "t", ylabel = "signal(t)") #hide
-    for f in rand(Xoshiro(21), ts_post_fns, 40) #hide
-        lines!(ax1, tg, [f(t) for t in tg]; color = (:teal, 0.24), linewidth = 1.3) #hide
+    for (k, f) in enumerate(rand(Xoshiro(21), ts_post_fns, 40)) #hide
+        lines!(ax1, tg, [f(t) for t in tg]; color = (:teal, 0.24), linewidth = 1.3, label = k == 1 ? "Posterior draws" : nothing) #hide
     end #hide
     lines!(ax1, tg, sin.(2π .* tg) .+ 0.5 .* tg; color = :black, linestyle = :dash, linewidth = 2, label = "True signal") #hide
     scatter!(ax1, ts_times, ts_obs; color = :black, markersize = 6, label = "Observations") #hide
-    axislegend(ax1; position = :lt, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (14, 9), colgap = 10) #hide
     xg = range(-1.4, 1.4; length = 160) #hide
     ax2 = Axis(fig[1, 2]; title = "Non-Gaussian Product f(x)·g(x) & Derivative g'(x)", titlesize = 13, xlabel = "x", ylabel = "Value", limits = ((-1.4, 1.4), (-5.5, 5.5))) #hide
     for k in 1:14 #hide
@@ -155,7 +157,8 @@ let #hide
         fd = predict(Xoshiro(70 + k), deriv_quadratic) #hide
         lines!(ax2, xg, [fd(x) for x in xg]; color = (:crimson, 0.40), linestyle = :dash, linewidth = 1.4, label = k == 1 ? "differentiate_functions draws" : nothing) #hide
     end #hide
-    axislegend(ax2; position = :lt, labelsize = 9.0) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (14, 9), rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -209,7 +212,7 @@ law_fresh  = return_measure(fresh_heads(random_coin(a0, b0), n_flips))
 # the exact `BetaBinomial` vs `Binomial` total-heads distributions:
 
 let #hide
-    fig = Figure(size = (880, 330), figure_padding = 15) #hide
+    fig = Figure(size = (880, 395), figure_padding = 15) #hide
     xg = range(-5.5, 5.5; length = 260) #hide
     ax1 = Axis( #hide
         fig[1, 1]; #hide
@@ -223,7 +226,7 @@ let #hide
         μ_draw = predict(Xoshiro(80 + k), random_mixture(3)) #hide
         lines!(ax1, xg, [exp(logdensityof(μ_draw, x)) for x in xg]; color = (clr, 0.82), linewidth = 2.0, label = "Draw $k") #hide
     end #hide
-    axislegend(ax1; position = :rt, labelsize = 8.5, nbanks = 2) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (14, 9), colgap = 12, rowgap = 3) #hide
     ks = collect(0:n_flips) #hide
     p_shared = [exp(logdensityof(law_shared, k)) for k in ks] #hide
     p_fresh  = [exp(logdensityof(law_fresh, k)) for k in ks] #hide
@@ -237,7 +240,8 @@ let #hide
     ) #hide
     barplot!(ax2, ks .- 0.18, p_shared; width = 0.34, color = :steelblue, label = "shared: BetaBinomial(12, 2, 3)") #hide
     barplot!(ax2, ks .+ 0.18, p_fresh;  width = 0.34, color = :darkorange, label = "fresh: Binomial(12, 0.4)") #hide
-    axislegend(ax2; position = :rt, labelsize = 9.0) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (14, 9), rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -271,7 +275,7 @@ round.([mean(d) for d in sample_districts]; digits = 2)
 # the nested variance components immediately visible:
 
 let #hide
-    fig = Figure(size = (780, 320), figure_padding = 15) #hide
+    fig = Figure(size = (780, 365), figure_padding = 15) #hide
     ax = Axis( #hide
         fig[1, 1]; #hide
         title = "3-Level Exchangeable Hierarchy: Districts → Schools → Students", #hide
@@ -293,6 +297,7 @@ let #hide
         end #hide
     end #hide
     vlines!(ax, [5.5, 10.5]; color = (:black, 0.3), linestyle = :dash) #hide
-    axislegend(ax; position = :lt, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax; orientation = :horizontal, framevisible = false, labelsize = 10, tellwidth = false, patchsize = (16, 9), colgap = 16) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide

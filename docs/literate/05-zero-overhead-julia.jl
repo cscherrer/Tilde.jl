@@ -35,7 +35,7 @@ tilde_logd = logdensityof(m_canonical(50.0) | (y = false,), (s = 0.0,)) - logden
 # `@model` tracks the exact analytical log-likelihood $-\log(1 + e^\eta)$ smoothly:
 
 let #hide
-    fig = Figure(size = (760, 305), figure_padding = 15) #hide
+    fig = Figure(size = (760, 365), figure_padding = 15) #hide
     ηs = collect(range(-10.0, 75.0; length = 180)) #hide
     s0_lp = logdensityof(Normal(0.0, 1.0), 0.0) #hide
     tilde_lps = [logdensityof(m_canonical(η) | (y = false,), (s = 0.0,)) - s0_lp for η in ηs] #hide
@@ -45,7 +45,8 @@ let #hide
     lines!(ax, ηs, tilde_lps; color = :steelblue, linewidth = 3.0, label = "Tilde canonicalized @model (exact ∀ η)") #hide
     lines!(ax, ηs[fin], naive_lps[fin]; color = :darkorange, linestyle = :dash, linewidth = 2.4, label = "Naive Float64 1 / (1 + exp(-η))") #hide
     vlines!(ax, [36.74]; color = :crimson, linestyle = :dot, linewidth = 2.2, label = "Float64 precision cliff (η ≈ 36.7 → -Inf)") #hide
-    axislegend(ax; position = :lb, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9), colgap = 14, rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 

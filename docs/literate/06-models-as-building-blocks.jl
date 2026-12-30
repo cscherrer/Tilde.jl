@@ -53,7 +53,7 @@ post_nested = m_nested | (y = 1.2,)
 # exact posteriors of both internal latents inside `m_nested | (y = 1.2,)`:
 
 let #hide
-    fig = Figure(size = (880, 330), figure_padding = 15) #hide
+    fig = Figure(size = (880, 395), figure_padding = 15) #hide
     xg = range(-3.8, 3.8; length = 300) #hide
     ax1 = Axis( #hide
         fig[1, 1]; #hide
@@ -63,12 +63,12 @@ let #hide
         ylabel = "Density", #hide
     ) #hide
     mix_draws = [predict(Xoshiro(100 + k), m_mixture) for k in 1:2_500] #hide
-    hist!(ax1, mix_draws; bins = 42, normalization = :pdf, color = (:teal, 0.35), label = "observe(mixture, sensor) draws") #hide
+    hist!(ax1, mix_draws; bins = 42, normalization = :pdf, color = (:teal, 0.35), label = "observe(mixture, sensor)") #hide
     lines!(ax1, xg, [exp(logdensityof(prior_mixture, x)) for x in xg]; color = :teal, linestyle = :dot, linewidth = 2.0, label = "Clean mixture prior") #hide
     d_nest = return_measure(m_nested) #hide
     lines!(ax1, xg, [exp(logdensityof(Normal(0.0, 1.0), x)) for x in xg]; color = :steelblue, linestyle = :dash, linewidth = 2.0, label = "Base Normal(0, 1)") #hide
-    lines!(ax1, xg, [exp(logdensityof(d_nest, x)) for x in xg]; color = :darkorange, linewidth = 2.5, label = "Nested observe return law") #hide
-    axislegend(ax1; position = :lt, labelsize = 9.0) #hide
+    lines!(ax1, xg, [exp(logdensityof(d_nest, x)) for x in xg]; color = :darkorange, linewidth = 2.5, label = "Nested observe law") #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
     ax2 = Axis( #hide
         fig[1, 2]; #hide
         title = "Internal Trace Posteriors of m_nested | (y = 1.2)", #hide
@@ -79,11 +79,12 @@ let #hide
     xg2 = range(-2.2, 2.8; length = 260) #hide
     p_x0 = marginal(post_nested, (:x, :x)) #hide
     p_y1 = marginal(post_nested, (:x, :y)) #hide
-    lines!(ax2, xg2, [exp(logdensityof(Normal(0.0, 1.0), x)) for x in xg2]; color = (:black, 0.45), linestyle = :dash, linewidth = 1.8, label = "Prior x₀ ~ Normal(0, 1)") #hide
-    lines!(ax2, xg2, [exp(logdensityof(p_x0, x)) for x in xg2]; color = :steelblue, linewidth = 2.5, label = "Origin latent (:x, :x) | y") #hide
+    lines!(ax2, xg2, [exp(logdensityof(Normal(0.0, 1.0), x)) for x in xg2]; color = (:black, 0.45), linestyle = :dash, linewidth = 1.8, label = "Prior x₀ ~ N(0, 1)") #hide
+    lines!(ax2, xg2, [exp(logdensityof(p_x0, x)) for x in xg2]; color = :steelblue, linewidth = 2.5, label = "Origin (:x, :x) | y") #hide
     lines!(ax2, xg2, [exp(logdensityof(p_y1, x)) for x in xg2]; color = :darkorange, linewidth = 2.5, label = "Sensor 1 (:x, :y) | y") #hide
     vlines!(ax2, [1.2]; color = :crimson, linestyle = :dot, linewidth = 2.2, label = "Observed y = 1.2") #hide
-    axislegend(ax2; position = :lt, labelsize = 9.0) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -121,7 +122,7 @@ non_missing = Float64[x for x in draws if !ismissing(x)];
 μ_trun = truncated(μ_base, -1.0, 1.0);
 
 let #hide
-    fig = Figure(size = (880, 340), figure_padding = 15) #hide
+    fig = Figure(size = (880, 400), figure_padding = 15) #hide
     ax1 = Axis( #hide
         fig[1, 1]; #hide
         title = "Censoring (pushforward) vs Truncation (restriction)", #hide
@@ -129,15 +130,15 @@ let #hide
         xlabel = "x", #hide
         ylabel = "Density / boundary atom mass", #hide
     ) #hide
-    ylims!(ax1, -0.02, 0.78) #hide
+    ylims!(ax1, -0.02, 0.68) #hide
     xg = range(-2.6, 2.6; length = 300) #hide
     xi = range(-1.0, 1.0; length = 200) #hide
     lines!(ax1, xg, [exp(logdensityof(μ_base, x)) for x in xg]; linestyle = :dash, linewidth = 2, label = "Base Normal(0, 1)") #hide
-    lines!(ax1, xi, [exp(logdensityof(μ_trun, x)) for x in xi]; linewidth = 2.5, label = "truncated(-1, 1) density") #hide
+    lines!(ax1, xi, [exp(logdensityof(μ_trun, x)) for x in xi]; linewidth = 2.5, label = "truncated(-1, 1)") #hide
     lines!(ax1, xi, [exp(logdensityof(μ_base, x)) for x in xi]; linewidth = 2.5, label = "censor(-1, 1) interior") #hide
     tail_mass = exp(logdensityof(μ_cens, 1.0)) #hide
     stem!(ax1, [-1.0, 1.0], [tail_mass, tail_mass]; stemwidth = 3, trunkwidth = 0, markersize = 10, label = "censor atoms at ±1") #hide
-    axislegend(ax1; position = :rt, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
     ax2 = Axis( #hide
         fig[1, 2]; #hide
         title = "5-Stage Sensor Pipeline (5% missing, atoms at 0 & 100)", #hide
@@ -145,7 +146,9 @@ let #hide
         xlabel = "Sensor reading", #hide
         ylabel = "Count (2,000 draws)", #hide
     ) #hide
-    hist!(ax2, non_missing; bins = 40, color = (:steelblue, 0.75)) #hide
+    hist!(ax2, non_missing; bins = 40, color = (:steelblue, 0.75), label = "Non-missing readings (95%)") #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9)) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -188,7 +191,7 @@ let #hide
     β_ols = sum((xo .- mx) .* (yo .- my)) / sum((xo .- mx) .^ 2) #hide
     α_ols = my - β_ols * mx #hide
     xg = [-2.8, 2.8] #hide
-    fig = Figure(size = (760, 320), figure_padding = 15) #hide
+    fig = Figure(size = (760, 380), figure_padding = 15) #hide
     ax = Axis( #hide
         fig[1, 1]; #hide
         title = "Errors-in-Variables: Latent Covariates x vs Noisy Measurements xobs", #hide
@@ -203,7 +206,8 @@ let #hide
     lines!(ax, xg, α_ols .+ β_ols .* xg; color = :crimson, linestyle = :dash, linewidth = 2.4, label = "Naive OLS on noisy xobs (β̂ = $(round(β_ols; digits = 2)))") #hide
     scatter!(ax, xt, yo; color = :steelblue, markersize = 9, label = "Latent true (xᵢ, yᵢ)") #hide
     scatter!(ax, xo, yo; color = :darkorange, marker = :xcross, markersize = 10, label = "Observed noisy (xobsᵢ, yᵢ)") #hide
-    axislegend(ax; position = :lt, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9), colgap = 14, rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -249,18 +253,21 @@ let #hide
     xg = collect(range(-2.0, 2.0; length = 40)) #hide
     d_ind = rand(Xoshiro(11), indep_prior()^45) #hide
     d_cor = rand(Xoshiro(12), correlated_prior(Σ_ab)^45) #hide
-    fig = Figure(size = (900, 300), figure_padding = 14) #hide
+    fig = Figure(size = (900, 345), figure_padding = 14) #hide
     ax1 = Axis(fig[1, 1]; title = "Independent Prior", titlesize = 12.5, xlabel = "x", ylabel = "α + β x", limits = ((-2, 2), (-6, 6))) #hide
     for k in 1:45 #hide
-        lines!(ax1, xg, d_ind.α[k] .+ d_ind.β[k] .* xg; color = (:steelblue, 0.28), linewidth = 1.3) #hide
+        lines!(ax1, xg, d_ind.α[k] .+ d_ind.β[k] .* xg; color = (:steelblue, 0.28), linewidth = 1.3, label = k == 1 ? "45 draws" : nothing) #hide
     end #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (14, 8)) #hide
     ax2 = Axis(fig[1, 2]; title = "Correlated MvNormal Prior (ρ = 0.87)", titlesize = 12.5, xlabel = "x", limits = ((-2, 2), (-6, 6))) #hide
     for k in 1:45 #hide
-        lines!(ax2, xg, d_cor.ab[1, k] .+ d_cor.ab[2, k] .* xg; color = (:teal, 0.28), linewidth = 1.3) #hide
+        lines!(ax2, xg, d_cor.ab[1, k] .+ d_cor.ab[2, k] .* xg; color = (:teal, 0.28), linewidth = 1.3, label = k == 1 ? "45 draws" : nothing) #hide
     end #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (14, 8)) #hide
     ax3 = Axis(fig[1, 3]; title = "Dirac Point-Mass Collapse", titlesize = 12.5, xlabel = "x", limits = ((-2, 2), (-6, 6))) #hide
     band!(ax3, xg, 1.0 .+ 2.0 .* xg .- 1.0, 1.0 .+ 2.0 .* xg .+ 1.0; color = (:darkorange, 0.25), label = "±2σ noise") #hide
     lines!(ax3, xg, 1.0 .+ 2.0 .* xg; color = :darkorange, linewidth = 2.8, label = "α=1, β=2") #hide
-    axislegend(ax3; position = :lt, labelsize = 9.0) #hide
+    Legend(fig[2, 3], ax3; orientation = :horizontal, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (14, 8), colgap = 10) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide

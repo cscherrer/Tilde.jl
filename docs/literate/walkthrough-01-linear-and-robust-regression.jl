@@ -31,7 +31,7 @@ y_obs[19] += 7.0;
 # and two large positive spikes:
 
 let #hide
-    fig = Figure(size = (720, 310), figure_padding = 14) #hide
+    fig = Figure(size = (720, 350), figure_padding = 14) #hide
     ax = Axis( #hide
         fig[1, 1]; #hide
         title = "Step 1: Raw Sensor Calibration Readings (N = 20)", #hide
@@ -43,7 +43,8 @@ let #hide
     lines!(ax, [-2.2, 2.2], 2.0 .+ 1.5 .* [-2.2, 2.2]; color = (:black, 0.45), linestyle = :dot, linewidth = 1.8, label = "Underlying calibration trend") #hide
     scatter!(ax, x_obs[inliers], y_obs[inliers]; color = :steelblue, markersize = 9, label = "Clean readings (18)") #hide
     scatter!(ax, x_obs[[17, 19]], y_obs[[17, 19]]; color = :crimson, marker = :xcross, markersize = 13, label = "Transient voltage spikes (2)") #hide
-    axislegend(ax; position = :lt, labelsize = 10) #hide
+    Legend(fig[2, 1], ax; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9), colgap = 12) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -75,7 +76,7 @@ prior_sim = rand(Xoshiro(1), linear_reg(x_obs)^80);
 # Visualizing 60 prior regression lines $\alpha + \beta x$ against the observed readings:
 
 let #hide
-    fig = Figure(size = (720, 310), figure_padding = 14) #hide
+    fig = Figure(size = (720, 350), figure_padding = 14) #hide
     ax = Axis( #hide
         fig[1, 1]; #hide
         title = "Step 2: Prior Predictive Regression Lines (α, β ~ Normal(0, 5))", #hide
@@ -86,10 +87,11 @@ let #hide
     ) #hide
     xg = [-2.2, 2.2] #hide
     for k in 1:60 #hide
-        lines!(ax, xg, prior_sim.α[k] .+ prior_sim.β[k] .* xg; color = (:steelblue, 0.22), linewidth = 1.3) #hide
+        lines!(ax, xg, prior_sim.α[k] .+ prior_sim.β[k] .* xg; color = (:steelblue, 0.22), linewidth = 1.3, label = k == 1 ? "Prior lines α + β x" : nothing) #hide
     end #hide
     scatter!(ax, x_obs, y_obs; color = :black, markersize = 7, label = "Observed y_obs") #hide
-    axislegend(ax; position = :lt, labelsize = 10) #hide
+    Legend(fig[2, 1], ax; orientation = :horizontal, framevisible = false, labelsize = 10, tellwidth = false, patchsize = (16, 9), colgap = 14) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -134,7 +136,7 @@ let #hide
     med_n = [quantile(view(mat, :, j), 0.50) for j in eachindex(xg)] #hide
     hi_n  = [quantile(view(mat, :, j), 0.95) for j in eachindex(xg)] #hide
     rep_devs_n = [max_deviation(r) for r in rand(Xoshiro(31), y_rep_normal, 1_000)] #hide
-    fig = Figure(size = (880, 330), figure_padding = 15) #hide
+    fig = Figure(size = (880, 390), figure_padding = 15) #hide
     ax1 = Axis( #hide
         fig[1, 1]; #hide
         title = "Step 3a: Gaussian Fit Pulled by Two Outliers", #hide
@@ -142,12 +144,12 @@ let #hide
         xlabel = "Input voltage x", #hide
         ylabel = "Sensor reading y", #hide
     ) #hide
-    band!(ax1, xg, lo_n, hi_n; color = (:darkorange, 0.25), label = "Normal 90% credible band") #hide
-    lines!(ax1, xg, med_n; color = :darkorange, linewidth = 2.6, label = "Normal posterior median") #hide
+    band!(ax1, xg, lo_n, hi_n; color = (:darkorange, 0.25), label = "Normal 90% band") #hide
+    lines!(ax1, xg, med_n; color = :darkorange, linewidth = 2.6, label = "Normal median") #hide
     lines!(ax1, xg, 2.0 .+ 1.5 .* xg; color = :black, linestyle = :dot, linewidth = 1.8, label = "True calibration line") #hide
     scatter!(ax1, x_obs, y_obs; color = :black, markersize = 7) #hide
     scatter!(ax1, x_obs[[17, 19]], y_obs[[17, 19]]; color = :crimson, marker = :xcross, markersize = 12, label = "Spikes") #hide
-    axislegend(ax1; position = :lt, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
     ax2 = Axis( #hide
         fig[1, 2]; #hide
         title = "Step 3b: Normal PPC on Max Deviation (p = $(round(pval_normal; digits = 3)))", #hide
@@ -157,7 +159,8 @@ let #hide
     ) #hide
     hist!(ax2, rep_devs_n; bins = 26, color = (:darkorange, 0.65), label = "Normal y_rep") #hide
     vlines!(ax2, [max_deviation(y_obs)]; color = :crimson, linestyle = :dash, linewidth = 2.5, label = "Observed max dev") #hide
-    axislegend(ax2; position = :rt, labelsize = 9.5) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9), colgap = 12) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -214,7 +217,7 @@ let #hide
     f_med = [median(r[j] for r in y_new_draws) for j in eachindex(x_new)] #hide
     f_lo  = [quantile([r[j] for r in y_new_draws], 0.10) for j in eachindex(x_new)] #hide
     f_hi  = [quantile([r[j] for r in y_new_draws], 0.90) for j in eachindex(x_new)] #hide
-    fig = Figure(size = (880, 340), figure_padding = 15) #hide
+    fig = Figure(size = (880, 410), figure_padding = 15) #hide
     ax1 = Axis( #hide
         fig[1, 1]; #hide
         title = "Step 4a: Robust StudentT Fit & Out-of-Sample Forecasts", #hide
@@ -223,7 +226,7 @@ let #hide
         ylabel = "Sensor reading y", #hide
     ) #hide
     lines!(ax1, xg, med_n; color = :darkorange, linewidth = 2.2, linestyle = :dash, label = "Normal median (pulled)") #hide
-    band!(ax1, xg, lo_r, hi_r; color = (:steelblue, 0.30), label = "StudentT 90% line band") #hide
+    band!(ax1, xg, lo_r, hi_r; color = (:steelblue, 0.30), label = "StudentT 90% band") #hide
     lines!(ax1, xg, med_r; color = :steelblue, linewidth = 2.6, label = "StudentT median") #hide
     lines!(ax1, xg, 2.0 .+ 1.5 .* xg; color = :black, linestyle = :dot, linewidth = 1.8, label = "True line (β = 1.5)") #hide
     inlier_idx = [i for i in eachindex(x_obs) if !(i in (17, 19))] #hide
@@ -231,7 +234,7 @@ let #hide
     scatter!(ax1, x_obs[[17, 19]], y_obs[[17, 19]]; color = :crimson, marker = :xcross, markersize = 12) #hide
     rangebars!(ax1, x_new, f_lo, f_hi; color = :teal, whiskerwidth = 8, linewidth = 2.2) #hide
     scatter!(ax1, x_new, f_med; color = :teal, marker = :diamond, markersize = 10, label = "Forecast y_new (±80% PI)") #hide
-    axislegend(ax1; position = :lt, labelsize = 9.5) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, nbanks = 3, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
     ax2 = Axis( #hide
         fig[1, 2]; #hide
         title = "Step 4b: Posterior Slope β Recovery", #hide
@@ -242,6 +245,7 @@ let #hide
     hist!(ax2, [d.β for d in draws_normal]; bins = 28, color = (:darkorange, 0.60), label = "Normal β (biased)") #hide
     hist!(ax2, [d.β for d in draws_robust]; bins = 28, color = (:steelblue, 0.70), label = "Robust StudentT β") #hide
     vlines!(ax2, [1.5]; color = :black, linestyle = :dash, linewidth = 2.4, label = "True β = 1.5") #hide
-    axislegend(ax2; position = :rt, labelsize = 10) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (15, 9), colgap = 10, rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide

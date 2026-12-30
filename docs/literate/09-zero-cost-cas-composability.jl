@@ -122,7 +122,7 @@ let #hide
         push!(t_mono,     max(1.0, float(min_ns(c_mon, p_mono)))) #hide
         push!(t_loop,     max(1.0, float(min_ns(p -> handwritten_loop_logd(xk, yk, p.α, p.β, p.σ), p_mono)))) #hide
     end #hide
-    fig = Figure(size = (760, 320), figure_padding = 14) #hide
+    fig = Figure(size = (760, 365), figure_padding = 14) #hide
     ax = Axis( #hide
         fig[1, 1]; #hide
         title = "Zero-Cost Abstraction: Log-Density Latency vs Dataset Size N", #hide
@@ -133,9 +133,10 @@ let #hide
         yscale = log10, #hide
     ) #hide
     scatterlines!(ax, ns_grid, t_loop; linewidth = 2.5, markersize = 9, color = :crimson, label = "Handwritten O(N) loop") #hide
-    scatterlines!(ax, ns_grid, t_mono; linewidth = 2.5, markersize = 9, color = :steelblue, label = "Monolithic Tilde (O(1) staged)") #hide
-    scatterlines!(ax, ns_grid, t_composed; linewidth = 2.5, linestyle = :dash, markersize = 9, color = :darkorange, label = "5-Layer Composed Tilde (O(1) staged)") #hide
-    axislegend(ax; position = :lt, labelsize = 9.5) #hide
+    scatterlines!(ax, ns_grid, t_mono; linewidth = 2.5, markersize = 9, color = :steelblue, label = "Monolithic Tilde (O(1))") #hide
+    scatterlines!(ax, ns_grid, t_composed; linewidth = 2.5, linestyle = :dash, markersize = 9, color = :darkorange, label = "5-Layer Composed Tilde (O(1))") #hide
+    Legend(fig[2, 1], ax; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9), colgap = 12) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -173,20 +174,21 @@ nl_draw  = predict(Xoshiro(17), nl_inst);
 # Visualizing all three state-space regimes generated from the single `statespace` `@model`:
 
 let #hide
-    fig = Figure(size = (900, 290), figure_padding = 14) #hide
+    fig = Figure(size = (900, 355), figure_padding = 14) #hide
     ts = collect(1:24) #hide
     ax1 = Axis(fig[1, 1]; title = "Discrete HMM (Exact Sum-Product)", titlesize = 12, xlabel = "Step t", ylabel = "Value") #hide
     lines!(ax1, ts, [μ_hmm[s] for s in hmm_draw.x]; color = :steelblue, linewidth = 2.4, label = "State mean μ[xₜ]") #hide
     scatter!(ax1, ts, hmm_draw.y; color = :darkorange, markersize = 7, label = "Observed yₜ") #hide
-    axislegend(ax1; position = :rb, labelsize = 8.5) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 8.8, tellwidth = false, patchsize = (14, 8), rowgap = 2) #hide
     ax2 = Axis(fig[1, 2]; title = "Linear-Gaussian (Exact Kalman)", titlesize = 12, xlabel = "Step t") #hide
     lines!(ax2, ts, lg_draw.x; color = :teal, linewidth = 2.4, label = "Latent xₜ") #hide
     scatter!(ax2, ts, lg_draw.y; color = :darkorange, markersize = 7, label = "Observed yₜ") #hide
-    axislegend(ax2; position = :rb, labelsize = 8.5) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 8.8, tellwidth = false, patchsize = (14, 8), rowgap = 2) #hide
     ax3 = Axis(fig[1, 3]; title = "Nonlinear Sin–Poisson (Joint Log-Density)", titlesize = 12, xlabel = "Step t") #hide
     barplot!(ax3, ts, nl_draw.y; color = (:crimson, 0.45), label = "Count yₜ") #hide
     lines!(ax3, ts, exp.(0.7 .+ nl_draw.x); color = :black, linewidth = 2.2, label = "Rate exp(0.7 + xₜ)") #hide
-    axislegend(ax3; position = :rt, labelsize = 8.5) #hide
+    Legend(fig[2, 3], ax3; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 8.8, tellwidth = false, patchsize = (14, 8), rowgap = 2) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -227,7 +229,7 @@ reconstructed_posteriors = [
 # smaller groups shrink more strongly toward the hyperparameter mean $\mu = 0.75$:
 
 let #hide
-    fig = Figure(size = (760, 300), figure_padding = 14) #hide
+    fig = Figure(size = (760, 365), figure_padding = 14) #hide
     θg = range(-1.5, 2.8; length = 260) #hide
     ax = Axis(fig[1, 1]; title = "Rao–Blackwellized Group Posteriors Reconstructed After collapse(group, :θ)", titlesize = 12.5, xlabel = "Group latent effect θ_g", ylabel = "Exact conditional posterior density") #hide
     vlines!(ax, [hyper_draw.μ]; color = (:black, 0.5), linestyle = :dash, linewidth = 2.0, label = "Population mean μ = 0.75") #hide
@@ -236,7 +238,8 @@ let #hide
         dg = reconstructed_posteriors[g] #hide
         lines!(ax, θg, [exp(logdensityof(dg, x)) for x in θg]; color = clrs[g], linewidth = 2.5, label = "Group $g (n = $(group_sizes[g]), ȳ = $(round(mean(observed_groups[g]); digits = 2)))") #hide
     end #hide
-    axislegend(ax; position = :lt, labelsize = 9.0) #hide
+    Legend(fig[2, 1], ax; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9), colgap = 14, rowgap = 3) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -259,7 +262,7 @@ simplified = simplify_circuit(circuit)
 x_marginal = marginal(simplified, :x)
 
 let #hide
-    fig = Figure(size = (880, 320), figure_padding = 15) #hide
+    fig = Figure(size = (880, 360), figure_padding = 15) #hide
     xg = collect(range(-2.8, 6.8; length = 110)) #hide
     yg = collect(range(0.02, 3.2; length = 90)) #hide
     zmat = [exp(logdensityof(simplified, (x = x, y = y))) for x in xg, y in yg] #hide
@@ -267,7 +270,8 @@ let #hide
     contourf!(ax1, xg, yg, zmat; levels = 14, colormap = :Blues) #hide
     ax2 = Axis(fig[1, 2]; title = "Exact O(1) Extracted Marginal over x", titlesize = 12.5, xlabel = "x", ylabel = "Marginal density p(x)") #hide
     lines!(ax2, xg, [exp(logdensityof(x_marginal, x)) for x in xg]; color = :steelblue, linewidth = 2.6, label = "marginal(simplified, :x)") #hide
-    axislegend(ax2; position = :lt, labelsize = 9.5) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, framevisible = false, labelsize = 9.5, tellwidth = false, patchsize = (16, 9)) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
 
@@ -312,12 +316,12 @@ slot_posteriors = [
 # exact posteriors of the three active coins projected out of the $\infty$-coin environment:
 
 let #hide
-    fig = Figure(size = (880, 320), figure_padding = 15) #hide
+    fig = Figure(size = (880, 410), figure_padding = 15) #hide
     ax1 = Axis(fig[1, 1]; title = "Prequential MDL Accumulation Matches Batch Marginal", titlesize = 12.5, xlabel = "Token transition t", ylabel = "Cumulative codelength (nats)") #hide
     ts = collect(1:length(step_losses)) #hide
     scatterlines!(ax1, ts, cumsum(step_losses); color = :steelblue, linewidth = 2.5, markersize = 8, label = "Online -∑ log p(xₛ | x_{<s})") #hide
     hlines!(ax1, [prequential_total]; color = :crimson, linestyle = :dash, linewidth = 2.2, label = "Batch Dirichlet–Multinomial total") #hide
-    axislegend(ax1; position = :lt, labelsize = 9.0) #hide
+    Legend(fig[2, 1], ax1; orientation = :horizontal, nbanks = 2, framevisible = false, labelsize = 9.0, tellwidth = false, patchsize = (15, 9), rowgap = 3) #hide
     pg = range(0.005, 0.995; length = 240) #hide
     ax2 = Axis(fig[1, 2]; title = "InfiniteIID(Beta(2,2)) Projected to 3 Active Coins", titlesize = 12.5, xlabel = "Coin bias p", ylabel = "Posterior density") #hide
     lines!(ax2, pg, [exp(logdensityof(Beta(2.0, 2.0), p)) for p in pg]; color = :gray45, linestyle = :dot, linewidth = 2.0, label = "Unqueried ∞ coins: Beta(2, 2)") #hide
@@ -325,8 +329,9 @@ let #hide
     clrs = [:steelblue, :crimson, :teal] #hide
     for k in 1:3 #hide
         dk = slot_posteriors[k] #hide
-        lines!(ax2, pg, [exp(logdensityof(dk, p)) for p in pg]; color = clrs[k], linewidth = 2.5, label = "$(lbls[k]): $dk") #hide
+        lines!(ax2, pg, [exp(logdensityof(dk, p)) for p in pg]; color = clrs[k], linewidth = 2.5, label = "$(lbls[k]): Beta($(Int(MeasureBase.paramsof(dk).α)), $(Int(MeasureBase.paramsof(dk).β)))") #hide
     end #hide
-    axislegend(ax2; position = :ct, labelsize = 8.5) #hide
+    Legend(fig[2, 2], ax2; orientation = :horizontal, nbanks = 4, framevisible = false, labelsize = 8.8, tellwidth = false, patchsize = (15, 8), rowgap = 2) #hide
+    rowgap!(fig.layout, 1, 6) #hide
     fig #hide
 end #hide
