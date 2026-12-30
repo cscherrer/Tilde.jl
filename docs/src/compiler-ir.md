@@ -6,18 +6,87 @@ CurrentModule = Tilde
 
 Tilde separates **program syntax, lexical scope, trace addressing, and staged Julia code generation** (owned by `Tilde.jl`) from **mathematical measure algebra, symbolic simplification, and multi-stage reduction compilation** (owned by `MeasureTheory.jl`).
 
-```mermaid
-flowchart TD
-    A["@model surface syntax"] --> B["1. Front-End & Closure Lifting (Tilde: src/frontend/, src/codegen/)"]
-    B --> C["2. Level 1 Structured Program IR (Tilde: L1Model, src/ir/)"]
-    C --> T["Program Transformations (Tilde: predictive, prior, parameterize, intervene)"]
-    T --> C
-    C --> D["3a. Semantic Lowering (Tilde: src/lowering/ -> ModelSemantics)"]
-    D --> E["MeasureTheory.Symbolic CAS (e-graph saturation, disintegration, densityplan, samplingplan)"]
-    E --> F["3b. Multi-Stage Reduction Compiler (MeasureTheory.Symbolic: StageEnv, Welford, QR, SumLog)"]
-    F --> G["0-byte CompiledLogDensity & @generated logdensity_rel (Tilde)"]
-    C --> H["3c. Residual Imperative Codegen (Tilde: src/ir/level2.jl, level3.jl)"]
-```
+````@raw html
+<svg viewBox="0 0 820 496" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Tilde and MeasureTheory Compiler and Measure IR Pipeline" style="max-width: 820px; width: 100%; height: auto; display: block; margin: 1.4rem auto; font-family: Lato, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+  <defs>
+    <marker id="ir-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="currentColor" fill-opacity="0.65"/>
+    </marker>
+  </defs>
+
+  <!-- Legend -->
+  <g font-size="11.5" fill="currentColor" fill-opacity="0.85">
+    <rect x="95" y="8" width="13" height="13" rx="3" fill="#3b82f6" fill-opacity="0.20" stroke="#3b82f6" stroke-width="1.4"/>
+    <text x="114" y="18.5">Tilde.jl (Syntax &amp; IR)</text>
+
+    <rect x="255" y="8" width="13" height="13" rx="3" fill="#8b5cf6" fill-opacity="0.20" stroke="#8b5cf6" stroke-width="1.4"/>
+    <text x="274" y="18.5">L1 Program Transforms</text>
+
+    <rect x="432" y="8" width="13" height="13" rx="3" fill="#0d9488" fill-opacity="0.22" stroke="#0d9488" stroke-width="1.4"/>
+    <text x="451" y="18.5">MeasureTheory.Symbolic</text>
+
+    <rect x="618" y="8" width="13" height="13" rx="3" fill="#d97706" fill-opacity="0.22" stroke="#d97706" stroke-width="1.4"/>
+    <text x="637" y="18.5">Staged Machine Code</text>
+  </g>
+
+  <!-- Row 1: @model Surface Syntax -->
+  <rect x="120" y="34" width="360" height="48" rx="8" fill="#3b82f6" fill-opacity="0.13" stroke="#3b82f6" stroke-opacity="0.78" stroke-width="1.6"/>
+  <text x="300" y="54" text-anchor="middle" font-size="13.5" font-weight="700" fill="currentColor">@model Surface Syntax</text>
+  <text x="300" y="72" text-anchor="middle" font-size="11.2" font-family="JuliaMono, monospace" fill="currentColor" fill-opacity="0.76">Julia AST · lexical scope · closures · submodels</text>
+
+  <line x1="300" y1="82" x2="300" y2="105" stroke="currentColor" stroke-opacity="0.58" stroke-width="1.7" marker-end="url(#ir-arrow)"/>
+
+  <!-- Row 2: Front-End & Closure Lifting -->
+  <rect x="80" y="107" width="440" height="52" rx="8" fill="#3b82f6" fill-opacity="0.13" stroke="#3b82f6" stroke-opacity="0.78" stroke-width="1.6"/>
+  <text x="300" y="128" text-anchor="middle" font-size="13.5" font-weight="700" fill="currentColor">1. Front-End &amp; Closure Lifting (Tilde)</text>
+  <text x="300" y="147" text-anchor="middle" font-size="11" font-family="JuliaMono, monospace" fill="currentColor" fill-opacity="0.76">Base.JuliaLowering · BoxedCaptureError · lifted RGFs</text>
+
+  <line x1="300" y1="159" x2="300" y2="182" stroke="currentColor" stroke-opacity="0.58" stroke-width="1.7" marker-end="url(#ir-arrow)"/>
+
+  <!-- Row 3: Level 1 Structured Program IR + Program Transformations -->
+  <rect x="80" y="184" width="440" height="56" rx="8" fill="#3b82f6" fill-opacity="0.13" stroke="#3b82f6" stroke-opacity="0.78" stroke-width="1.6"/>
+  <text x="300" y="206" text-anchor="middle" font-size="13.5" font-weight="700" fill="currentColor">2. Level 1 Structured Program IR (Tilde: L1Model)</text>
+  <text x="300" y="226" text-anchor="middle" font-size="11" font-family="JuliaMono, monospace" fill="currentColor" fill-opacity="0.76">inline_submodels · link canonicalization · site optics</text>
+
+  <!-- Round-trip arrows to Program Transformations -->
+  <line x1="520" y1="203" x2="566" y2="203" stroke="currentColor" stroke-opacity="0.58" stroke-width="1.6" marker-end="url(#ir-arrow)"/>
+  <line x1="568" y1="221" x2="522" y2="221" stroke="currentColor" stroke-opacity="0.58" stroke-width="1.6" marker-end="url(#ir-arrow)"/>
+
+  <rect x="568" y="180" width="238" height="64" rx="8" fill="#8b5cf6" fill-opacity="0.13" stroke="#8b5cf6" stroke-opacity="0.78" stroke-width="1.6"/>
+  <text x="687" y="200" text-anchor="middle" font-size="13" font-weight="700" fill="currentColor">Program Transformations</text>
+  <text x="687" y="218" text-anchor="middle" font-size="10.8" font-family="JuliaMono, monospace" fill="currentColor" fill-opacity="0.78">predictive · prior</text>
+  <text x="687" y="234" text-anchor="middle" font-size="10.8" font-family="JuliaMono, monospace" fill="currentColor" fill-opacity="0.78">parameterize · intervene</text>
+
+  <!-- Branch Left (3a Symbolic) and Branch Right (3c Residual Imperative) -->
+  <line x1="250" y1="240" x2="250" y2="269" stroke="currentColor" stroke-opacity="0.58" stroke-width="1.7" marker-end="url(#ir-arrow)"/>
+  <path d="M 455 240 L 455 256 L 653 256 L 653 423" fill="none" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.7" stroke-dasharray="5,4" marker-end="url(#ir-arrow)"/>
+  <text x="644" y="344" text-anchor="end" font-size="11" fill="currentColor" fill-opacity="0.70">imperative fallback (while / array mutation)</text>
+
+  <!-- Row 4 Left: 3a Semantic Lowering -->
+  <rect x="40" y="271" width="420" height="54" rx="8" fill="#3b82f6" fill-opacity="0.13" stroke="#3b82f6" stroke-opacity="0.78" stroke-width="1.6"/>
+  <text x="250" y="293" text-anchor="middle" font-size="13.5" font-weight="700" fill="currentColor">3a. Semantic Lowering → ModelSemantics</text>
+  <text x="250" y="312" text-anchor="middle" font-size="11" font-family="JuliaMono, monospace" fill="currentColor" fill-opacity="0.76">IndexedProduct · Scan · Joint · hierarchical SitePath</text>
+
+  <line x1="250" y1="325" x2="250" y2="348" stroke="currentColor" stroke-opacity="0.58" stroke-width="1.7" marker-end="url(#ir-arrow)"/>
+
+  <!-- Row 5 Left: MeasureTheory.Symbolic CAS & Multi-Stage Reductions -->
+  <rect x="40" y="350" width="420" height="56" rx="8" fill="#0d9488" fill-opacity="0.15" stroke="#0d9488" stroke-opacity="0.82" stroke-width="1.6"/>
+  <text x="250" y="372" text-anchor="middle" font-size="13.5" font-weight="700" fill="currentColor">MeasureTheory.Symbolic CAS &amp; Reductions</text>
+  <text x="250" y="392" text-anchor="middle" font-size="10.8" font-family="JuliaMono, monospace" fill="currentColor" fill-opacity="0.78">e-graph saturation · disintegration · Welford / QR / SumLog</text>
+
+  <line x1="250" y1="406" x2="250" y2="425" stroke="currentColor" stroke-opacity="0.58" stroke-width="1.7" marker-end="url(#ir-arrow)"/>
+
+  <!-- Row 6 Left: 3b Staged CompiledLogDensity & @generated logdensity_rel -->
+  <rect x="40" y="427" width="420" height="58" rx="8" fill="#d97706" fill-opacity="0.15" stroke="#d97706" stroke-opacity="0.82" stroke-width="1.6"/>
+  <text x="250" y="449" text-anchor="middle" font-size="13.2" font-weight="700" fill="currentColor">3b. CompiledLogDensity &amp; @generated logdensity_rel</text>
+  <text x="250" y="469" text-anchor="middle" font-size="10.8" font-family="JuliaMono, monospace" fill="currentColor" fill-opacity="0.78">0-byte O(1) STAGE_EVAL · recondition · exact marginals</text>
+
+  <!-- Row 6 Right: 3c Residual Imperative Staged Codegen -->
+  <rect x="500" y="427" width="306" height="58" rx="8" fill="#d97706" fill-opacity="0.15" stroke="#d97706" stroke-opacity="0.82" stroke-width="1.6"/>
+  <text x="653" y="449" text-anchor="middle" font-size="13.2" font-weight="700" fill="currentColor">3c. Residual Imperative Codegen</text>
+  <text x="653" y="469" text-anchor="middle" font-size="10.8" font-family="JuliaMono, monospace" fill="currentColor" fill-opacity="0.78">Level 2/3 liveness &amp; 0-byte Dual PDMPs</text>
+</svg>
+````
 
 ## Pipeline Stages and Package Ownership
 
