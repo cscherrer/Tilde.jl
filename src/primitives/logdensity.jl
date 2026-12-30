@@ -94,3 +94,21 @@ end
     @reset ctx.ℓ += logdensity_def(d, zj)
     (xj, ctx)
 end
+
+# Support evaluating single-site identity-return `ModelClosure` wrappers
+# (e.g. `@model (μ, σ) begin y ~ Normal(μ, σ); return y end`) directly on
+# unwrapped scalar/array variates inside combinators like `For`.
+@inline function _wrap_single_site_val(cm::AbstractConditionalModel, val)
+    cm isa ModelClosure || throw(ArgumentError("Expected a NamedTuple trace for $(model(cm)), got $(typeof(val))"))
+    s = _single_identity_return_site(cm)
+    s === nothing &&
+        throw(ArgumentError("Expected a NamedTuple trace for $(model(cm)), got $(typeof(val))"))
+    return NamedTuple{(s,)}((val,))
+end
+
+@inline MeasureBase.logdensityof_impl(cm::AbstractConditionalModel, val) =
+    MeasureBase.logdensityof_impl(cm, _wrap_single_site_val(cm, val))
+@inline MeasureBase.unsafe_logdensityof(cm::AbstractConditionalModel, val) =
+    MeasureBase.unsafe_logdensityof(cm, _wrap_single_site_val(cm, val))
+@inline MeasureBase.logdensity_def(cm::AbstractConditionalModel, val) =
+    MeasureBase.logdensity_def(cm, _wrap_single_site_val(cm, val))

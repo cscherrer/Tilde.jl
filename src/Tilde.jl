@@ -127,6 +127,11 @@ include("primitives/logdensity_rel.jl")
 
 include("transforms/utils.jl")
 
+include("composability/pushforward.jl")
+include("composability/decorators.jl")
+include("composability/combinators.jl")
+include("composability/transforms.jl")
+
 Base.copy(m::AbstractModel) = m
 Base.copy(cl::ModelClosure) = model(cl)(rmap(_copy_arg, argvals(cl)))
 

@@ -85,6 +85,50 @@ function _block_contains_return(blk::L1Block)::Bool
     return false
 end
 
+# Recognize a pure single-site wrapper `@model (...) begin s ~ D; return s end`
+# whose trace `(; s = v)` and return value `v` are canonically isomorphic.
+function _single_identity_return_site(ir::L1Model)::Union{Symbol,Nothing}
+    (ir.has_return && length(ir.sites) == 1) || return nothing
+    stmts = ir.body.stmts
+    isempty(stmts) && return nothing
+    last_s = stmts[end]
+    (last_s isa L1Return && last_s.val isa L1Var) || return nothing
+    ret_id = (last_s.val::L1Var).id
+
+    site_stmt = nothing
+    site_idx = 0
+    for (i, s) in enumerate(@view stmts[1:(end - 1)])
+        _block_stmt_has_site_or_return(s) && !(s isa L1Site) && return nothing
+        if s isa L1Site
+            site_stmt !== nothing && return nothing
+            (s.optic isa L1IdentityOptic && length(s.path.segments) == 1 && s.target == ret_id) ||
+                return nothing
+            site_stmt = s
+            site_idx = i
+        end
+    end
+    site_stmt === nothing && return nothing
+    # Ensure `ret_id` is not reassigned after `site_idx`
+    for s in @view stmts[(site_idx + 1):(end - 1)]
+        (s isa L1Assign && s.lhs == ret_id) && return nothing
+    end
+    return site_stmt.path.segments[1]
+end
+
+function _block_stmt_has_site_or_return(s::L1Stmt)::Bool
+    (s isa L1Site || s isa L1Return) && return true
+    if s isa L1If
+        return any(_block_stmt_has_site_or_return, s.then_body.stmts) ||
+               any(_block_stmt_has_site_or_return, s.else_body.stmts)
+    elseif s isa L1For || s isa L1While
+        return any(_block_stmt_has_site_or_return, s.body.stmts)
+    end
+    return false
+end
+
+_single_identity_return_site(m::Model) = _single_identity_return_site(model_ir(m)::L1Model)
+_single_identity_return_site(cm::ModelClosure) = _single_identity_return_site(model(cm))
+
 _stmt_expr_contains_return(::L1Stmt) = false
 
 function _make_l1_namedtuple(names::Vector{Symbol}, vals::Vector{L1Expr})::L1Expr
@@ -252,7 +296,19 @@ function _resolve_concrete_submodel_call(
     meas::L1Expr,
     env::Dict{BindingId,_StaticModelVal},
 )
-    # Direct `ModelClosure` variable `μ ~ m`
+    # Direct `ModelClosure` variable `μ ~ m` or literal `L1Lit(mc::ModelClosure)`
+    if meas isa L1Lit && meas.val isa ModelClosure
+        mc_lit = meas.val::ModelClosure
+        M_lit = typeof(model(mc_lit))
+        if M_lit <: Model && isconcretetype(M_lit)
+            A2 = M_lit.parameters[1]
+            cnames = Symbol[fieldnames(A2)...]
+            av_nt = argvals(mc_lit)
+            ordered = L1Expr[L1Lit(getfield(av_nt, cn)) for cn in cnames]
+            return (M_lit, cnames, ordered, nothing)
+        end
+        return nothing
+    end
     if meas isa L1Var
         sv = get(env, meas.id, nothing)
         if sv isa _KnownClosureArg
@@ -264,7 +320,7 @@ function _resolve_concrete_submodel_call(
         return nothing
     end
 
-    # Model call `sub(...)` or `(@model ...)()`
+    # Model call `sub(...)` or `(@model ...)()` or splatted `Core.kwcall(nt, sub)`
     fn_ex, kwargs, pos_args = if meas isa L1Measure && meas.head in (:call, :leaf_call)
         (meas.fn, meas.kwargs, meas.args)
     elseif meas isa L1Call
@@ -272,6 +328,25 @@ function _resolve_concrete_submodel_call(
     elseif meas isa L1KwCall
         (meas.fn, meas.kwargs, meas.args)
     else
+        return nothing
+    end
+
+    if fn_ex isa L1Global && fn_ex.ref == GlobalRef(Core, :kwcall) &&
+       isempty(kwargs) && length(pos_args) == 2
+        nt_kw_ex = pos_args[1]
+        callee_ex = pos_args[2]
+        M_kw = if callee_ex isa L1Lit && callee_ex.val isa Model
+            typeof(callee_ex.val)
+        elseif callee_ex isa L1Var
+            sv = get(env, callee_ex.id, nothing)
+            sv isa _KnownModel ? sv.M : nothing
+        else
+            nothing
+        end
+        if M_kw !== nothing && M_kw <: Model && isconcretetype(M_kw)
+            A_kw = M_kw.parameters[1]
+            return (M_kw, Symbol[fieldnames(A_kw)...], nothing, nt_kw_ex)
+        end
         return nothing
     end
 
@@ -359,7 +434,7 @@ function inline_submodels(
         end
     end
 
-    active_stack = Tuple{Module,UInt64}[(ir.mod, root_id)]
+    active_stack = Tuple{Module,UInt64,Any}[(ir.mod, root_id, argsT)]
 
     function inline_block(blk::L1Block)::L1Block
         out = L1Stmt[]
@@ -369,8 +444,14 @@ function inline_submodels(
                 if bm !== nothing && bm.is_assigned_once
                     if s.rhs isa L1Lit && s.rhs.val isa Model
                         env[s.lhs] = _KnownModel(typeof(s.rhs.val))
+                    elseif s.rhs isa L1Lit && s.rhs.val isa ModelClosure &&
+                           isconcretetype(typeof(s.rhs.val)) &&
+                           isconcretetype(typeof(s.rhs.val).parameters[1])
+                        CT = typeof(s.rhs.val)
+                        env[s.lhs] = _KnownClosureArg(CT.parameters[1]::DataType, CT.parameters[2]::DataType, s.lhs)
                     elseif s.rhs isa L1Var && haskey(env, s.rhs.id)
-                        env[s.lhs] = env[s.rhs.id]
+                        sv = env[s.rhs.id]
+                        env[s.lhs] = sv isa _KnownClosureArg ? _KnownClosureArg(sv.M, sv.V, s.lhs) : sv
                     end
                 end
                 push!(out, s)
@@ -424,16 +505,32 @@ function inline_submodels(
         Tag2 = M.parameters[2]
         Id2 = M.parameters[3]::UInt64
         child_mod = parentmodule(Tag2)
-        key = (child_mod, Id2)
-        key in active_stack && return false
+        sub_V_key = if ordered_args === nothing && site.measure isa L1Var &&
+                       get(env, (site.measure::L1Var).id, nothing) isa _KnownClosureArg
+            (env[(site.measure::L1Var).id]::_KnownClosureArg).V
+        else
+            nothing
+        end
+        key = (child_mod, Id2, sub_V_key)
+        # Also block unguarded direct recursion `(child_mod, Id2, nothing)` if `(child_mod, Id2, ...)` is active
+        if sub_V_key === nothing
+            any(k -> k[1] === child_mod && k[2] == Id2, active_stack) && return false
+        else
+            key in active_stack && return false
+        end
 
-        _submodel_nt_status(obsT, site.path) === :non_nt && return false
-        _submodel_nt_status(parsT, site.path) === :non_nt && return false
+        obs_status = _submodel_nt_status(obsT, site.path)
+        par_status = _submodel_nt_status(parsT, site.path)
 
         raw_child = try_lookup_ir(child_mod, Id2)
         raw_child isa L1Model || return false
         child_ir = raw_child::L1Model
         _returns_are_tail_only(child_ir.body) || return false
+
+        direct_single_site = (obs_status === :non_nt || par_status === :non_nt)
+        if direct_single_site
+            _single_identity_return_site(child_ir) === nothing && return false
+        end
 
         # Create fresh bindings in parent table for every non-global child binding
         remap = Dict{BindingId,BindingId}()
@@ -458,9 +555,17 @@ function inline_submodels(
                 push!(spliced, L1Assign(remap[caid], arg_ex, site.src))
                 # Propagate static model values passed as arguments into the child!
                 if ordered_args[idx] isa L1Var && haskey(env, (ordered_args[idx]::L1Var).id)
-                    env[remap[caid]] = env[(ordered_args[idx]::L1Var).id]
+                    sv_arg = env[(ordered_args[idx]::L1Var).id]
+                    env[remap[caid]] = sv_arg isa _KnownClosureArg ?
+                                       _KnownClosureArg(sv_arg.M, sv_arg.V, remap[caid]) : sv_arg
                 elseif ordered_args[idx] isa L1Lit && (ordered_args[idx]::L1Lit).val isa Model
                     env[remap[caid]] = _KnownModel(typeof((ordered_args[idx]::L1Lit).val))
+                elseif ordered_args[idx] isa L1Lit && (ordered_args[idx]::L1Lit).val isa ModelClosure &&
+                       isconcretetype(typeof((ordered_args[idx]::L1Lit).val))
+                    CT = typeof((ordered_args[idx]::L1Lit).val)
+                    if isconcretetype(CT.parameters[1]) && CT.parameters[1] <: Model
+                        env[remap[caid]] = _KnownClosureArg(CT.parameters[1]::DataType, CT.parameters[2]::DataType, remap[caid])
+                    end
                 end
             end
         else
@@ -486,13 +591,28 @@ function inline_submodels(
                 end
                 push!(spliced, L1Assign(remap[caid], prop_ex, site.src))
                 FT = _nt_field_type(sub_V, cname)
-                if FT isa DataType && isconcretetype(FT) && FT <: Model
-                    env[remap[caid]] = _KnownModel(FT)
+                if FT isa DataType && isconcretetype(FT)
+                    if FT <: Model
+                        env[remap[caid]] = _KnownModel(FT)
+                    elseif FT <: ModelClosure && isconcretetype(FT.parameters[1]) && FT.parameters[1] <: Model
+                        env[remap[caid]] = _KnownClosureArg(FT.parameters[1]::DataType, FT.parameters[2]::DataType, remap[caid])
+                    end
                 end
             end
         end
 
-        remapped_body = _remap_l1_block(child_ir.body, remap, site.path.segments)
+        remapped_body = if direct_single_site
+            # Map the child's single identity-returned site directly onto `site.path`
+            remapped_raw = _remap_l1_block(child_ir.body, remap, ())
+            L1Block(
+                L1Stmt[
+                    st isa L1Site ? L1Site(site.path, st.target, st.optic, st.measure, st.src) : st
+                    for st in remapped_raw.stmts
+                ],
+            )
+        else
+            _remap_l1_block(child_ir.body, remap, site.path.segments)
+        end
         child_nt_ex = _make_l1_namedtuple(
             child_ir.sites,
             L1Expr[L1Var(remap[child_ir.site_targets[s]]) for s in child_ir.sites],

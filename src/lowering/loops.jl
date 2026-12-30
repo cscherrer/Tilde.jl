@@ -228,9 +228,10 @@ function _try_lower_for_stmt!(s::L1For, ctx::LoweringContext)::Bool
                     rewritten_m = _subst_prev_index_read(st.measure, pend.target, s.ivar, prev_bid)
                     step_sym = lower_l1_measure(rewritten_m, sub_ctx)
                     scan_term = MTS.Scan(pend.init, MTS.Lambda((i_var, prev_var), step_sym), sym_dom)
-                    push!(ctx.stages, pend.path => scan_term)
+                    stage_sym = _alloc_stage_sym!(ctx.used_stage_syms, pend.path)
+                    push!(ctx.stages, stage_sym => scan_term)
                     push!(ctx.site_order, st.path)
-                    proj = _trace_field_expr(ctx.trace_var, st.path)
+                    proj = MTS.symfield(ctx.trace_var, stage_sym)
                     ctx.site_maps[st.path] = MTS.Lambda(ctx.trace_var, proj)
                     ctx.env[pend.target] = proj
                 end
@@ -267,8 +268,7 @@ function _try_lower_for_stmt!(s::L1For, ctx::LoweringContext)::Bool
     protected_in_outer = union(outer_protected, Set{BindingId}([s.ivar]))
 
     new_stages = Pair{SitePath,Any}[]
-    new_paths = SitePath[]
-    new_projs = Pair{BindingId,Any}[]
+    new_targets = Pair{BindingId,SitePath}[]
 
     for st in s.body.stmts
         if st isa L1Assign
@@ -279,21 +279,19 @@ function _try_lower_for_stmt!(s::L1For, ctx::LoweringContext)::Bool
             sym_d = lower_l1_measure(st.measure, sub_ctx)
             ip = MTS.IndexedProduct(sym_dom, MTS.Lambda(i_var, sym_d))
             push!(new_stages, st.path => ip)
-            push!(new_paths, st.path)
-            proj = _trace_field_expr(ctx.trace_var, st.path)
-            push!(new_projs, st.target => proj)
+            push!(new_targets, st.target => st.path)
         end
     end
 
     for (pth, ip) in new_stages
-        push!(ctx.stages, pth => ip)
-    end
-    for pth in new_paths
+        stage_sym = _alloc_stage_sym!(ctx.used_stage_syms, pth)
+        push!(ctx.stages, stage_sym => ip)
         push!(ctx.site_order, pth)
-        ctx.site_maps[pth] = MTS.Lambda(ctx.trace_var, _trace_field_expr(ctx.trace_var, pth))
+        proj = MTS.symfield(ctx.trace_var, stage_sym)
+        ctx.site_maps[pth] = MTS.Lambda(ctx.trace_var, proj)
     end
-    for (tgt, proj) in new_projs
-        ctx.env[tgt] = proj
+    for (tgt, pth) in new_targets
+        ctx.env[tgt] = ctx.site_maps[pth].body
     end
     return true
 end

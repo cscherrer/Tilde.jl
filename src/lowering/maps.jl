@@ -135,8 +135,12 @@ function lower_l1_expr(ex::L1Expr, ctx::LoweringContext)
             haskey(_KNOWN_STAGE_GLOBALS, gref.name) && return _KNOWN_STAGE_GLOBALS[gref.name]
             return gref
         end
-        if isdefined(gref.mod, gref.name) && Base.isconst(gref.mod, gref.name)
-            return Base.invokelatest(getglobal, gref.mod, gref.name)
+        if isdefined(gref.mod, gref.name)
+            val = Base.invokelatest(getglobal, gref.mod, gref.name)
+            if Base.isconst(gref.mod, gref.name) ||
+               val isa AbstractModel || val isa AbstractMeasure || val isa Function || val isa Type
+                return val
+            end
         end
         return MTS.variable(gref.name)
     elseif ex isa L1Tuple
@@ -195,9 +199,14 @@ function lower_l1_expr(ex::L1Expr, ctx::LoweringContext)
 end
 
 function _apply_symbolic_call(fn_val, kws_val::Vector{Pair{Symbol,Any}}, args_val::Vector{Any})
+    if fn_val isa Model
+        sm = _symbolic_model_call_measure(fn_val, kws_val, args_val)
+        sm !== nothing && return sm
+    end
     if (fn_val isa Type && fn_val <: AbstractMeasure) ||
        fn_val === MeasureBase.Lebesgue || fn_val === MeasureBase.Counting ||
-       fn_val === MeasureBase.Dirac || fn_val === MeasureBase.weightedmeasure
+       fn_val === MeasureBase.Dirac || fn_val === MeasureBase.weightedmeasure ||
+       fn_val === MeasureBase.superpose
         return _construct_sym_measure(fn_val, kws_val, args_val)
     end
 

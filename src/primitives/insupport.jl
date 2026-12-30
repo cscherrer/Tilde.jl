@@ -29,3 +29,6 @@ end
 # as in support; its log-density still handles points outside.
 @inline _site_insupport(ins) = ins == true
 @inline _site_insupport(::MeasureBase.NoFastInsupport) = true
+
+@inline MeasureBase.insupportof(cm::AbstractConditionalModel, val) =
+    MeasureBase.insupportof(cm, _wrap_single_site_val(cm, val))

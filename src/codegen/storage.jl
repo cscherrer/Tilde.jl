@@ -85,6 +85,8 @@ body_id(ex::Expr)::UInt64 = hash(string(canonical(strip_lines(ex))))
 # expression, all held in its type.
 canonical(x) = x
 canonical(ex::Expr) = Expr(ex.head, map(canonical, ex.args)...)
+canonical(mc::AbstractMeasure) =
+    (typeof(mc), Tuple(canonical(getfield(mc, f)) for f in fieldnames(typeof(mc))))
 
 function canonical(
     ::RuntimeGeneratedFunctions.RuntimeGeneratedFunction{argnames,cache_tag,context_tag,id},
@@ -101,6 +103,10 @@ end
 # `==` on `Expr`s compares any other values they contain with `===`, which fails
 # for the `Model` object that a nested `@model` leaves in its parent's body.
 same_body(a, b) = typeof(a) === typeof(b) && isequal(a, b)
+function same_body(a::AbstractMeasure, b::AbstractMeasure)
+    typeof(a) === typeof(b) || return false
+    return all(f -> same_body(getfield(a, f), getfield(b, f)), fieldnames(typeof(a)))
+end
 
 function same_body(
     a::RuntimeGeneratedFunctions.RuntimeGeneratedFunction,

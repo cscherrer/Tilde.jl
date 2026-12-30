@@ -17,7 +17,14 @@ const TUTORIALS = [
     "Plain Julia Without Compromise" => "05-zero-overhead-julia",
 ]
 
-for (_, slug) in TUTORIALS
+const COMPOSABILITY_TUTORIALS = [
+    "Models as Building Blocks" => "06-models-as-building-blocks",
+    "Models Returning Functions & Measures" => "07-random-functions-and-measures",
+    "Model Transformations as Functions" => "08-model-transformations",
+    "Zero-Cost CAS Abstractions" => "09-zero-cost-cas-composability",
+]
+
+for (_, slug) in vcat(TUTORIALS, COMPOSABILITY_TUTORIALS)
     input = joinpath(LITERATE_DIR, "$slug.jl")
     Literate.markdown(input, TUTORIALS_OUT; execute = true, documenter = true, credit = false)
 end
@@ -40,6 +47,10 @@ makedocs(;
     pages = [
         "Home" => "index.md",
         "Getting Started" => "getting-started.md",
+        "Closure Under Composition" => [
+            "Conceptual Overview" => "composability.md",
+            [title => "tutorials/$slug.md" for (title, slug) in COMPOSABILITY_TUTORIALS]...,
+        ],
         "Showcase Tutorials" => [title => "tutorials/$slug.md" for (title, slug) in TUTORIALS],
         "Compiler & Measure IR" => "compiler-ir.md",
         "API Reference" => "api.md",
