@@ -375,6 +375,32 @@ function inline_submodels(
                 end
                 push!(out, s)
             elseif s isa L1Site && s.optic isa L1IdentityOptic
+                if s.measure isa L1BlockExpr &&
+                   all(bs -> bs isa L1Assign || bs isa L1TypeDecl || bs isa L1Inbounds, (s.measure::L1BlockExpr).block.stmts)
+                    bex = s.measure::L1BlockExpr
+                    resolved_b = _resolve_concrete_submodel_call(bex.result, env)
+                    if resolved_b !== nothing
+                        trial = L1Stmt[]
+                        unwrapped_site = L1Site(s.path, s.target, s.optic, bex.result, s.src)
+                        if _try_splice_submodel!(trial, unwrapped_site, resolved_b)
+                            for bs in bex.block.stmts
+                                if bs isa L1Assign
+                                    bm = get(bindings, bs.lhs, nothing)
+                                    if bm !== nothing && bm.is_assigned_once
+                                        if bs.rhs isa L1Lit && bs.rhs.val isa Model
+                                            env[bs.lhs] = _KnownModel(typeof(bs.rhs.val))
+                                        elseif bs.rhs isa L1Var && haskey(env, bs.rhs.id)
+                                            env[bs.lhs] = env[bs.rhs.id]
+                                        end
+                                    end
+                                end
+                                push!(out, bs)
+                            end
+                            append!(out, trial)
+                            continue
+                        end
+                    end
+                end
                 resolved = _resolve_concrete_submodel_call(s.measure, env)
                 if resolved !== nothing && _try_splice_submodel!(out, s, resolved)
                     continue

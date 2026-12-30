@@ -88,56 +88,95 @@ function lower_l1_measure(ex::L1Expr, ctx::LoweringContext)
     return MTS.tosym(lower_l1_expr(ex, ctx))
 end
 
-function _referenced_trace_fields!(out::Set{Symbol}, t, trace_var::MTS.Variable)
-    if t isa MTS.GetField && t.obj === trace_var
-        push!(out, t.field)
-        return out
-    elseif t isa MTS.SymTerm && TI.isexpr(t)
+function _referenced_trace_paths!(out::Set{SitePath}, t, trace_var::MTS.Variable)
+    # Match maximal `tr.a.b...` chain rooted at `trace_var`
+    if t isa MTS.GetField
+        segs = Symbol[t.field]
+        cur = t.obj
+        while cur isa MTS.GetField
+            pushfirst!(segs, cur.field)
+            cur = cur.obj
+        end
+        if cur === trace_var
+            push!(out, SitePath(Tuple(segs)))
+            return out
+        end
+    end
+    if t isa MTS.SymTerm && TI.isexpr(t)
         for a in TI.arguments(t)
-            _referenced_trace_fields!(out, a, trace_var)
+            _referenced_trace_paths!(out, a, trace_var)
         end
     end
     return out
 end
 
-function _referenced_trace_fields(t, trace_var::MTS.Variable)::Set{Symbol}
-    return _referenced_trace_fields!(Set{Symbol}(), t, trace_var)
+function _path_is_available(ref::SitePath, available::Set{SitePath})::Bool
+    ref in available && return true
+    nr = length(ref.segments)
+    has_child = false
+    for av in available
+        na = length(av.segments)
+        if na <= nr && av.segments == ref.segments[1:na]
+            return true
+        elseif na > nr && av.segments[1:nr] == ref.segments
+            has_child = true
+        end
+    end
+    return has_child
 end
 
-# Partition ordered `(site_sym => sym_measure)` stages into topological levels
+function _build_nested_named_product(entries::Vector{Pair{SitePath,Any}})
+    top_names = Symbol[]
+    grouped = Dict{Symbol,Vector{Pair{SitePath,Any}}}()
+    direct = Dict{Symbol,Any}()
+    for (p, μ) in entries
+        s1 = p.segments[1]
+        if !(s1 in top_names)
+            push!(top_names, s1)
+        end
+        if length(p.segments) == 1
+            direct[s1] = μ
+        else
+            push!(get!(Vector{Pair{SitePath,Any}}, grouped, s1), SitePath(p.segments[2:end]) => μ)
+        end
+    end
+    factors = Any[
+        haskey(direct, nm) ? direct[nm] : _build_nested_named_product(grouped[nm])
+        for nm in top_names
+    ]
+    return MTS.NamedProduct(Tuple(top_names), factors)
+end
+
+# Partition ordered `(site_path => sym_measure)` stages into topological levels
 # and fold with `MTS.Joint(..., :merge)`. Purely independent models yield a single
-# flat `MTS.NamedProduct`; dependent stages yield left-nested `:merge` `Joint`s.
-function _combine_trace_stages(stages::Vector{Pair{Symbol,Any}}, trace_var::MTS.Variable)
+# `MTS.NamedProduct` (nested for submodels); dependent stages yield left-nested `:merge` `Joint`s.
+function _combine_trace_stages(stages::Vector{Pair{SitePath,Any}}, trace_var::MTS.Variable)
     isempty(stages) && return MTS.NamedProduct((), Any[])
 
-    available = Set{Symbol}()
-    levels = Vector{Vector{Pair{Symbol,Any}}}()
-    cur_level = Pair{Symbol,Any}[]
+    available = Set{SitePath}()
+    levels = Vector{Vector{Pair{SitePath,Any}}}()
+    cur_level = Pair{SitePath,Any}[]
 
-    for (sym, μ) in stages
-        refs = _referenced_trace_fields(μ, trace_var)
-        # Also check if `trace_var` appears in any non-GetField way
+    for (path, μ) in stages
+        refs = _referenced_trace_paths!(Set{SitePath}(), μ, trace_var)
         raw_has_tr = trace_var in MTS.freevars(μ)
-        if !isempty(cur_level) && (!issubset(refs, available) || (raw_has_tr && isempty(refs)))
+        all_avail = all(r -> _path_is_available(r, available), refs)
+        if !isempty(cur_level) && (!all_avail || (raw_has_tr && isempty(refs)))
             push!(levels, cur_level)
-            for (s_prev, _) in cur_level
-                push!(available, s_prev)
+            for (p_prev, _) in cur_level
+                push!(available, p_prev)
             end
-            cur_level = Pair{Symbol,Any}[sym => μ]
+            cur_level = Pair{SitePath,Any}[path => μ]
         else
-            push!(cur_level, sym => μ)
+            push!(cur_level, path => μ)
         end
     end
     !isempty(cur_level) && push!(levels, cur_level)
 
-    function level_to_np(lvl::Vector{Pair{Symbol,Any}})
-        return MTS.NamedProduct(Tuple(kv.first for kv in lvl), Any[kv.second for kv in lvl])
-    end
-
-    acc = level_to_np(levels[1])
+    acc = _build_nested_named_product(levels[1])
     for lvl in @view levels[2:end]
         tr_step = MTS.variable(:tr)
-        np_raw = level_to_np(lvl)
+        np_raw = _build_nested_named_product(lvl)
         np_sub = MTS.substitute(np_raw, trace_var => tr_step)
         acc = MTS.Joint(acc, MTS.Lambda(tr_step, np_sub), :merge)
     end

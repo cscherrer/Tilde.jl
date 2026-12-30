@@ -1,11 +1,32 @@
 module TildeSampleChainsDynamicHMCExt
 
 using Tilde
-using Tilde: AbstractConditionalModel, as
-using MeasureBase: unsafe_logdensityof
+using Tilde: AbstractConditionalModel, AbstractCompiledLogDensity, compile_logdensity, as
 using Random
 using SampleChainsDynamicHMC
 using SampleChainsDynamicHMC: DynamicHMCConfig
+
+function Tilde.sample(
+    rng::AbstractRNG,
+    cld::AbstractCompiledLogDensity,
+    config::DynamicHMCConfig,
+    nsamples::Int = 1000,
+    nchains::Int = 4,
+)
+    tr = as(cld)
+    chains = newchain(rng, nchains, config, cld, tr)
+    sample!(chains, nsamples - 1)
+    return chains
+end
+
+function Tilde.sample(
+    cld::AbstractCompiledLogDensity,
+    config::DynamicHMCConfig,
+    nsamples::Int = 1000,
+    nchains::Int = 4,
+)
+    return Tilde.sample(Random.GLOBAL_RNG, cld, config, nsamples, nchains)
+end
 
 function Tilde.sample(
     rng::AbstractRNG,
@@ -14,12 +35,8 @@ function Tilde.sample(
     nsamples::Int = 1000,
     nchains::Int = 4,
 )
-    ℓ(x) = unsafe_logdensityof(m, x)
-    tr = as(m)
-
-    chains = newchain(rng, nchains, config, ℓ, tr)
-    sample!(chains, nsamples - 1)
-    return chains
+    cld = compile_logdensity(m)
+    return Tilde.sample(rng, cld, config, nsamples, nchains)
 end
 
 function Tilde.sample(
@@ -28,7 +45,7 @@ function Tilde.sample(
     nsamples::Int = 1000,
     nchains::Int = 4,
 )
-    Tilde.sample(Random.GLOBAL_RNG, m, config, nsamples, nchains)
+    return Tilde.sample(Random.GLOBAL_RNG, m, config, nsamples, nchains)
 end
 
 end # module

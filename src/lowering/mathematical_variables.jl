@@ -13,7 +13,7 @@ struct LoweringContext
     arg_vars::Dict{Symbol,MTS.Variable}
     site_order::Vector{SitePath}
     site_maps::Dict{SitePath,MTS.Lambda}
-    stages::Vector{Pair{Symbol,Any}}
+    stages::Vector{Pair{SitePath,Any}}
     pending_init_site::Base.RefValue{Any}
     residual_stmts::Vector{L1Stmt}
     in_generated::Bool
@@ -39,7 +39,7 @@ function LoweringContext(ir::L1Model; in_generated::Bool = false)
         arg_vars,
         SitePath[],
         Dict{SitePath,MTS.Lambda}(),
-        Pair{Symbol,Any}[],
+        Pair{SitePath,Any}[],
         Ref{Any}(nothing),
         L1Stmt[],
         in_generated,

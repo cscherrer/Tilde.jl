@@ -29,10 +29,9 @@ function lower_model_semantics(ir::L1Model; in_generated::Bool = false)::ModelSe
                 push!(ctx.residual_stmts, st)
             end
         elseif st isa L1Site
-            if st.optic isa L1IdentityOptic && length(st.path.segments) == 1 && ctx.pending_init_site[] === nothing
+            if st.optic isa L1IdentityOptic && ctx.pending_init_site[] === nothing
                 sym_d = lower_l1_measure(st.measure, ctx)
-                site_sym = st.path.segments[1]
-                push!(ctx.stages, site_sym => sym_d)
+                push!(ctx.stages, st.path => sym_d)
                 push!(ctx.site_order, st.path)
                 proj = _trace_field_expr(ctx.trace_var, st.path)
                 ctx.site_maps[st.path] = MTS.Lambda(ctx.trace_var, proj)
@@ -40,13 +39,12 @@ function lower_model_semantics(ir::L1Model; in_generated::Bool = false)::ModelSe
             elseif st.optic isa L1IndexOptic &&
                    length((st.optic::L1IndexOptic).indices) == 1 &&
                    (st.optic::L1IndexOptic).indices[1] == L1Lit(1) &&
-                   length(st.path.segments) == 1 &&
                    ctx.pending_init_site[] === nothing
                 # Candidate `y[1] ~ init_dist` preceding an autoregressive `for i in 2:n` loop
                 sym_init = lower_l1_measure(st.measure, ctx)
                 ctx.pending_init_site[] = (
                     target = st.target,
-                    sym = st.path.segments[1],
+                    path = st.path,
                     init = sym_init,
                     stmt = st,
                 )
@@ -96,8 +94,12 @@ function lower_model_semantics(ir::L1Model; in_generated::Bool = false)::ModelSe
     default_ret = if saw_return
         ret_expr
     else
-        top_names = Tuple(p.segments[1] for p in ctx.site_order if length(p.segments) == 1)
-        MTS.NamedTupleTerm(top_names, Any[MTS.symfield(ctx.trace_var, k) for k in top_names])
+        top_names = Symbol[]
+        for p in ctx.site_order
+            s1 = p.segments[1]
+            s1 in top_names || push!(top_names, s1)
+        end
+        MTS.NamedTupleTerm(Tuple(top_names), Any[MTS.symfield(ctx.trace_var, k) for k in top_names])
     end
     ret_map = MTS.Lambda(ctx.trace_var, default_ret)
 

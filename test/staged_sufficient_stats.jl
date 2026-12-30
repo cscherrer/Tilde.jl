@@ -7,7 +7,7 @@ using Random
 
 import MeasureTheory.Symbolic as MTS
 
-@testset "Tilde Staged Sufficient-Statistic Compilation (Cases 1–14)" begin
+@testset "Tilde Staged Sufficient-Statistic Compilation (Cases 1–15)" begin
     rng = Random.Xoshiro(20261229)
 
     @testset "1 & 12. IID Normal (`^n` & `for` loop) -> 0-byte O(1) RGF & 1e8 offset stability" begin
@@ -105,9 +105,10 @@ import MeasureTheory.Symbolic as MTS
 
         cld1 = compile_logdensity(post1)
         @test is_staged(cld1)
-        # The `N = 400` observation loop collapsed completely via 3-stage QR; only the `P = 4` prior loop over `β` runs at `STAGE_EVAL`!
+        # Both the `N = 400` observation loop (via 3-stage QR) AND the `P = 4` prior loop over `β`
+        # (via `CONTRACTION_THEORY` `dot(β, β)`) collapse completely (`0` `STAGE_EVAL` reduction loops)!
         @test any(v -> v isa Tuple{Vector{Float64},Matrix{Float64},Float64}, cld1.summaries)
-        @test count(s -> s.stage == MTS.STAGE_EVAL, staged_plan(cld1).schedules) == 1
+        @test count(s -> s.stage == MTS.STAGE_EVAL, staged_plan(cld1).schedules) == 0
         @test staged_runner(cld1).ma_compute_count == 1
         @test staged_runner(cld1).cond_compute_count == 1
 
@@ -202,5 +203,133 @@ import MeasureTheory.Symbolic as MTS
         cld_emp_raw = compile_logdensity(post_emp; optimize = false)
         @test cld_emp((μ = 1.2,)) ≈ logdensityof(Normal(0.0, 2.0), 1.2)
         @test cld_emp_raw((μ = 1.2,)) ≈ cld_emp((μ = 1.2,))
+    end
+
+    @testset "15. General bayeslm across submodel priors, broadcasts (`α .+ X * β`), nested `for` loops, and multi-matrix WLS" begin
+        N, K = 350, 4
+        X_mat = randn(rng, N, K)
+        Z_mat = randn(rng, N, 2)
+        s_weights = 0.5 .+ rand(rng, N)
+        α_true = 10.0
+        β_true = [0.6, -1.2, 0.4, 0.9]
+        γ_true = [-0.5, 0.7]
+        y_vec = α_true .+ X_mat * β_true .+ 0.2 .* randn(rng, N)
+
+        # 15a. Pluggable prior submodel `pr` (Soss `src/bayeslm.jl` style!)
+        pr = @model k begin
+            α ~ Cauchy()
+            β ~ Normal() |> iid(k)
+            σ ~ Exponential()
+        end
+
+        m_sub = @model (X, pr) begin
+            p ~ pr(k = size(X, 2))
+            for i in axes(X, 1)
+                y[i] ~ Normal(p.α + dot(view(X, i, :), p.β), p.σ)
+            end
+        end
+        post_sub = m_sub((X = X_mat, pr = pr)) | (; y = y_vec)
+        cld_sub = compile_logdensity(post_sub)
+        @test is_staged(cld_sub)
+        @test count(s -> s.stage == MTS.STAGE_EVAL, staged_plan(cld_sub).schedules) == 0
+        θ_sub = (p = (α = 9.9, β = [0.55, -1.1, 0.45, 0.85], σ = 0.25),)
+        @test cld_sub(θ_sub) ≈ logdensityof(post_sub, θ_sub) rtol = 1e-12
+        cld_sub(θ_sub)
+        @test (@allocated cld_sub(θ_sub)) == 0
+        # ForwardDiff gradient through nested submodel staged RGF!
+        g_cld = ForwardDiff.gradient(v -> cld_sub((p = (α = v[1], β = v[2:5], σ = v[6]),)), [9.9, 0.55, -1.1, 0.45, 0.85, 0.25])
+        g_ref = ForwardDiff.gradient(v -> logdensityof(post_sub, (p = (α = v[1], β = v[2:5], σ = v[6]),)), [9.9, 0.55, -1.1, 0.45, 0.85, 0.25])
+        @test isapprox(g_cld, g_ref; rtol = 1e-10)
+
+        # 15b. Vectorized broadcasted predictor `ŷ = α .+ X * β` (`linReg1D` style!)
+        m_bcast = @model X begin
+            α ~ Cauchy()
+            β ~ Normal() |> iid(size(X, 2))
+            σ ~ Exponential()
+            ŷ = α .+ X * β
+            y ~ For(eachindex(ŷ)) do i
+                Normal(ŷ[i], σ)
+            end
+        end
+        post_bc = m_bcast(X_mat) | (; y = y_vec)
+        cld_bc = compile_logdensity(post_bc)
+        @test is_staged(cld_bc)
+        @test count(s -> s.stage == MTS.STAGE_EVAL, staged_plan(cld_bc).schedules) == 0
+        θ_flat = (α = 9.9, β = [0.55, -1.1, 0.45, 0.85], σ = 0.25)
+        @test cld_bc(θ_flat) ≈ logdensityof(post_bc, θ_flat) rtol = 1e-12
+        cld_bc(θ_flat)
+        @test (@allocated cld_bc(θ_flat)) == 0
+
+        # 15c. Explicit hand-written nested `for j in axes(X, 2)` accumulation loop (no `dot` or `*`!)
+        m_nested_loop = @model X begin
+            α ~ Cauchy()
+            β ~ Normal() |> iid(size(X, 2))
+            σ ~ Exponential()
+            for i in axes(X, 1)
+                μi = α
+                for j in axes(X, 2)
+                    μi = μi + X[i, j] * β[j]
+                end
+                y[i] ~ Normal(μi, σ)
+            end
+        end
+        post_nl = m_nested_loop(X_mat) | (; y = y_vec)
+        cld_nl = compile_logdensity(post_nl)
+        @test is_staged(cld_nl)
+        @test count(s -> s.stage == MTS.STAGE_EVAL, staged_plan(cld_nl).schedules) == 0
+        @test cld_nl(θ_flat) ≈ cld_bc(θ_flat) rtol = 1e-12
+        cld_nl(θ_flat)
+        @test (@allocated cld_nl(θ_flat)) == 0
+
+        # 15d. Both QR (`prefer_qr = true`) and Cauchy/Fubini/Tabulate Gram (`prefer_qr = false`) + multi-matrix WLS
+        cld_gram = compile_logdensity(post_bc; workload = MTS.Workload(prefer_qr = false))
+        @test is_staged(cld_gram)
+        @test count(s -> s.stage == MTS.STAGE_EVAL, staged_plan(cld_gram).schedules) == 0
+        @test cld_gram(θ_flat) ≈ cld_bc(θ_flat) rtol = 1e-11
+        cld_gram(θ_flat)
+        @test (@allocated cld_gram(θ_flat)) == 0
+
+        m_wls2 = @model (X, Z, s) begin
+            α ~ Normal(0.0, 10.0)
+            β ~ Normal()^size(X, 2)
+            γ ~ Normal()^size(Z, 2)
+            σ ~ Exponential()
+            for i in axes(X, 1)
+                y[i] ~ Normal(α + dot(view(X, i, :), β) + dot(view(Z, i, :), γ), s[i] * σ)
+            end
+        end
+        y_wls = α_true .+ X_mat * β_true .+ Z_mat * γ_true .+ 0.3 .* s_weights .* randn(rng, N)
+        post_wls2 = m_wls2((X = X_mat, Z = Z_mat, s = s_weights)) | (; y = y_wls)
+        cld_wls2 = compile_logdensity(post_wls2)
+        @test is_staged(cld_wls2)
+        @test count(s -> s.stage == MTS.STAGE_EVAL, staged_plan(cld_wls2).schedules) == 0
+        θ_wls2 = (α = 9.8, β = [0.5, -1.1, 0.3, 0.8], γ = [-0.4, 0.6], σ = 0.35)
+        @test cld_wls2(θ_wls2) ≈ logdensityof(post_wls2, θ_wls2) rtol = 1e-12
+        cld_wls2(θ_wls2)
+        @test (@allocated cld_wls2(θ_wls2)) == 0
+
+        # 15e. Conditioned AR(1) Markov chain (`Scan`) -> O(1) sufficient statistics & 0 B allocated!
+        m_ar1 = @model n begin
+            ρ ~ Uniform(-1.0, 1.0)
+            σ ~ Exponential()
+            y = zeros(n)
+            y[1] ~ Normal(0.0, σ)
+            for t in 2:n
+                y[t] ~ Normal(ρ * y[t - 1], σ)
+            end
+        end
+        y_ar1 = zeros(N)
+        y_ar1[1] = 0.4 * randn(rng)
+        for t in 2:N
+            y_ar1[t] = 0.7 * y_ar1[t - 1] + 0.4 * randn(rng)
+        end
+        post_ar1 = m_ar1(N) | (; y = y_ar1)
+        cld_ar1 = compile_logdensity(post_ar1)
+        @test is_staged(cld_ar1)
+        @test count(s -> s.stage == MTS.STAGE_EVAL, staged_plan(cld_ar1).schedules) == 0
+        θ_ar1 = (ρ = 0.65, σ = 0.45)
+        @test cld_ar1(θ_ar1) ≈ logdensityof(post_ar1, θ_ar1) rtol = 1e-12
+        cld_ar1(θ_ar1)
+        @test (@allocated cld_ar1(θ_ar1)) == 0
     end
 end

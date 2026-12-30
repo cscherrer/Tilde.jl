@@ -19,6 +19,7 @@ const _KNOWN_STAGE_GLOBALS = Dict{Symbol,Any}(
     :tuple => Core.tuple, :apply_type => Core.apply_type, :NamedTuple => Core.NamedTuple,
     :typeassert => Core.typeassert,
     :zeros => Base.zeros, :ones => Base.ones, :view => Base.view, :sum => Base.sum,
+    :broadcast => Base.broadcast, :broadcasted => Base.Broadcast.broadcasted, :materialize => Base.Broadcast.materialize,
     :dot => MeasureTheory.LinearAlgebra.dot,
     :logistic => MeasureTheory.LogExpFunctions.logistic,
     :log1pexp => MeasureTheory.LogExpFunctions.log1pexp,
@@ -52,8 +53,11 @@ function _canonicalize_index_domain(dom)
         arr = dom.args[1]
         len_ex = _symbolic_array_length(arr)
         return len_ex isa Integer ? (1:len_ex) : MTS.SymCall(Colon(), Any[1, len_ex])
-    elseif dom isa MTS.SymCall && dom.op === Base.axes && length(dom.args) == 2 && dom.args[2] == 1
-        return MTS.SymCall(Colon(), Any[1, MTS.SymCall(Base.size, Any[dom.args[1], 1])])
+    elseif dom isa MTS.SymCall && dom.op === Base.axes && length(dom.args) == 2 && dom.args[2] isa Integer
+        d = Int(dom.args[2])
+        arr = dom.args[1]
+        return arr isa AbstractArray ? (1:size(arr, d)) :
+               MTS.SymCall(Colon(), Any[1, MTS.SymCall(Base.size, Any[arr, d])])
     elseif dom isa MTS.SymCall && dom.op === Colon() && length(dom.args) == 2
         a1 = dom.args[1]
         a2 = dom.args[2]
@@ -71,12 +75,31 @@ end
 function _symbolic_array_length(arr)
     if arr isa AbstractArray
         return length(arr)
+    elseif arr isa MTS.Tabulate && !isempty(arr.domains)
+        return MTS.domain_length_expr(arr.domains[1])
     elseif arr isa MTS.SymCall && (arr.op === Base.zeros || arr.op === Base.ones) && !isempty(arr.args)
         # `zeros(n)` or `zeros(Float64, n)`
         if length(arr.args) == 1
             return arr.args[1]
         elseif length(arr.args) == 2 && arr.args[1] isa Type
             return arr.args[2]
+        end
+    elseif arr isa MTS.SymCall && arr.op === (*) && length(arr.args) == 2
+        # Matrix-vector `X * β` has length `size(X, 1)`
+        A = arr.args[1]
+        return A isa AbstractMatrix ? size(A, 1) : MTS.SymCall(Base.size, Any[A, 1])
+    elseif arr isa MTS.SymCall && arr.op === Base.Broadcast.materialize && length(arr.args) == 1
+        return _symbolic_array_length(arr.args[1])
+    elseif arr isa MTS.SymCall && (arr.op === Base.Broadcast.broadcasted || arr.op === Base.broadcast) && length(arr.args) >= 2
+        # Pick the first non-number broadcast argument (preferring matrix*vec, Tabulate, or array)
+        for ba in @view arr.args[2:end]
+            if ba isa AbstractArray || ba isa MTS.Tabulate ||
+               (ba isa MTS.SymCall && (ba.op === (*) || ba.op === Base.Broadcast.broadcasted || ba.op === Base.Broadcast.materialize || ba.op === Base.broadcast))
+                return _symbolic_array_length(ba)
+            end
+        end
+        for ba in @view arr.args[2:end]
+            !(ba isa Number) && return _symbolic_array_length(ba)
         end
     end
     return MTS.SymCall(Base.length, Any[arr])
@@ -185,6 +208,10 @@ function _apply_symbolic_call(fn_val, kws_val::Vector{Pair{Symbol,Any}}, args_va
             return getindex(args_val...)
         elseif (fn_val === Base.getproperty || fn_val === Core.getfield) &&
                length(args_val) == 2 && args_val[2] isa Symbol
+            if args_val[1] isa MTS.NamedTupleTerm
+                pos = findfirst(==(args_val[2]), (args_val[1]::MTS.NamedTupleTerm).names)
+                pos !== nothing && return (args_val[1]::MTS.NamedTupleTerm).vals[pos]
+            end
             args_val[1] isa MTS.SymTerm && return MTS.GetField(args_val[1], args_val[2])
             return getproperty(args_val[1], args_val[2])
         elseif fn_val === Base.tuple || fn_val === Core.tuple

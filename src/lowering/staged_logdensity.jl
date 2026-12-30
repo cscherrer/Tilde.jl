@@ -22,9 +22,9 @@ mutable struct StagedLogDensityWorkspace
     const plan::MTS.StagedPlan
     const runner::MTS.StagedRunner
     const arg_vars::Dict{Symbol,MTS.Variable}
-    const obs_vars::Dict{Symbol,MTS.Variable}
-    const lat_vars::Dict{Symbol,MTS.Variable}
-    const latent_keys::Tuple{Vararg{Symbol}}
+    const obs_vars::Dict{SitePath,MTS.Variable}
+    const lat_vars::Dict{SitePath,MTS.Variable}
+    const latent_paths::Vector{SitePath}
     const summary_vars::Vector{MTS.Variable}
     const eval_rgf::Any
 end
@@ -65,26 +65,85 @@ function _infer_dim_hint!(dims::Dict{MTS.Variable,Any}, v::MTS.Variable, val)
     return nothing
 end
 
+function _lookup_nested_nt(nt::NamedTuple, path::SitePath)
+    cur = Any[nt][1]
+    for seg in path.segments
+        (cur isa NamedTuple && haskey(cur, seg)) || return (false, nothing)
+        cur = getproperty(cur, seg)
+    end
+    return (true, cur)
+end
+
+function _all_obs_leaves_match_sites(
+    nt::NamedTuple,
+    valid_sites::Set{SitePath},
+    prefix::Tuple{Vararg{Symbol}} = (),
+)::Bool
+    for k in keys(nt)
+        p = SitePath((prefix..., k))
+        v = getproperty(nt, k)
+        if p in valid_sites
+            continue
+        elseif v isa NamedTuple
+            _all_obs_leaves_match_sites(v, valid_sites, p.segments) || return false
+        else
+            return false
+        end
+    end
+    return true
+end
+
+function _build_nested_trace_point(
+    paths::Vector{SitePath},
+    path_vars::Dict{SitePath,MTS.Variable},
+)::MTS.NamedTupleTerm
+    top_names = Symbol[]
+    grouped_paths = Dict{Symbol,Vector{SitePath}}()
+    grouped_vars = Dict{Symbol,Dict{SitePath,MTS.Variable}}()
+    direct_var = Dict{Symbol,MTS.Variable}()
+    for p in paths
+        s1 = p.segments[1]
+        s1 in top_names || push!(top_names, s1)
+        if length(p.segments) == 1
+            direct_var[s1] = path_vars[p]
+        else
+            sub_p = SitePath(p.segments[2:end])
+            push!(get!(Vector{SitePath}, grouped_paths, s1), sub_p)
+            get!(Dict{SitePath,MTS.Variable}, grouped_vars, s1)[sub_p] = path_vars[p]
+        end
+    end
+    vals = Any[
+        haskey(direct_var, nm) ? direct_var[nm] :
+        _build_nested_trace_point(grouped_paths[nm], grouped_vars[nm])
+        for nm in top_names
+    ]
+    return MTS.NamedTupleTerm(Tuple(top_names), vals)
+end
+
 function _infer_latent_power_dims!(
     dims::Dict{MTS.Variable,Any},
     m_sym,
-    lat_vars::Dict{Symbol,MTS.Variable},
+    lat_vars::Dict{SitePath,MTS.Variable},
     arg_env::Dict{MTS.Variable,Any},
+    prefix::Tuple{Vararg{Symbol}} = (),
 )
     if m_sym isa MTS.NamedProduct
         for (nm, fac) in zip(m_sym.names, m_sym.factors)
-            if haskey(lat_vars, nm) && fac isa MTS.Power
+            p = SitePath((prefix..., nm))
+            if fac isa MTS.NamedProduct
+                _infer_latent_power_dims!(dims, fac, lat_vars, arg_env, p.segments)
+            elseif haskey(lat_vars, p) && fac isa MTS.Power
                 try
                     dval = MTS.eval_scalar(fac.dims, arg_env)
-                    dval isa Integer && (dims[lat_vars[nm]] = Int(dval))
+                    dval isa Integer && (dims[lat_vars[p]] = Int(dval))
                 catch
                 end
             end
         end
     elseif m_sym isa MTS.Joint
-        _infer_latent_power_dims!(dims, m_sym.base, lat_vars, arg_env)
+        _infer_latent_power_dims!(dims, m_sym.base, lat_vars, arg_env, prefix)
         if m_sym.kernel isa MTS.Lambda
-            _infer_latent_power_dims!(dims, m_sym.kernel.body, lat_vars, arg_env)
+            _infer_latent_power_dims!(dims, m_sym.kernel.body, lat_vars, arg_env, prefix)
         end
     end
     return nothing
@@ -93,7 +152,7 @@ end
 function _pack_data_dict(
     cm::AbstractConditionalModel,
     arg_vars::Dict{Symbol,MTS.Variable},
-    obs_vars::Dict{Symbol,MTS.Variable},
+    obs_vars::Dict{SitePath,MTS.Variable},
 )::Dict{MTS.Variable,Any}
     out = Dict{MTS.Variable,Any}()
     av = argvals(cm)
@@ -101,8 +160,9 @@ function _pack_data_dict(
         haskey(av, k) && (out[v] = getproperty(av, k))
     end
     obs = observations(cm)
-    for (k, v) in obs_vars
-        haskey(obs, k) && (out[v] = getproperty(obs, k))
+    for (p, v) in obs_vars
+        found, val = _lookup_nested_nt(obs, p)
+        found && (out[v] = val)
     end
     return out
 end
@@ -157,22 +217,23 @@ function compile_logdensity(
     sem = model_semantics(cm)
     sem.has_residual && return FallbackCompiledLogDensity(cm)
 
-    all_sites = Symbol[p.segments[1] for p in sem.site_order if length(p.segments) == 1]
-    length(all_sites) == length(sem.site_order) || return FallbackCompiledLogDensity(cm)
+    all_paths = sem.site_order
+    valid_site_set = Set{SitePath}(all_paths)
 
     av = argvals(cm)
     obs = observations(cm)
-    obs_keys = keys(obs)
-    all(k -> k in all_sites, obs_keys) || return FallbackCompiledLogDensity(cm)
+    _all_obs_leaves_match_sites(obs, valid_site_set) || return FallbackCompiledLogDensity(cm)
 
-    latent_keys = Tuple(s for s in all_sites if !(s in obs_keys))
     arg_vars = copy(sem.arg_vars)
     # Ensure every key in `argvals(cm)` has an entry even if unused in `sem.trace_measure`
     for k in keys(av)
         haskey(arg_vars, k) || (arg_vars[k] = MTS.variable(k))
     end
-    obs_vars = Dict{Symbol,MTS.Variable}(k => MTS.variable(k) for k in obs_keys)
-    lat_vars = Dict{Symbol,MTS.Variable}(k => MTS.variable(k) for k in latent_keys)
+
+    obs_vars = Dict{SitePath,MTS.Variable}()
+    lat_vars = Dict{SitePath,MTS.Variable}()
+    path_vars = Dict{SitePath,MTS.Variable}()
+    latent_paths = SitePath[]
 
     dims = Dict{MTS.Variable,Any}()
     arg_only_env = Dict{MTS.Variable,Any}()
@@ -183,15 +244,23 @@ function compile_logdensity(
             _infer_dim_hint!(dims, v, val)
         end
     end
-    for (k, v) in obs_vars
-        _infer_dim_hint!(dims, v, getproperty(obs, k))
+
+    for p in all_paths
+        v_sym = length(p.segments) == 1 ? p.segments[1] : Symbol(join(p.segments, "__"))
+        v = MTS.variable(v_sym)
+        path_vars[p] = v
+        is_obs, obs_val = _lookup_nested_nt(obs, p)
+        if is_obs
+            obs_vars[p] = v
+            _infer_dim_hint!(dims, v, obs_val)
+        else
+            lat_vars[p] = v
+            push!(latent_paths, p)
+        end
     end
     _infer_latent_power_dims!(dims, sem.trace_measure, lat_vars, arg_only_env)
 
-    tr_pt = MTS.NamedTupleTerm(
-        Tuple(all_sites),
-        Any[s in obs_keys ? obs_vars[s] : lat_vars[s] for s in all_sites],
-    )
+    tr_pt = _build_nested_trace_point(all_paths, path_vars)
     senv = MTS.StageEnv(
         model_args = collect(values(arg_vars)),
         conditioned = collect(values(obs_vars)),
@@ -221,7 +290,8 @@ function compile_logdensity(
         sv => :(@inbounds _summaries[$j]) for (j, sv) in enumerate(summary_vars)
     )
     eval_var_exprs = Dict{MTS.Variable,Any}(
-        lat_vars[k] => :($Base.getproperty(_pars, $(QuoteNode(k)))) for k in latent_keys
+        lat_vars[p] => foldl((ex, seg) -> :($Base.getproperty($ex, $(QuoteNode(seg)))), p.segments; init = :_pars)
+        for p in latent_paths
     )
 
     mod = getmodule(model(cm))
@@ -242,9 +312,15 @@ function compile_logdensity(
 
     runner = MTS.StagedRunner(plan)
     ws = StagedLogDensityWorkspace(
-        mod, plan, runner, arg_vars, obs_vars, lat_vars, latent_keys, summary_vars, eval_rgf,
+        mod, plan, runner, arg_vars, obs_vars, lat_vars, latent_paths, summary_vars, eval_rgf,
     )
-    return recondition(ws, cm)
+    cld = try
+        recondition(ws, cm)
+    catch
+        return FallbackCompiledLogDensity(cm)
+    end
+    any(s -> s isa MTS.AbstractMeasureSymTerm, cld.summaries) && return FallbackCompiledLogDensity(cm)
+    return cld
 end
 
 function recondition(ws::StagedLogDensityWorkspace, cm::AbstractConditionalModel)
