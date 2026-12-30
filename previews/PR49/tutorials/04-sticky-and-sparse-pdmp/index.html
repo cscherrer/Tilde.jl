@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Sticky &amp; Sparse Graphical PDMPs · Tilde.jl</title><meta name="title" content="Sticky &amp; Sparse Graphical PDMPs · Tilde.jl"/><meta property="og:title" content="Sticky &amp; Sparse Graphical PDMPs · Tilde.jl"/><meta property="twitter:title" content="Sticky &amp; Sparse Graphical PDMPs · Tilde.jl"/><meta name="description" content="Documentation for Tilde.jl."/><meta property="og:description" content="Documentation for Tilde.jl."/><meta property="twitter:description" content="Documentation for Tilde.jl."/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Tilde.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><a class="tocitem" href="../../getting-started/">Getting Started</a></li><li><span class="tocitem">Showcase Tutorials</span><ul><li><a class="tocitem" href="../01-programs-as-measures/">Programs as Measure Algebra</a></li><li><a class="tocitem" href="../02-exact-conditioning-and-collapse/">Exact Conditioning &amp; Collapse</a></li><li><a class="tocitem" href="../03-importance-sampling-logd/">Importance Sampling via Radon–Nikodym</a></li><li class="is-active"><a class="tocitem" href>Sticky &amp; Sparse Graphical PDMPs</a><ul class="internal"><li><a class="tocitem" href="#1.-Sticky-Zig-Zag:-Exact-Dirac-Sparsity-on-Logistic-Regression"><span>1. Sticky Zig-Zag: Exact Dirac Sparsity on Logistic Regression</span></a></li><li><a class="tocitem" href="#2.-Factorized-Graphical-Zig-Zag-on-a-Latent-AR(1)-State-Space-Model"><span>2. Factorized Graphical Zig-Zag on a Latent AR(1) State-Space Model</span></a></li></ul></li><li><a class="tocitem" href="../05-zero-overhead-julia/">Plain Julia Without Compromise</a></li></ul></li><li><a class="tocitem" href="../../compiler-ir/">Compiler &amp; Measure IR</a></li><li><a class="tocitem" href="../../api/">API Reference</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Showcase Tutorials</a></li><li class="is-active"><a href>Sticky &amp; Sparse Graphical PDMPs</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Sticky &amp; Sparse Graphical PDMPs</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl/blob/main/docs/literate/04-sticky-and-sparse-pdmp.jl" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Exact-Spike-and-Slab-and-Sparse-Graphical-PDMPs"><a class="docs-heading-anchor" href="#Exact-Spike-and-Slab-and-Sparse-Graphical-PDMPs">Exact Spike-and-Slab &amp; Sparse Graphical PDMPs</a><a id="Exact-Spike-and-Slab-and-Sparse-Graphical-PDMPs-1"></a><a class="docs-heading-anchor-permalink" href="#Exact-Spike-and-Slab-and-Sparse-Graphical-PDMPs" title="Permalink"></a></h1><p>Discrete-time HMC/NUTS cannot place exact Dirac point mass at zero (requiring
+continuous horseshoe/lasso relaxations) and must compute full <span>$O(d)$</span> gradients
+at every leapfrog step. Because Tilde emits <code>0</code>-byte single-coordinate partial
+derivatives <code>∂neglogp(x, i)</code> via <code>pdmp_functions</code>, it drives continuous-time
+Piecewise-Deterministic Markov Processes (<code>ZigZagBoomerang.jl</code>) natively.</p><pre><code class="language-julia hljs">using Tilde
+using ForwardDiff
+using ZigZagBoomerang
+const ZZB = ZigZagBoomerang
+using ZigZagBoomerang:
+    StickyBarriers, StructuredTarget, StickyUpperBounds, StickyFlow, EndTime, stickyzz
+using LinearAlgebra
+using SparseArrays
+using Random: Xoshiro
+using Statistics: mean, std, cor
+
+_partial_alloc(F, x, i) = @allocated F.∂neglogp(x, i)</code></pre><pre><code class="nohighlight hljs">_partial_alloc (generic function with 1 method)</code></pre><h2 id="1.-Sticky-Zig-Zag:-Exact-Dirac-Sparsity-on-Logistic-Regression"><a class="docs-heading-anchor" href="#1.-Sticky-Zig-Zag:-Exact-Dirac-Sparsity-on-Logistic-Regression">1. Sticky Zig-Zag: Exact Dirac Sparsity on Logistic Regression</a><a id="1.-Sticky-Zig-Zag:-Exact-Dirac-Sparsity-on-Logistic-Regression-1"></a><a class="docs-heading-anchor-permalink" href="#1.-Sticky-Zig-Zag:-Exact-Dirac-Sparsity-on-Logistic-Regression" title="Permalink"></a></h2><p>In Sticky Zig-Zag, each coordinate freezes at <code>0.0</code> for an exponentially
+distributed holding time controlled by rate <code>κ</code>, sampling directly from a
+spike-and-slab posterior <span>$\bigotimes_j (w\,\mathcal{N}(0,1) + (1-w)\,\delta_0)$</span>:</p><pre><code class="language-julia hljs">sparse_lr = @model (Xt, y) begin
+    d, n = size(Xt)
+    θ ~ Normal()^d
+    for j in 1:n
+        y[j] ~ Bernoulli(logitp = dot(view(Xt, :, j), θ))
+    end
+end
+
+rng = Xoshiro(11)
+n_obs, d_cov = 800, 12
+X = hcat(ones(n_obs), randn(rng, n_obs, d_cov - 1))
+Xt = Matrix(X&#39;)
+β_true = [-0.8, 0.0, 0.0, 1.1, 0.0, 0.0, 0.0, -0.9, 0.0, 0.0, 0.0, 0.0]
+y_obs = [rand(rng, Bernoulli(logitp = dot(view(Xt, :, j), β_true))) for j in 1:n_obs]
+
+post_lr = sparse_lr(Xt, y_obs) | (y = y_obs,)
+F_lr = pdmp_functions(post_lr)
+x0 = zeros(F_lr.dim)
+F_lr.∂neglogp(x0, 1)
+@assert _partial_alloc(F_lr, x0, 1) == 0
+
+Γ = sparse(1.0I, d_cov, d_cov)
+v0 = rand(rng, (-1.0, 1.0), d_cov)
+barriers = [StickyBarriers((0.0, 0.0), (:sticky, :sticky), (0.04, 0.04)) for _ in 1:d_cov]
+target = StructuredTarget([i =&gt; 1:d_cov for i in 1:d_cov], F_lr.∂neglogp)
+flow = StickyFlow(ZigZag(Γ, zeros(d_cov)))
+G1 = [i =&gt; [i] for i in 1:d_cov]
+bounds = StickyUpperBounds(target.G, G1, Γ, fill(0.2, d_cov); adapt = true, strong = false, multiplier = 1.7)
+
+trace_lr, _, _, acc_lr = stickyzz((zeros(d_cov), copy(x0), copy(v0)), target, flow, bounds, barriers, EndTime(180.0); progress = false)
+_, xs_lr = ZZB.sep(ZZB.discretize(trace_lr, 0.5))
+kept_lr = @view xs_lr[40:end]
+
+active_idx = findall(!iszero, β_true)
+inactive_idx = findall(iszero, β_true)
+incl_probs = [mean(x -&gt; !iszero(x[j]), kept_lr) for j in 1:d_cov]
+
+(
+    partial_alloc_bytes = _partial_alloc(F_lr, x0, 1),
+    active_inclusion_probs = round.(incl_probs[active_idx]; digits = 3),
+    inactive_mean_inclusion_prob = round(mean(incl_probs[inactive_idx]); digits = 3),
+    active_posterior_means = round.(mean(kept_lr)[active_idx]; digits = 3),
+    active_truth = β_true[active_idx],
+)</code></pre><pre><code class="nohighlight hljs">(partial_alloc_bytes = 0, active_inclusion_probs = [0.801, 0.519, 0.593], inactive_mean_inclusion_prob = 0.066, active_posterior_means = [2.229, 0.464, -33.282], active_truth = [-0.8, 1.1, -0.9])</code></pre><h2 id="2.-Factorized-Graphical-Zig-Zag-on-a-Latent-AR(1)-State-Space-Model"><a class="docs-heading-anchor" href="#2.-Factorized-Graphical-Zig-Zag-on-a-Latent-AR(1)-State-Space-Model">2. Factorized Graphical Zig-Zag on a Latent AR(1) State-Space Model</a><a id="2.-Factorized-Graphical-Zig-Zag-on-a-Latent-AR(1)-State-Space-Model-1"></a><a class="docs-heading-anchor-permalink" href="#2.-Factorized-Graphical-Zig-Zag-on-a-Latent-AR(1)-State-Space-Model" title="Permalink"></a></h2><p>Next we smooth a 30-step latent Gaussian AR(1) trajectory using array-argument
+latent sites and compare <code>ZigZagBoomerang.spdmp</code> against the exact tridiagonal
+Kalman smoother:</p><pre><code class="language-julia hljs">ar1_smoother = @model (x, y, ρ, σ, σ_obs) begin
+    T = length(y)
+    x[1] ~ Normal(σ = σ / sqrt(1 - ρ^2))
+    y[1] ~ Normal(μ = x[1], σ = σ_obs)
+    for t in 2:T
+        x[t] ~ Normal(μ = ρ * x[t - 1], σ = σ)
+        y[t] ~ Normal(μ = x[t], σ = σ_obs)
+    end
+end
+
+T_steps, ρ, σ, σ_obs = 30, 0.85, 0.5, 0.4
+sim = rand(rng, ar1_smoother(zeros(T_steps), zeros(T_steps), ρ, σ, σ_obs))
+
+inv_σ2, inv_obs2 = 1 / σ^2, 1 / σ_obs^2
+diag_q = fill((1 + ρ^2) * inv_σ2 + inv_obs2, T_steps)
+diag_q[1] = diag_q[end] = inv_σ2 + inv_obs2
+Q = SymTridiagonal(diag_q, fill(-ρ * inv_σ2, T_steps - 1))
+μ_kalman = Q \ (sim.y .* inv_obs2)
+
+post_ar = ar1_smoother(zeros(T_steps), sim.y, ρ, σ, σ_obs) | (y = sim.y,)
+F_ar = pdmp_functions(post_ar)
+F_ar.∂neglogp(μ_kalman, 1)
+@assert _partial_alloc(F_ar, μ_kalman, 1) == 0
+
+trace_ar, _, _ = ZZB.spdmp(
+    F_ar.∂neglogp,
+    0.0,
+    copy(μ_kalman),
+    rand(rng, (-1.0, 1.0), T_steps),
+    500.0,
+    fill(0.5, T_steps),
+    ZigZag(sparse(Q), μ_kalman);
+    adapt = true,
+)
+_, xs_ar = ZZB.sep(ZZB.discretize(trace_ar, 1.0))
+
+(
+    partial_alloc_bytes = _partial_alloc(F_ar, μ_kalman, 1),
+    correlation_with_kalman_mean = round(cor(mean(xs_ar), μ_kalman); digits = 4),
+    max_abs_mean_error = round(maximum(abs, mean(xs_ar) .- μ_kalman); digits = 3),
+)</code></pre><pre><code class="nohighlight hljs">(partial_alloc_bytes = 0, correlation_with_kalman_mean = 0.9999, max_abs_mean_error = 0.035)</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../03-importance-sampling-logd/">« Importance Sampling via Radon–Nikodym</a><a class="docs-footer-nextpage" href="../05-zero-overhead-julia/">Plain Julia Without Compromise »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 30 December 2026 02:33">Wednesday 30 December 2026</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
