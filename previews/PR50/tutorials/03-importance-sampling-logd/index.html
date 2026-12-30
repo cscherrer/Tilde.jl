@@ -22,20 +22,10 @@ proposal_model = @model begin
 end
 
 target_post = target_model(2.5) | (y = 2.5,)
-proposal_mc = proposal_model()</code></pre><pre><code class="nohighlight hljs">ModelClosure given
-    arguments    ()
-    observations ()
-@model begin
-        local α
-        local β
-        α ~ Lebesgue()
-        β ~ Normal(2.0, 1.2)
-    end
-
-</code></pre><p>Inspecting <code>symbolic_logdensity_rel</code> shows that <code>MeasureTheory.Symbolic</code>
+proposal_mc = proposal_model();</code></pre><p>Inspecting <code>symbolic_logdensity_rel</code> shows that <code>MeasureTheory.Symbolic</code>
 cancels the improper <code>α ~ Lebesgue()</code> factor symbolically, leaving only the
 observation likelihood and the <code>β</code> relative log-density:</p><pre><code class="language-julia hljs">pt_sym = MTS.variable(:tr)
-symbolic_logdensity_rel(target_post, proposal_mc, pt_sym)</code></pre><pre><code class="nohighlight hljs">+(LogDensity(Normal(μ = +(tr#156.α, tr#156.β), σ = 1.0), 2.5), LogDensityRel(Normal(μ = 0.0, σ = 10.0), Normal(μ = 2.0, σ = 1.2), tr#156.β))</code></pre><p>Tilde compiles <code>logdensity_rel(target_post, proposal_mc, x)</code> via a <code>@generated</code>
+symbolic_logdensity_rel(target_post, proposal_mc, pt_sym)</code></pre><pre><code class="nohighlight hljs">+(LogDensity(Normal(μ = +(tr#191.α, tr#191.β), σ = 1.0), 2.5), LogDensityRel(Normal(μ = 0.0, σ = 10.0), Normal(μ = 2.0, σ = 1.2), tr#191.β))</code></pre><p>Tilde compiles <code>logdensity_rel(target_post, proposal_mc, x)</code> via a <code>@generated</code>
 function into flat, closure-free machine code with <strong>zero heap allocations</strong>:</p><pre><code class="language-julia hljs">_rel_alloc(μ, ν, x) = @allocated logdensity_rel(μ, ν, x)
 probe = (α = 0.5, β = 2.0)
 logdensity_rel(target_post, proposal_mc, probe)
@@ -56,9 +46,9 @@ is_proposal = @model begin
 end
 
 post_is = is_target() | (y = 1.5,)
-prop_is = is_proposal()
+prop_is = is_proposal();
 
-symbolic_logdensity_rel(post_is, prop_is, pt_sym)</code></pre><pre><code class="nohighlight hljs">+(LogDensity(Normal(μ = +(*(0.2, tr#156.α), tr#156.β), σ = 0.5), 1.5), LogDensityRel(Normal(μ = 0.0, σ = 3.0), Normal(μ = 1.3, σ = 0.6), tr#156.β))</code></pre><pre><code class="language-julia hljs">rng = Xoshiro(2026)
+symbolic_logdensity_rel(post_is, prop_is, pt_sym)</code></pre><pre><code class="nohighlight hljs">+(LogDensity(Normal(μ = +(*(0.2, tr#191.α), tr#191.β), σ = 0.5), 1.5), LogDensityRel(Normal(μ = 0.0, σ = 3.0), Normal(μ = 1.3, σ = 0.6), tr#191.β))</code></pre><pre><code class="language-julia hljs">rng = Xoshiro(2026)
 N = 4_000
 draws = [rand(rng, prop_is) for _ in 1:N]
 log_ws = [logdensity_rel(post_is, prop_is, d) for d in draws]
@@ -73,4 +63,4 @@ ess_is = 1.0 / sum(abs2, ws)
     posterior_mean_β = round(β_mean_is; digits = 3),
     effective_sample_size = round(ess_is; digits = 1),
     alloc_per_weight_bytes = _rel_alloc(post_is, prop_is, draws[1]),
-)</code></pre><pre><code class="nohighlight hljs">(posterior_mean_β = 1.377, effective_sample_size = 1414.4, alloc_per_weight_bytes = 0)</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../02-exact-conditioning-and-collapse/">« Exact Conditioning &amp; Collapse</a><a class="docs-footer-nextpage" href="../04-sticky-and-sparse-pdmp/">Sticky &amp; Sparse Graphical PDMPs »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 30 December 2026 03:59">Wednesday 30 December 2026</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+)</code></pre><pre><code class="nohighlight hljs">(posterior_mean_β = 1.377, effective_sample_size = 1414.4, alloc_per_weight_bytes = 0)</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../02-exact-conditioning-and-collapse/">« Exact Conditioning &amp; Collapse</a><a class="docs-footer-nextpage" href="../04-sticky-and-sparse-pdmp/">Sticky &amp; Sparse Graphical PDMPs »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 30 December 2026 05:00">Wednesday 30 December 2026</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

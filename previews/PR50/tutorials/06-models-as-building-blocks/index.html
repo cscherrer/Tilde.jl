@@ -12,16 +12,17 @@ CairoMakie.activate!(type = &quot;svg&quot;)</code></pre><h2 id="1.-A-Higher-Ord
     y ~ sensor(x)
     return y
 end</code></pre><p>We can apply <code>observe</code> to an elementary distribution, to a multi-component
-mixture, or to a mechanistic physical submodel:</p><pre><code class="language-julia hljs">m_gaussian = observe(
+mixture, or to a mechanistic physical submodel — and in both Gaussian cases
+<code>MeasureTheory.Symbolic</code> collapses the return distribution analytically:</p><pre><code class="language-julia hljs">m_gaussian = observe(
     prior = Normal(0.0, 1.0),
     sensor = x -&gt; Normal(x, 0.1),
-)
+);
 
 prior_mixture = mixture([0.35, 0.65], [Normal(-2.0, 0.4), Normal(2.0, 0.4)])
 m_mixture = observe(
     prior = prior_mixture,
     sensor = x -&gt; Normal(x, 0.1),
-)
+);
 
 ballistic_height = @model (v0, g, t) begin
     v ~ Normal(v0, 0.5)
@@ -31,35 +32,21 @@ end
 m_physical = observe(
     prior = ballistic_height(12.0, 9.81, 1.0),
     sensor = h -&gt; Normal(h, 0.2),
-)
+);
 
 (
     gaussian_return = return_measure(m_gaussian),
     mixture_draw = predict(Xoshiro(1), m_mixture),
     physical_return = return_measure(m_physical),
-)</code></pre><pre><code class="nohighlight hljs">(gaussian_return = Normal(μ = 0.0, σ = 1.00499), mixture_draw = -1.8680945310873929, physical_return = (MeasureBase.Bind{MeasureTheory.SymbolicCodegen.SymbolicCallable, Normal{(:μ, :σ), Tuple{Float64, Float64}}, typeof(OneTwoMany.secondarg)})(
-    MeasureTheory.SymbolicCodegen.SymbolicCallable((@λ (x__v#195) -&gt; Normal(μ = -(x__v#195, *(0.5, 9.81, literal_pow(^, 1.0, Apply(apply_type(Val, 2), [])))), σ = 0.2)), Dict{MeasureTheory.SymbolicCodegen.Variable, Any}()),
-    Normal(μ = 12.0, σ = 0.5),
-    OneTwoMany.secondarg))</code></pre><p>Because <code>observe(...)</code> is itself a measure, we can <strong>apply <code>observe</code> to itself</strong>:</p><pre><code class="language-julia hljs">m_nested = observe(
+)</code></pre><pre><code class="nohighlight hljs">(gaussian_return = Normal(μ = 0.0, σ = 1.00499), mixture_draw = -1.8680945310873929, physical_return = Normal(μ = 7.095, σ = 0.538516))</code></pre><p>Because <code>observe(...)</code> is itself a measure, we can <strong>apply <code>observe</code> to itself</strong>:</p><pre><code class="language-julia hljs">m_nested = observe(
     prior = observe(
         prior = Normal(0.0, 1.0),
         sensor = x -&gt; Normal(x, 0.1),
     ),
     sensor = x -&gt; Normal(x, 0.2),
-)</code></pre><pre><code class="nohighlight hljs">ModelClosure given
-    arguments    (:prior, :sensor)
-    observations ()
-@model (prior, sensor) begin
-        local x
-        local y
-        x ~ prior
-        y ~ sensor(x)
-        return y
-    end
-
-</code></pre><p><code>MeasureTheory.Symbolic</code> automatically discovers that the collapsed return-value
-distribution is <span>$\mathcal{N}(0, \sqrt{1 + 0.1^2 + 0.2^2})$</span> — never materializing
-either intermediate latent variable when sampling the final observation:</p><pre><code class="language-julia hljs">final_law = return_measure(m_nested)
+);</code></pre><p><code>MeasureTheory.Symbolic</code> discovers that the collapsed return-value distribution
+is simply <span>$\mathcal{N}(0, \sqrt{1 + 0.1^2 + 0.2^2})$</span> — never materializing either
+intermediate latent variable when sampling the final observation:</p><pre><code class="language-julia hljs">final_law = return_measure(m_nested)
 (
     discovered = final_law,
     analytic_sigma = sqrt(1.0 + 0.1^2 + 0.2^2),
@@ -80,14 +67,13 @@ Tilde provides curried distribution decorators — <a href="../../api/#Tilde.con
 wrap <em>any</em> measure or <code>@model</code>:</p><pre><code class="language-julia hljs">robustnormal(μ, σ) = contaminate(Normal(μ, σ), Normal(μ, 10 * σ), 0.05)
 
 (
-    robust_return = return_measure(robustnormal(0.0, 1.0)),
-    contaminated_poisson_draw = predict(Xoshiro(2), contaminate(Poisson(3.0), Poisson(300.0), 0.1)),
-)</code></pre><pre><code class="nohighlight hljs">(robust_return = SuperpositionMeasure((0.95 * Normal(μ = 0.0, σ = 1.0),
-                      0.05 * Normal(μ = 0.0, σ = 10.0))), contaminated_poisson_draw = 330)</code></pre><p>Composing decorators via Julia&#39;s <code>|&gt;</code> pipe builds realistic instrument models
+    robust_logd_at_0 = logdensityof(robustnormal(0.0, 1.0), 0.0),
+    contaminated_poisson_draw = rand(Xoshiro(2), contaminate(Poisson(3.0), Poisson(300.0), 0.1)),
+)</code></pre><pre><code class="nohighlight hljs">(robust_logd_at_0 = -0.9649824717060796, contaminated_poisson_draw = 1)</code></pre><p>Composing decorators via Julia&#39;s <code>|&gt;</code> pipe builds realistic instrument models
 whose output space simultaneously combines quantized grid values, point-mass
 atoms at censoring limits <code>0.0</code> and <code>100.0</code>, heavy-tailed outlier contamination,
-and <code>missing</code> dropouts — with no artificial requirement to classify the whole
-distribution as purely &quot;continuous&quot; or &quot;discrete&quot;:</p><pre><code class="language-julia hljs">sensor =
+and <code>missing</code> dropouts — supporting <strong>both</strong> generative sampling (<code>rand</code>) and
+exact probability/density evaluation (<code>logdensityof</code>) across all regimes:</p><pre><code class="language-julia hljs">sensor =
     Normal(50.0, 25.0) |&gt;
     contaminate(Normal(50.0, 160.0), 0.08) |&gt;
     round_to(0.1) |&gt;
@@ -98,10 +84,12 @@ draws = rand(Xoshiro(7), sensor, 2000)
 non_missing = Float64[x for x in draws if !ismissing(x)]
 
 (
-    first_eight = draws[1:8],
-    empirical_missing_rate = count(ismissing, draws) / length(draws),
-    boundary_atom_fraction = count(x -&gt; x == 0.0 || x == 100.0, non_missing) / length(non_missing),
-)</code></pre><pre><code class="nohighlight hljs">(first_eight = Union{Missing, Float64}[8.9, 39.300000000000004, 69.5, 12.700000000000001, 0.0, 0.0, 22.6, 71.0], empirical_missing_rate = 0.0535, boundary_atom_fraction = 0.09561542525092445)</code></pre><h3 id="Non-Commutativity-and-Censoring-vs-Truncation"><a class="docs-heading-anchor" href="#Non-Commutativity-and-Censoring-vs-Truncation">Non-Commutativity and Censoring vs Truncation</a><a id="Non-Commutativity-and-Censoring-vs-Truncation-1"></a><a class="docs-heading-anchor-permalink" href="#Non-Commutativity-and-Censoring-vs-Truncation" title="Permalink"></a></h3><p>Measure decorators are genuine mathematical operators, so order of composition
+    first_six_draws = draws[1:6],
+    logp_missing = logdensityof(sensor, missing),
+    logp_interior_50 = logdensityof(sensor, 50.0),
+    logp_ceiling_atom_100 = logdensityof(sensor, 100.0),
+    logp_off_grid_50_03 = logdensityof(sensor, 50.03),
+)</code></pre><pre><code class="nohighlight hljs">(first_six_draws = Union{Missing, Float64}[8.9, 34.1, 38.800000000000004, 43.0, 12.700000000000001, 98.5], logp_missing = -2.995732273553991, logp_interior_50 = -6.561579530866862, logp_ceiling_atom_100 = -3.022809460912565, logp_off_grid_50_03 = -Inf)</code></pre><h3 id="Non-Commutativity-and-Censoring-vs-Truncation"><a class="docs-heading-anchor" href="#Non-Commutativity-and-Censoring-vs-Truncation">Non-Commutativity and Censoring vs Truncation</a><a id="Non-Commutativity-and-Censoring-vs-Truncation-1"></a><a class="docs-heading-anchor-permalink" href="#Non-Commutativity-and-Censoring-vs-Truncation" title="Permalink"></a></h3><p>Measure decorators are genuine mathematical operators, so order of composition
 matters. Rounding to integers before censoring to <code>[0, 10]</code> differs from censoring
 to <code>[0.6, 9.4]</code> before rounding (consider an input at <code>0.45</code>):</p><pre><code class="language-julia hljs">(
     round_then_censor_at_0_45 = rand(censor(round_to(Dirac(0.45), 1), 0, 10)),
@@ -115,34 +103,36 @@ at the boundary and scaling interior density by <span>$1 / \mu([a, b])$</span>:<
 μ_trun = truncated(μ_base, -1.0, 1.0)
 
 (
-    censored_boundary_hit_rate = count(x -&gt; abs(x) == 1.0, rand(Xoshiro(3), μ_cens, 4000)) / 4000,
-    truncated_boundary_hit_rate = count(x -&gt; abs(x) == 1.0, rand(Xoshiro(3), μ_trun^4000)) / 4000,
-    unnormalized_interval_mass = massof(truncate(μ_base, -1.0 .. 1.0)),
+    censor_atom_mass_at_1 = exp(logdensityof(μ_cens, 1.0)),
+    truncated_boundary_hits = count(x -&gt; abs(x) == 1.0, rand(Xoshiro(3), μ_trun^4000)),
     base_logd_at_0 = logdensityof(μ_base, 0.0),
     truncated_logd_at_0 = logdensityof(μ_trun, 0.0),
-)</code></pre><pre><code class="nohighlight hljs">(censored_boundary_hit_rate = 0.321, truncated_boundary_hit_rate = 0.0, unnormalized_interval_mass = 0.6826894921370861, base_logd_at_0 = -0.9189385332046728, truncated_logd_at_0 = -0.5372233869025469)</code></pre><p>Let us plot the structural distinction between pushforward censoring (interior
+)</code></pre><pre><code class="nohighlight hljs">(censor_atom_mass_at_1 = 0.15865525393145707, truncated_boundary_hits = 0, base_logd_at_0 = -0.9189385332046728, truncated_logd_at_0 = -0.5372233869025469)</code></pre><p>Plotting the structural distinction between pushforward censoring (interior
 density plus boundary point-mass atoms) and normalized-restriction truncation,
 alongside draws from our 5-stage <code>sensor</code> decorator pipeline:</p><pre><code class="language-julia hljs">let
-    fig = Figure(size = (860, 340))
+    fig = Figure(size = (880, 350), figure_padding = 16)
 
     ax1 = Axis(
         fig[1, 1];
-        title = &quot;Censoring (pushforward) vs Truncation (restriction + normalize)&quot;,
+        title = &quot;Censoring (pushforward) vs Truncation (restriction)&quot;,
+        titlesize = 13,
         xlabel = &quot;x&quot;,
         ylabel = &quot;density / boundary atom mass&quot;,
     )
+    ylims!(ax1, -0.02, 0.78)
     xg = range(-2.6, 2.6; length = 300)
     xi = range(-1.0, 1.0; length = 200)
     lines!(ax1, xg, [exp(logdensityof(μ_base, x)) for x in xg]; linestyle = :dash, linewidth = 2, label = &quot;Base Normal(0, 1)&quot;)
     lines!(ax1, xi, [exp(logdensityof(μ_trun, x)) for x in xi]; linewidth = 2.5, label = &quot;truncated(-1, 1) density&quot;)
     lines!(ax1, xi, [exp(logdensityof(μ_base, x)) for x in xi]; linewidth = 2.5, label = &quot;censor(-1, 1) interior&quot;)
-    tail_mass = 0.5 * (1.0 - massof(truncate(μ_base, -1.0 .. 1.0)))
-    stem!(ax1, [-1.0, 1.0], [tail_mass, tail_mass]; trunkwidth = 3, markersize = 10, label = &quot;censor atoms at ±1&quot;)
+    tail_mass = exp(logdensityof(μ_cens, 1.0))
+    stem!(ax1, [-1.0, 1.0], [tail_mass, tail_mass]; stemwidth = 3, trunkwidth = 0, markersize = 10, label = &quot;censor atoms at ±1&quot;)
     axislegend(ax1; position = :rt, labelsize = 10)
 
     ax2 = Axis(
         fig[1, 2];
-        title = &quot;Composed Sensor Pipeline (5% missing, atoms at 0 &amp; 100)&quot;,
+        title = &quot;5-Stage Sensor Pipeline (5% missing, atoms at 0 &amp; 100)&quot;,
+        titlesize = 13,
         xlabel = &quot;sensor reading&quot;,
         ylabel = &quot;count (2,000 draws)&quot;,
     )
@@ -155,12 +145,9 @@ end</code></pre><p><img src="../06-models-as-building-blocks-21.svg" alt/></p><h
     end
     return y
 end</code></pre><pre><code class="nohighlight hljs">@model (x, α, β, σ) begin
-        local _tmp_7_7
-        local y
-        y ~ For(((xi,)-&gt;Normal(α + β * xi, σ)), x)
+        y ~ For((xi-&gt;Normal(α + β * xi, σ)), x)
         return y
-    end
-</code></pre><p>Later you learn the predictor measurements <code>xobs</code> carry instrument noise. Rather
+    end</code></pre><p>Later you learn the predictor measurements <code>xobs</code> carry instrument noise. Rather
 than rewriting <code>regression</code>, <a href="../../api/#Tilde.errors_in_variables"><code>errors_in_variables</code></a> wraps <em>any</em> response
 model (linear regression, GLM, mechanistic ODE, Gaussian process) independently
 of the measurement model:</p><pre><code class="language-julia hljs">eiv = errors_in_variables(
@@ -169,140 +156,64 @@ of the measurement model:</p><pre><code class="language-julia hljs">eiv = errors
         Normal(xi, 0.25)
     end,
     response = x -&gt; regression(x = x, α = 1.0, β = 2.0, σ = 0.3),
-)
+);
 
 sim_eiv = predict(Xoshiro(9), eiv)
 post_eiv = eiv | (xobs = sim_eiv.xobs, y = sim_eiv.y)
 logdensityof(post_eiv, (x = sim_eiv.xobs,))</code></pre><pre><code class="nohighlight hljs">-21.08111796496891</code></pre><h2 id="4.-Erasing-the-Boundary-Between-Parameters-and-Hyperparameters"><a class="docs-heading-anchor" href="#4.-Erasing-the-Boundary-Between-Parameters-and-Hyperparameters">4. Erasing the Boundary Between Parameters and Hyperparameters</a><a id="4.-Erasing-the-Boundary-Between-Parameters-and-Hyperparameters-1"></a><a class="docs-heading-anchor-permalink" href="#4.-Erasing-the-Boundary-Between-Parameters-and-Hyperparameters" title="Permalink"></a></h2><p>Notice that <code>regression</code> above never decided whether <code>(α, β, σ)</code> were fixed
 constants or random variables. Supplying numbers gives a fixed-parameter model;
-lifting <code>regression</code> with <a href="../../api/#Tilde.parameterize-Tuple{Model, Any}"><code>parameterize</code></a> turns any parameter measure
-into a Bayesian, hierarchical, or correlated-prior model:</p><pre><code class="language-julia hljs">indep_prior = @model begin
+lifting <code>regression</code> with <a href="../../api/#Tilde.parameterize-Tuple{Model, Any}"><code>parameterize</code></a> splices any parameter measure
+directly into <code>regression</code> while preserving its observation sites:</p><pre><code class="language-julia hljs">indep_prior = @model begin
     α ~ Normal(0.0, 2.0)
     β ~ Normal(0.0, 2.0)
     σ ~ Exponential(1.0)
     return (; α, β, σ)
-end
+end;
 
 bayesian_regression = parameterize(regression, indep_prior)</code></pre><pre><code class="nohighlight hljs">@model x begin
-        θ ~ ModelClosure given
-    arguments    ()
-    observations ()
-@model begin
-        local α
-        local β
-        local σ
-        α ~ Normal(0.0, 2.0)
-        β ~ Normal(0.0, 2.0)
-        σ ~ Exponential(1.0)
-        return (Core.apply_type(Core.NamedTuple, (:α, :β, :σ)))((α, β, σ))
-    end
-
-
-        y ~ (@model (x, α, β, σ) begin
-        local _tmp_7_7
-        local y
-        y ~ For(((xi,)-&gt;Normal(α + β * xi, σ)), x)
+        θ ~ (@model(begin
+                    α ~ Normal(0.0, 2.0)
+                    β ~ Normal(0.0, 2.0)
+                    σ ~ Exponential(1.0)
+                    return (; α, β, σ)
+                end))()
+        (; α, β, σ) = θ
+        y ~ For((xi-&gt;Normal(α + β * xi, σ)), x)
         return y
-    end
-)(; x = x, α = θ.α, β = θ.β, σ = θ.σ)
-        return y
-    end
-</code></pre><p>The parameter prior can itself be parameterized by a hyperprior, or induce
+    end</code></pre><p>The parameter prior can itself be parameterized by a hyperprior, or induce
 correlations across parameters via <code>MvNormal</code>:</p><pre><code class="language-julia hljs">param_family = @model (μ_0, τ_0) begin
     α ~ Normal(μ_0, τ_0)
     β ~ Normal(μ_0, τ_0)
     σ ~ Exponential(1.0)
     return (; α, β, σ)
-end
+end;
 
 hyperprior = @model begin
     μ_0 ~ Normal(0.0, 1.0)
     τ_0 ~ Exponential(1.0)
     return (; μ_0, τ_0)
-end
+end;
 
-hierarchical_regression = parameterize(regression, parameterize(param_family, hyperprior))</code></pre><pre><code class="nohighlight hljs">@model x begin
-        θ ~ ModelClosure given
-    arguments    ()
-    observations ()
-@model begin
-        θ ~ ModelClosure given
-    arguments    ()
-    observations ()
-@model begin
-        local μ_0
-        local τ_0
-        μ_0 ~ Normal(0.0, 1.0)
-        τ_0 ~ Exponential(1.0)
-        return (Core.apply_type(Core.NamedTuple, (:μ_0, :τ_0)))((μ_0, τ_0))
-    end
+hierarchical_regression = parameterize(regression, parameterize(param_family, hyperprior));
 
-
-        y ~ (@model (μ_0, τ_0) begin
-        local α
-        local β
-        local σ
-        α ~ Normal(μ_0, τ_0)
-        β ~ Normal(μ_0, τ_0)
-        σ ~ Exponential(1.0)
-        return (Core.apply_type(Core.NamedTuple, (:α, :β, :σ)))((α, β, σ))
-    end
-)(; μ_0 = θ.μ_0, τ_0 = θ.τ_0)
-        return y
-    end
-
-
-        y ~ (@model (x, α, β, σ) begin
-        local _tmp_7_7
-        local y
-        y ~ For(((xi,)-&gt;Normal(α + β * xi, σ)), x)
-        return y
-    end
-)(; x = x, α = θ.α, β = θ.β, σ = θ.σ)
-        return y
-    end
-</code></pre><pre><code class="language-julia hljs">Σ_ab = cholesky(Symmetric([1.0 0.75; 0.75 1.0]))
+Σ_ab = cholesky(Symmetric([1.0 0.75; 0.75 1.0]))
 correlated_prior = @model Σ begin
     ab ~ MvNormal(μ = [0.0, 0.0], Σ = Σ)
     σ ~ Exponential(1.0)
     return (; α = ab[1], β = ab[2], σ)
-end
+end;
 
-correlated_regression = parameterize(regression, correlated_prior(Σ_ab))</code></pre><pre><code class="nohighlight hljs">@model x begin
-        θ ~ ModelClosure given
-    arguments    (:Σ,)
-    observations ()
-@model Σ begin
-        local ab
-        local σ
-        ab ~ begin
-                tmp_1 = Base.vect(0.0, 0.0)
-                MvNormal(; μ = tmp_1, Σ = Σ)
-            end
-        σ ~ Exponential(1.0)
-        return (Core.apply_type(Core.NamedTuple, (:α, :β, :σ)))((Base.getindex(ab, 1), Base.getindex(ab, 2), σ))
-    end
-
-
-        y ~ (@model (x, α, β, σ) begin
-        local _tmp_7_7
-        local y
-        y ~ For(((xi,)-&gt;Normal(α + β * xi, σ)), x)
-        return y
-    end
-)(; x = x, α = θ.α, β = θ.β, σ = θ.σ)
-        return y
-    end
-</code></pre><p>Finally, if we pass a point-mass <code>Dirac</code> measure for the parameters, the
+correlated_regression = parameterize(regression, correlated_prior(Σ_ab));</code></pre><p>Finally, if we pass a point-mass <code>Dirac</code> measure for the parameters, the
 entire hierarchy collapses symbolically back to the fixed-parameter model via
 the <code>Dirac</code> measure laws:</p><pre><code class="language-julia hljs">point_prior = Dirac((α = 1.0, β = 2.0, σ = 0.5))
-collapsed_fixed = parameterize(regression, point_prior)
+collapsed_fixed = parameterize(regression, point_prior);
 
 xs = [-1.0, 0.0, 1.0, 2.0]
 ys = [0.9, 1.1, 2.8, 5.1]
 
 (
-    collapsed_return = return_measure(collapsed_fixed(xs)),
+    hierarchical_sample = round.(predict(Xoshiro(4), hierarchical_regression(xs)); digits = 2),
+    correlated_sample = round.(predict(Xoshiro(5), correlated_regression(xs)); digits = 2),
     collapsed_logd = logdensityof(return_measure(collapsed_fixed(xs)), ys),
     direct_fixed_logd = logdensityof(return_measure(regression(xs, 1.0, 2.0, 0.5)), ys),
-)</code></pre><pre><code class="nohighlight hljs">(collapsed_return = For{Any}(#_materialize_return_plan##2, (1:4,)), collapsed_logd = -8.24316541057891, direct_fixed_logd = -8.24316541057891)</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../../composability/">« Conceptual Overview</a><a class="docs-footer-nextpage" href="../07-random-functions-and-measures/">Models Returning Functions &amp; Measures »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 30 December 2026 03:59">Wednesday 30 December 2026</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+)</code></pre><pre><code class="nohighlight hljs">(hierarchical_sample = [-3.83, -1.23, 1.37, 4.13], correlated_sample = [-2.01, 3.14, -0.31, 0.61], collapsed_logd = -8.24316541057891, direct_fixed_logd = -8.24316541057891)</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../../composability/">« Conceptual Overview</a><a class="docs-footer-nextpage" href="../07-random-functions-and-measures/">Models Returning Functions &amp; Measures »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 30 December 2026 05:00">Wednesday 30 December 2026</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

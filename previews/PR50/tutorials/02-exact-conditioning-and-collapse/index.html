@@ -14,17 +14,11 @@ normalized-posterior, exact-sampling, and marginal-evidence queries:</p><pre><co
 end
 
 skeptical_prior = coin_model(20.0, 20.0, 20)
-diffuse_prior   = coin_model(1.0, 1.0, 20)</code></pre><pre><code class="nohighlight hljs">ModelClosure given
-    arguments    (:a, :b, :n)
-    observations ()
+diffuse_prior   = coin_model(1.0, 1.0, 20)</code></pre><pre><code class="nohighlight hljs">ModelClosure(a = 1.0, b = 1.0, n = 20)
 @model (a, b, n) begin
-        local k
-        local p
         p ~ Beta(a, b)
         k ~ Binomial(n, p)
-    end
-
-</code></pre><p>Suppose we observe <code>k = 17</code> heads out of <code>n = 20</code> tosses:</p><pre><code class="language-julia hljs">post_skeptical = skeptical_prior | (k = 17,)
+    end</code></pre><p>Suppose we observe <code>k = 17</code> heads out of <code>n = 20</code> tosses:</p><pre><code class="language-julia hljs">post_skeptical = skeptical_prior | (k = 17,)
 post_diffuse   = diffuse_prior   | (k = 17,)
 
 log_bf_diffuse_vs_skeptical = log_evidence(post_diffuse) - log_evidence(post_skeptical)
@@ -48,18 +42,12 @@ exact evidence weight: its log-density at any <code>p</code> equals the joint lo
     return y
 end
 
-mc = hier_gauss(1.5, 2.0, 3.0)</code></pre><pre><code class="nohighlight hljs">ModelClosure given
-    arguments    (:m, :s, :t)
-    observations ()
+mc = hier_gauss(1.5, 2.0, 3.0)</code></pre><pre><code class="nohighlight hljs">ModelClosure(m = 1.5, s = 2.0, t = 3.0)
 @model (m, s, t) begin
-        local x
-        local y
         x ~ Normal(m, s)
         y ~ Normal(x, t)
         return y
-    end
-
-</code></pre><p>A <strong>return-value query</strong> (<code>required_sites = :none</code>) is free to marginalize out
+    end</code></pre><p>A <strong>return-value query</strong> (<code>required_sites = :none</code>) is free to marginalize out
 <code>x</code>, extracting the closed-form 1D marginal <span>$\mathcal{N}(1.5, \sqrt{2^2 + 3^2})$</span>:</p><pre><code class="language-julia hljs">plan_return = query_plan(mc, ExecutionContext(required_sites = :none, query_kind = :return_value))
 d_collapsed = return_measure(mc)
 (plan_return, d_collapsed)</code></pre><pre><code class="nohighlight hljs">(Normal(μ = 1.5, σ = 3.605551275463989), Normal(μ = 1.5, σ = 3.60555))</code></pre><p>A <strong>trace query</strong> (<code>required_sites = (:x, :y)</code>) cannot discard <code>x</code> without
@@ -70,4 +58,4 @@ recon_x_given_y = normalized_posterior(mc | (y = 2.2,); unwrap_single = true)
 (
     trace_draw = rand(Xoshiro(7), mc),
     reconstruction_kernel_at_y_2_2 = recon_x_given_y,
-)</code></pre><pre><code class="nohighlight hljs">(trace_draw = (x = 0.6264126572724728, y = 6.58328011480494), reconstruction_kernel_at_y_2_2 = Normal(μ = 1.71538, σ = 1.6641))</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../01-programs-as-measures/">« Programs as Measure Algebra</a><a class="docs-footer-nextpage" href="../03-importance-sampling-logd/">Importance Sampling via Radon–Nikodym »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 30 December 2026 03:59">Wednesday 30 December 2026</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+)</code></pre><pre><code class="nohighlight hljs">(trace_draw = (x = 0.6264126572724728, y = 6.58328011480494), reconstruction_kernel_at_y_2_2 = Normal(μ = 1.71538, σ = 1.6641))</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../01-programs-as-measures/">« Programs as Measure Algebra</a><a class="docs-footer-nextpage" href="../03-importance-sampling-logd/">Importance Sampling via Radon–Nikodym »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 30 December 2026 05:00">Wednesday 30 December 2026</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

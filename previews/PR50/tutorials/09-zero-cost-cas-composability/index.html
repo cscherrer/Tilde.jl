@@ -10,30 +10,29 @@ using LinearAlgebra: cholesky, Symmetric
 using Random: Xoshiro
 
 CairoMakie.activate!(type = &quot;svg&quot;)
-
-_alloc_bytes(f, x) = @allocated f(x)</code></pre><pre><code class="nohighlight hljs">_alloc_bytes (generic function with 1 method)</code></pre><h2 id="1.-Five-Layers-of-Statistical-Abstraction-\\longrightarrow-O(1)-Sufficient-Statistics"><a class="docs-heading-anchor" href="#1.-Five-Layers-of-Statistical-Abstraction-\\longrightarrow-O(1)-Sufficient-Statistics">1. Five Layers of Statistical Abstraction <span>$\longrightarrow$</span> <span>$O(1)$</span> Sufficient Statistics</a><a id="1.-Five-Layers-of-Statistical-Abstraction-\\longrightarrow-O(1)-Sufficient-Statistics-1"></a><a class="docs-heading-anchor-permalink" href="#1.-Five-Layers-of-Statistical-Abstraction-\\longrightarrow-O(1)-Sufficient-Statistics" title="Permalink"></a></h2><p>Let us write univariate linear regression in the most deliberately modular,
+</code></pre><pre><code class="nohighlight hljs">_alloc_bytes (generic function with 1 method)</code></pre><h2 id="1.-Five-Layers-of-Statistical-Abstraction-\\longrightarrow-O(1)-Sufficient-Statistics"><a class="docs-heading-anchor" href="#1.-Five-Layers-of-Statistical-Abstraction-\\longrightarrow-O(1)-Sufficient-Statistics">1. Five Layers of Statistical Abstraction <span>$\longrightarrow$</span> <span>$O(1)$</span> Sufficient Statistics</a><a id="1.-Five-Layers-of-Statistical-Abstraction-\\longrightarrow-O(1)-Sufficient-Statistics-1"></a><a class="docs-heading-anchor-permalink" href="#1.-Five-Layers-of-Statistical-Abstraction-\\longrightarrow-O(1)-Sufficient-Statistics" title="Permalink"></a></h2><p>Let us write univariate linear regression in the most deliberately modular,
 higher-order style imaginable — five separate building blocks:</p><ol><li>a parametric noise model <code>noise(μ, σ)</code>,</li><li>a generic sensor wrapper <code>measurement(sensor, value)</code>,</li><li>a random-function prior <code>line()</code>,</li><li>a higher-order indexed observation combinator <code>observations_m(f, sensor, x)</code>, and</li><li>an outer <code>regression(functions, x)</code> model binding a closure <code>sensor = μ -&gt; noise(; μ, σ)</code>:</li></ol><pre><code class="language-julia hljs">noise = @model (μ, σ) begin
     y ~ Normal(μ, σ)
     return y
-end
+end;
 
 measurement = @model (sensor, value) begin
     y ~ sensor(value)
     return y
-end
+end;
 
 line = @model begin
     α ~ Normal(0.0, 1.0)
     β ~ Normal(0.0, 1.0)
     return x -&gt; α + β * x
-end
+end;
 
 observations_m = @model (f, sensor, x) begin
     y ~ For(x) do xi
         measurement(sensor = sensor, value = f(xi))
     end
     return y
-end
+end;
 
 regression = @model (functions, x) begin
     f ~ functions
@@ -41,35 +40,24 @@ regression = @model (functions, x) begin
     sensor = μ -&gt; noise(; μ, σ)
     y ~ observations_m(; f, sensor, x)
     return y
-end</code></pre><pre><code class="nohighlight hljs">@model (functions, x) begin
-        local _tmp_7_7
-        local f
-        local sensor
-        local y
-        local σ
-        f ~ functions
-        σ ~ Exponential(1.0)
-        sensor = ((μ,)-&gt;noise(; μ = μ, σ = σ))
-        y ~ observations_m(; f = f, sensor = sensor, x = x)
-        return y
-    end
-</code></pre><p>Condition on <span>$N = 10{,}000$</span> data points and inspect what <a href="../../api/#Tilde.explain_logdensity-Tuple{Tilde.AbstractConditionalModel}"><code>explain_logdensity</code></a>
+end;</code></pre><p>Condition on <span>$N = 10{,}000$</span> data points and inspect what <a href="../../api/#Tilde.explain_logdensity-Tuple{Tilde.AbstractConditionalModel}"><code>explain_logdensity</code></a>
 and <a href="../../api/#Tilde.compile_logdensity-Tuple{Tilde.AbstractConditionalModel}"><code>compile_logdensity</code></a> discover across all five abstraction boundaries:</p><pre><code class="language-julia hljs">n_obs = 10_000
-xs = collect(range(-2.0, 2.0; length = n_obs))
-ys = 0.75 .+ 1.4 .* xs .+ 0.35 .* randn(Xoshiro(42), n_obs)
+xs = collect(range(-2.0, 2.0; length = n_obs));
+ys = 0.75 .+ 1.4 .* xs .+ 0.35 .* randn(Xoshiro(42), n_obs);
 
 post_composed = regression(functions = line(), x = xs) | (y = ys,)
-plan_info = explain_logdensity(post_composed)
+plan_info = explain_logdensity(post_composed);
 
 (
     is_staged = plan_info.is_staged,
     inlined_sites = plan_info.inlined_sites,
     eval_complexity = plan_info.eval_complexity,
     num_precomputed_summaries = plan_info.num_summaries,
-    eval_expr = plan_info.eval_expr,
-)</code></pre><pre><code class="nohighlight hljs">(is_staged = true, inlined_sites = Tilde.SitePath[SitePath(f.α), SitePath(f.β), SitePath(σ), SitePath(y)], eval_complexity = :constant_time_O1, num_precomputed_summaries = 9, eval_expr = +(+(+(+(+(+(+(-0.9189385332046728, -(*(0.5, ^(f__α#3343, 2)))), -0.9189385332046728), -(*(0.5, ^(f__β#3344, 2)))), -(σ#3345)), _ma1#3350), *(_ma2#3351, -(log(σ#3345)))), *(-(/(0.5, ^(σ#3345, 2))), +(+(_cond1#3353, *(_cond2#3354, ^(-(f__β#3344, _cond3#3355), 2))), *(_cond4#3356, ^(-(-(_cond5#3357, f__α#3343), *(f__β#3344, _cond6#3358)), 2))))))</code></pre><p>Notice what happened:</p><ol><li><code>inline_submodels</code> spliced <code>line()</code> and <code>observations_m(...)</code>.</li><li>Symbolic beta-reduction eliminated <code>f(xi)</code>, <code>measurement(...)</code>, and <code>sensor = μ -&gt; noise(; μ, σ)</code>.</li><li><code>MeasureTheory.Symbolic</code> recognized the indexed product of <code>Normal(α + β * x[i], σ)</code> measures,
+)</code></pre><pre><code class="nohighlight hljs">(is_staged = true, inlined_sites = Tilde.SitePath[SitePath(f.α), SitePath(f.β), SitePath(σ), SitePath(y)], eval_complexity = :constant_time_O1, num_precomputed_summaries = 9)</code></pre><p>Notice what happened:</p><ol><li><code>inline_submodels</code> spliced <code>line()</code> and <code>observations_m(...)</code>.</li><li>Symbolic beta-reduction eliminated <code>f(xi)</code>, <code>measurement(...)</code>, and <code>sensor = μ -&gt; noise(; μ, σ)</code>.</li><li><code>MeasureTheory.Symbolic</code> recognized the indexed product of <code>Normal(α + β * x[i], σ)</code> measures,
 fused the data reductions into a centered <code>WelfordCovMonoid</code> pass in Stage 1, and emitted
-a <strong>constant-time <span>$O(1)$</span>, <code>0</code>-byte Stage-2 parameter evaluator</strong> independent of <span>$N$</span>!</li></ol><p>Let us compare all four implementations at <span>$N = 10{,}000$</span>:</p><ol><li>Monolithic <code>@model</code>,</li><li>Our 5-layer deeply composed <code>@model</code>,</li><li>Handwritten <span>$O(N)$</span> residual loop,</li><li>Handwritten <span>$O(1)$</span> centered sufficient-statistic formula:</li></ol><pre><code class="language-julia hljs">monolithic = @model x begin
+a <strong>constant-time <span>$O(1)$</span>, <code>0</code>-byte Stage-2 parameter evaluator</strong> independent of <span>$N$</span>!</li></ol><p>Comparing all four implementations at <span>$N = 10{,}000$</span> — our 5-layer composed <code>@model</code>,
+a monolithic <code>@model</code>, a handwritten <span>$O(1)$</span> sufficient-statistic formula, and a
+handwritten <span>$O(N)$</span> residual loop:</p><pre><code class="language-julia hljs">monolithic = @model x begin
     α ~ Normal(0.0, 1.0)
     β ~ Normal(0.0, 1.0)
     σ ~ Exponential(1.0)
@@ -77,71 +65,17 @@ a <strong>constant-time <span>$O(1)$</span>, <code>0</code>-byte Stage-2 paramet
         Normal(α + β * xi, σ)
     end
     return y
-end
-post_mono = monolithic(xs) | (y = ys,)
+end;
+post_mono = monolithic(xs) | (y = ys,);
 
-cld_composed = compile_logdensity(post_composed)
-cld_mono = compile_logdensity(post_mono)
+cld_composed = compile_logdensity(post_composed);
+cld_mono = compile_logdensity(post_mono);
 
-function handwritten_loop_logd(xs::Vector{Float64}, ys::Vector{Float64}, α, β, σ)
-    σ &gt; 0 || return -Inf
-    s = 0.0
-    inv_s2 = 1.0 / (σ * σ)
-    @inbounds for i in eachindex(xs, ys)
-        r = ys[i] - (α + β * xs[i])
-        s += r * r
-    end
-    ℓ_prior = -0.5 * (2 * log(2π) + α^2 + β^2) - σ
-    return ℓ_prior - 0.5 * (length(ys) * log(2π * σ * σ) + s * inv_s2)
-end
-
-struct HandwrittenSuffStats
-    n::Int
-    xbar::Float64
-    ybar::Float64
-    sxx::Float64
-    sxy::Float64
-    syy::Float64
-end
-
-function build_handwritten_ss(xs::Vector{Float64}, ys::Vector{Float64})
-    n = length(xs)
-    xb = sum(xs) / n
-    yb = sum(ys) / n
-    sxx = sum((x - xb)^2 for x in xs)
-    sxy = sum((xs[i] - xb) * (ys[i] - yb) for i in eachindex(xs, ys))
-    syy = sum((y - yb)^2 for y in ys)
-    return HandwrittenSuffStats(n, xb, yb, sxx, sxy, syy)
-end
-
-@inline function (ss::HandwrittenSuffStats)(α, β, σ)
-    σ &gt; 0 || return -Inf
-    mean_resid = ss.ybar - (α + β * ss.xbar)
-    rss = ss.syy - 2 * β * ss.sxy + β^2 * ss.sxx + ss.n * mean_resid^2
-    ℓ_prior = -0.5 * (2 * log(2π) + α^2 + β^2) - σ
-    return ℓ_prior - 0.5 * (ss.n * log(2π * σ * σ) + rss / (σ * σ))
-end
-
-hw_ss = build_handwritten_ss(xs, ys)
 p_comp = (f = (α = 0.75, β = 1.4), σ = 0.35)
-p_mono = (α = 0.75, β = 1.4, σ = 0.35)</code></pre><pre><code class="nohighlight hljs">(α = 0.75, β = 1.4, σ = 0.35)</code></pre><p>Warm up all evaluators</p><pre><code class="language-julia hljs">cld_composed(p_comp)
-cld_mono(p_mono)
-handwritten_loop_logd(xs, ys, 0.75, 1.4, 0.35)
-hw_ss(0.75, 1.4, 0.35)
-
-function min_ns(fn, arg; reps = 200)
-    best = typemax(UInt64)
-    for _ in 1:reps
-        t0 = time_ns()
-        fn(arg)
-        dt = time_ns() - t0
-        dt &lt; best &amp;&amp; (best = dt)
-    end
-    return Int(best)
-end
+p_mono = (α = 0.75, β = 1.4, σ = 0.35)
 
 (
-    values_agree_to = maximum(abs, [
+    max_abs_discrepancy = maximum(abs, [
         cld_composed(p_comp) - hw_ss(0.75, 1.4, 0.35),
         cld_mono(p_mono) - hw_ss(0.75, 1.4, 0.35),
         handwritten_loop_logd(xs, ys, 0.75, 1.4, 0.35) - hw_ss(0.75, 1.4, 0.35),
@@ -152,7 +86,7 @@ end
     monolithic_ns = min_ns(cld_mono, p_mono),
     handwritten_ss_ns = min_ns(p -&gt; hw_ss(p.α, p.β, p.σ), p_mono),
     handwritten_On_loop_ns = min_ns(p -&gt; handwritten_loop_logd(xs, ys, p.α, p.β, p.σ), p_mono),
-)</code></pre><pre><code class="nohighlight hljs">(values_agree_to = 8.640199666842818e-10, composed_alloc_bytes = 0, monolithic_alloc_bytes = 0, composed_ns = 40, monolithic_ns = 40, handwritten_ss_ns = 69, handwritten_On_loop_ns = 9287)</code></pre><blockquote><p><em>You can structure your statistical software for readability and reuse,
+)</code></pre><pre><code class="nohighlight hljs">(max_abs_discrepancy = 8.940332918427885e-10, composed_alloc_bytes = 0, monolithic_alloc_bytes = 0, composed_ns = 30, monolithic_ns = 30, handwritten_ss_ns = 40, handwritten_On_loop_ns = 4677)</code></pre><blockquote><p><em>You can structure your statistical software for readability and reuse,
 without committing yourself to executing it in that structure.</em></p></blockquote><p>Plotting parameter-evaluation latency across dataset sizes <span>$N \in [10^2, 5 \times 10^4]$</span>
 confirms constant-time <span>$O(1)$</span> scaling for both the 5-layer composed model and
 the monolithic model compared against the <span>$O(N)$</span> residual loop:</p><pre><code class="language-julia hljs">let
@@ -188,56 +122,56 @@ the monolithic model compared against the <span>$O(N)$</span> residual loop:</p>
     scatterlines!(ax, ns_grid, t_composed; linewidth = 2.5, linestyle = :dash, markersize = 9, color = :darkorange, label = &quot;5-Layer Composed Tilde (O(1) staged)&quot;)
     axislegend(ax; position = :lt)
     fig
-end</code></pre><p><img src="../09-zero-cost-cas-composability-13.svg" alt/></p><h2 id="2.-Plug-and-Play-Inference-on-One-Generic-statespace-Model"><a class="docs-heading-anchor" href="#2.-Plug-and-Play-Inference-on-One-Generic-statespace-Model">2. Plug-and-Play Inference on One Generic <code>statespace</code> Model</a><a id="2.-Plug-and-Play-Inference-on-One-Generic-statespace-Model-1"></a><a class="docs-heading-anchor-permalink" href="#2.-Plug-and-Play-Inference-on-One-Generic-statespace-Model" title="Permalink"></a></h2><p>Write a single generic state-space model using <a href="../../api/#Tilde.markov_chain-Tuple{Any, Any, Integer}"><code>markov_chain</code></a>:</p><pre><code class="language-julia hljs">statespace = @model (initial, transition, observation, n) begin
+end</code></pre><p><img src="../09-zero-cost-cas-composability-11.svg" alt/></p><h2 id="2.-Plug-and-Play-Inference-on-One-Generic-statespace-Model"><a class="docs-heading-anchor" href="#2.-Plug-and-Play-Inference-on-One-Generic-statespace-Model">2. Plug-and-Play Inference on One Generic <code>statespace</code> Model</a><a id="2.-Plug-and-Play-Inference-on-One-Generic-statespace-Model-1"></a><a class="docs-heading-anchor-permalink" href="#2.-Plug-and-Play-Inference-on-One-Generic-statespace-Model" title="Permalink"></a></h2><p>Write a single generic state-space model using <a href="../../api/#Tilde.markov_chain-Tuple{Any, Any, Integer}"><code>markov_chain</code></a> (which
+lowers symbolically to <code>MeasureTheory.Symbolic.Scan</code>):</p><pre><code class="language-julia hljs">statespace = @model (initial, transition, observation, n) begin
     x ~ markov_chain(initial, transition, n)
     y ~ For(1:n) do t
         observation(x[t])
     end
     return (; x, y)
 end</code></pre><pre><code class="nohighlight hljs">@model (initial, transition, observation, n) begin
-        local _tmp_7_7
-        local x
-        local y
         x ~ markov_chain(initial, transition, n)
-        y ~ For(((t,)-&gt;observation(Base.getindex(x, t))), 1:n)
-        return (Core.apply_type(Core.NamedTuple, (:x, :y)))((x, y))
-    end
-</code></pre><p>The reusable abstraction is <code>statespace</code>; the available inference plan arises
-from the algebra of the component kernels supplied as arguments:</p><ol><li><strong>Finite latent states</strong> (<code>Categorical</code> transitions) <span>$\implies$</span> exact sum-product forward filtering.</li><li><strong>Linear-Gaussian kernels</strong> (<code>Normal</code> transitions &amp; emissions) <span>$\implies$</span> exact Kalman elimination / sparse PDMP.</li><li><strong>Nonlinear non-Gaussian kernels</strong> (<code>Normal(sin(x), q)</code> + <code>Poisson(exp(x))</code>) <span>$\implies$</span> numerical joint density / SMC / MCMC:</li></ol><pre><code class="language-julia hljs">π0 = [0.6, 0.4]
+        y ~ For((t-&gt;observation(x[t])), 1:n)
+        return (; x, y)
+    end</code></pre><p>The reusable abstraction is <code>statespace</code>; the inference algorithm arises from
+the algebra of the component kernels supplied as arguments:</p><ol><li><strong>Finite latent states</strong> (<code>Categorical</code> transitions) <span>$\implies$</span> <a href="../../api/#Tilde.log_evidence-Tuple{Tilde.ModelPosterior}"><code>log_evidence</code></a> runs exact sum-product forward filtering.</li><li><strong>Linear-Gaussian kernels</strong> (<code>Normal</code> transitions &amp; emissions) <span>$\implies$</span> <a href="../../api/#Tilde.log_evidence-Tuple{Tilde.ModelPosterior}"><code>log_evidence</code></a> runs exact Kalman innovation elimination.</li><li><strong>Nonlinear non-Gaussian kernels</strong> (<code>Normal(sin(x), q)</code> + <code>Poisson(exp(x))</code>) <span>$\implies$</span> full differentiable joint log-density for SMC / MCMC:</li></ol><pre><code class="language-julia hljs">π0 = [0.6, 0.4]
 P_mat = [0.85 0.15; 0.2 0.8]
+μ_hmm = [-1.5, 1.5]
 hmm_inst = statespace(
     initial = Categorical(π0),
     transition = i -&gt; Categorical(vec(P_mat[i, :])),
-    observation = i -&gt; Normal(i == 1 ? -1.5 : 1.5, 0.4),
+    observation = i -&gt; Normal(μ_hmm[i], 0.4),
     n = 8,
-)
+);
 
 lg_inst = statespace(
     initial = Normal(0.0, 1.0),
     transition = x -&gt; Normal(0.9 * x, 0.3),
     observation = x -&gt; Normal(1.1 * x, 0.5),
     n = 8,
-)
+);
 
 nl_inst = statespace(
     initial = Normal(0.0, 0.5),
     transition = x -&gt; Normal(sin(x), 0.25),
     observation = x -&gt; Poisson(exp(x)),
     n = 8,
-)
+);
 
-nl_sample = predict(Xoshiro(15), nl_inst)
+hmm_draw = predict(Xoshiro(15), hmm_inst)
+lg_draw  = predict(Xoshiro(16), lg_inst)
+nl_draw  = predict(Xoshiro(17), nl_inst)
+
 (
-    hmm_states = predict(Xoshiro(15), hmm_inst).x,
-    lg_obs_round = round.(predict(Xoshiro(15), lg_inst).y; digits = 2),
-    nonlinear_counts = nl_sample.y,
-    nonlinear_conditioned_logd = round(logdensityof(nl_inst | (y = nl_sample.y,), (x = nl_sample.x,)); digits = 4),
-)</code></pre><pre><code class="nohighlight hljs">(hmm_states = [1, 1, 1, 1, 1, 1, 1, 1], lg_obs_round = [-0.86, 0.43, -0.82, -0.1, -1.52, -1.44, -0.54, -1.59], nonlinear_counts = [1, 2, 0, 2, 1, 0, 0, 1], nonlinear_conditioned_logd = -9.064)</code></pre><h2 id="3.-Replacing-a-Submodel-with-Its-Analytical-Marginal-(collapse)"><a class="docs-heading-anchor" href="#3.-Replacing-a-Submodel-with-Its-Analytical-Marginal-(collapse)">3. Replacing a Submodel with Its Analytical Marginal (<code>collapse</code>)</a><a id="3.-Replacing-a-Submodel-with-Its-Analytical-Marginal-(collapse)-1"></a><a class="docs-heading-anchor-permalink" href="#3.-Replacing-a-Submodel-with-Its-Analytical-Marginal-(collapse)" title="Permalink"></a></h2><p>Consider a random-effects <code>group</code> submodel composed inside a generic <code>population</code>
+    hmm_exact_forward_log_evidence = round(log_evidence(hmm_inst | (y = hmm_draw.y,)); digits = 4),
+    kalman_exact_log_evidence = round(log_evidence(lg_inst | (y = lg_draw.y,)); digits = 4),
+    nonlinear_conditioned_logd = round(logdensityof(nl_inst | (y = nl_draw.y,), (x = nl_draw.x,)); digits = 4),
+)</code></pre><pre><code class="nohighlight hljs">(hmm_exact_forward_log_evidence = -7.711, kalman_exact_log_evidence = -8.6026, nonlinear_conditioned_logd = -13.1832)</code></pre><h2 id="3.-Replacing-a-Submodel-with-Its-Analytical-Marginal-(collapse)"><a class="docs-heading-anchor" href="#3.-Replacing-a-Submodel-with-Its-Analytical-Marginal-(collapse)">3. Replacing a Submodel with Its Analytical Marginal (<code>collapse</code>)</a><a id="3.-Replacing-a-Submodel-with-Its-Analytical-Marginal-(collapse)-1"></a><a class="docs-heading-anchor-permalink" href="#3.-Replacing-a-Submodel-with-Its-Analytical-Marginal-(collapse)" title="Permalink"></a></h2><p>Consider a random-effects <code>group</code> submodel composed inside a generic <code>population</code>
 model that only observes each group&#39;s public return interface:</p><pre><code class="language-julia hljs">group = @model (μ, τ, σ, n) begin
     θ ~ Normal(μ, τ)
     y ~ Normal(θ, σ)^n
     return y
-end
+end;
 
 population = @model (groupmodel, sizes) begin
     μ ~ Normal(0.0, 2.0)
@@ -247,19 +181,7 @@ population = @model (groupmodel, sizes) begin
         groupmodel(; μ, τ, σ, n)
     end
     return groups
-end</code></pre><pre><code class="nohighlight hljs">@model (groupmodel, sizes) begin
-        local _tmp_6_6
-        local groups
-        local μ
-        local σ
-        local τ
-        μ ~ Normal(0.0, 2.0)
-        τ ~ Exponential(1.0)
-        σ ~ Exponential(1.0)
-        groups ~ For(((n,)-&gt;groupmodel(; μ = μ, τ = τ, σ = σ, n = n)), sizes)
-        return groups
-    end
-</code></pre><p>Calling <a href="../../api/#Tilde.collapse-Tuple{Model, Symbol}"><code>collapse</code></a><code>(group, :θ)</code> eliminates the private latent <code>θ</code> analytically,
+end;</code></pre><p>Calling <a href="../../api/#Tilde.collapse-Tuple{Model, Symbol}"><code>collapse</code></a><code>(group, :θ)</code> eliminates the private latent <code>θ</code> analytically,
 recognizing the low-rank compound-symmetric marginal
 <span>$Y \sim \mathcal{N}(\mu \mathbf{1}_n, \sigma^2 I_n + \tau^2 \mathbf{1}_n \mathbf{1}_n^\top)$</span>
 (<a href="../../api/#Tilde.CompoundNormal"><code>CompoundNormal</code></a>, evaluated in <span>$O(n)$</span> via Sherman–Morrison–Woodbury without
@@ -267,7 +189,7 @@ building an <span>$n \times n$</span> matrix!) and returning the exact Rao–Bla
 reconstruction kernel <code>reconstruct</code>:</p><pre><code class="language-julia hljs">collapsed_group, reconstruct = collapse(group, :θ)
 
 group_sizes = [6, 10, 14]
-observed_groups = [0.8 .+ 0.5 .* randn(Xoshiro(g), s) for (g, s) in enumerate(group_sizes)]
+observed_groups = [0.8 .+ 0.5 .* randn(Xoshiro(g), s) for (g, s) in enumerate(group_sizes)];
 collapsed_post = population(groupmodel = collapsed_group, sizes = group_sizes) | (groups = observed_groups,)
 
 hyper_draw = (μ = 0.75, τ = 0.5, σ = 0.6)
@@ -278,26 +200,25 @@ hyper_draw = (μ = 0.75, τ = 0.5, σ = 0.6)
 )</code></pre><pre><code class="nohighlight hljs">(collapsed_group_measure = CompoundNormal(μ = 0.75, τ = 0.5, σ = 0.6, n = 6), hyperparameter_posterior_logd = -29.812627278358615, reconstructed_theta_group1 = Normal(μ = 1.02846, σ = 0.219971))</code></pre><h2 id="4.-Probabilistic-Circuits-Built-Only-from-Higher-Order-Functions"><a class="docs-heading-anchor" href="#4.-Probabilistic-Circuits-Built-Only-from-Higher-Order-Functions">4. Probabilistic Circuits Built Only from Higher-Order Functions</a><a id="4.-Probabilistic-Circuits-Built-Only-from-Higher-Order-Functions-1"></a><a class="docs-heading-anchor-permalink" href="#4.-Probabilistic-Circuits-Built-Only-from-Higher-Order-Functions" title="Permalink"></a></h2><p>Combining <a href="../../api/#Tilde.mixture-Tuple{AbstractVector{&lt;:Real}, AbstractVector}"><code>mixture</code></a> (sum nodes) and <a href="../../api/#Tilde.independent-Tuple{Any, Any}"><code>independent</code></a> (decomposable
 product nodes) builds structured probabilistic circuits that simultaneously
 support generative sampling, exact log-density evaluation, <span>$O(1)$</span> coordinate
-marginalization, and distributive factorization
+marginalization via <a href="../../api/#Tilde.marginal_measure-Tuple{Tilde.ModelClosure, Any}"><code>marginal_measure</code></a>, and distributive factorization
 <span>$w(\mu_1 \otimes \nu) + (1-w)(\mu_2 \otimes \nu) = (w\mu_1 + (1-w)\mu_2) \otimes \nu$</span>
-via <a href="../../api/#Tilde.simplify_circuit-Tuple{CircuitProduct}"><code>simplify_circuit</code></a>:</p><pre><code class="language-julia hljs">circuit = mixture(
+via <a href="../../api/#Tilde.simplify_circuit-Tuple{Tilde.CircuitProduct}"><code>simplify_circuit</code></a>:</p><pre><code class="language-julia hljs">circuit = mixture(
     [0.3, 0.7],
     [
         independent(Normal(0.0, 1.0), Exponential(1.0)),
         independent(Normal(4.0, 1.0), Exponential(1.0)),
     ],
-)
+);
 
 simplified = simplify_circuit(circuit)
 
 (
-    simplified_circuit = simplified,
     density_agreement = abs(
         logdensityof(circuit, (x = 1.2, y = 0.5)) -
         logdensityof(simplified, (x = 1.2, y = 0.5)),
     ),
-    marginal_over_x = marginalize_circuit(simplified, :x),
-)</code></pre><pre><code class="nohighlight hljs">(simplified_circuit = independent(mixture([0.3, 0.7], Normal{(:μ, :σ), Tuple{Float64, Float64}}[Normal(μ = 0.0, σ = 1.0), Normal(μ = 4.0, σ = 1.0)]), Exponential(β = 1.0,)), density_agreement = 0.0, marginal_over_x = mixture([0.3, 0.7], Normal{(:μ, :σ), Tuple{Float64, Float64}}[Normal(μ = 0.0, σ = 1.0), Normal(μ = 4.0, σ = 1.0)]))</code></pre><h2 id="5.-Language-Models-as-Composable-Kernels-and-Prequential-MDL"><a class="docs-heading-anchor" href="#5.-Language-Models-as-Composable-Kernels-and-Prequential-MDL">5. Language Models as Composable Kernels &amp; Prequential MDL</a><a id="5.-Language-Models-as-Composable-Kernels-and-Prequential-MDL-1"></a><a class="docs-heading-anchor-permalink" href="#5.-Language-Models-as-Composable-Kernels-and-Prequential-MDL" title="Permalink"></a></h2><p>Representing a language model as a stochastic kernel <code>context -&gt; Categorical(probs)</code>
+    marginal_over_x = marginal_measure(simplified, :x),
+)</code></pre><pre><code class="nohighlight hljs">(density_agreement = 0.0, marginal_over_x = mixture([0.3, 0.7], Normal{(:μ, :σ), Tuple{Float64, Float64}}[Normal(μ = 0.0, σ = 1.0), Normal(μ = 4.0, σ = 1.0)]))</code></pre><h2 id="5.-Language-Models-as-Composable-Kernels-and-Prequential-MDL"><a class="docs-heading-anchor" href="#5.-Language-Models-as-Composable-Kernels-and-Prequential-MDL">5. Language Models as Composable Kernels &amp; Prequential MDL</a><a id="5.-Language-Models-as-Composable-Kernels-and-Prequential-MDL-1"></a><a class="docs-heading-anchor-permalink" href="#5.-Language-Models-as-Composable-Kernels-and-Prequential-MDL" title="Permalink"></a></h2><p>Representing a language model as a stochastic kernel <code>context -&gt; Categorical(probs)</code>
 turns kernel interpolation (<a href="../../api/#Tilde.interpolate_kernels-Tuple{Any, Any, Real}"><code>interpolate_kernels</code></a>) and sequence generation
 (<a href="../../api/#Tilde.autoregressive-Tuple{Any, AbstractVector, Integer}"><code>autoregressive</code></a>) into ordinary combinators — exposing the sharp scope
 difference between <strong>token-level interpolation</strong>
@@ -309,51 +230,56 @@ unigram_lm = _ -&gt; Categorical([0.3, 0.4, 0.3])
 generate = @model (lm, prefix, n) begin
     tokens ~ autoregressive(lm, prefix, n)
     return tokens
-end
+end;
 
-local_mixture = return_measure(generate(interpolate_kernels(bigram_lm, unigram_lm, 0.8), [1], 4))
+local_mixture = return_measure(generate(interpolate_kernels(bigram_lm, unigram_lm, 0.8), [1], 4));
 global_mixture = mixture(
     [0.8, 0.2],
     [
         return_measure(generate(bigram_lm, [1], 4)),
         return_measure(generate(unigram_lm, [1], 4)),
     ],
-)
+);
 
 tokens = [1, 2, 2, 3]
 (
     local_logp = logdensityof(local_mixture, tokens),
     global_logp = logdensityof(global_mixture, tokens),
 )</code></pre><pre><code class="nohighlight hljs">(local_logp = -3.9265276916310277, global_logp = -4.115363929446176)</code></pre><p>For a Bayesian bigram model with conjugate <code>Dirichlet(α₀)</code> priors on each context
-row, integrating out the transition table in batch yields the exact same description
-length as sequentially updating the Dirichlet counts online and summing predictive
-code lengths <span>$-\sum_t \log p(x_t \mid x_{&lt;t})$</span>:</p><pre><code class="language-julia hljs">α0 = [1.0, 1.0, 1.0]
-prequential_bits, row_counts = let counts = Dict(c =&gt; copy(α0) for c in 1:3), bits = 0.0, ctx_tok = 1
-    for x_t in [2, 2, 3, 1, 2, 1, 1, 2, 3, 2]
-        α_c = counts[ctx_tok]
-        bits += -log(α_c[x_t] / sum(α_c))
-        α_c[x_t] += 1.0
-        ctx_tok = x_t
-    end
-    (bits, counts)
-end
+row, sequential updating via <code>foldl</code> + <a href="../../api/#Tilde.bayesian_update-Tuple{AbstractMeasure, Any, Any}"><code>bayesian_update</code></a><code>(Categorical; normalize = false)</code>
+accumulates the exact prequential MDL codelength <span>$-\sum_t \log p(x_t \mid x_{&lt;t})$</span>,
+matching the batch Dirichlet–Multinomial marginal codelength identically:</p><pre><code class="language-julia hljs">α0 = [1.0, 1.0, 1.0]
+corpus = [1, 2, 2, 3, 1, 2, 1, 1, 2, 3, 2]
+ctx_transitions = [Int[corpus[t + 1] for t in 1:(length(corpus) - 1) if corpus[t] == c] for c in 1:3]
+
+row_posteriors_and_mass = [
+    normalize_and_mass(
+        foldl(bayesian_update(Categorical; normalize = false), tr_c; init = Dirichlet(α0)),
+    )
+    for tr_c in ctx_transitions
+]
+
+prequential_codelength = sum(-log(pm[2]) for pm in row_posteriors_and_mass)
 
 lg = MeasureTheory.SpecialFunctions.loggamma
 batch_codelength = sum(
-    -((sum(lg, row_counts[c]) - lg(sum(row_counts[c]))) - (sum(lg, α0) - lg(sum(α0))))
+    let α_post = MeasureBase.paramsof(row_posteriors_and_mass[c][1]).α
+        -((sum(lg, α_post) - lg(sum(α_post))) - (sum(lg, α0) - lg(sum(α0))))
+    end
     for c in 1:3
 )
 
 (
-    online_prequential_codelength = prequential_bits,
+    row_1_posterior = row_posteriors_and_mass[1][1],
+    foldl_prequential_codelength = prequential_codelength,
     batch_marginal_codelength = batch_codelength,
-    difference = abs(prequential_bits - batch_codelength),
-)</code></pre><pre><code class="nohighlight hljs">(online_prequential_codelength = 11.772208062900312, batch_marginal_codelength = 11.772208062900312, difference = 0.0)</code></pre><h2 id="6.-Infinite-Stochastic-Objects-Consumed-by-Finite-Programs"><a class="docs-heading-anchor" href="#6.-Infinite-Stochastic-Objects-Consumed-by-Finite-Programs">6. Infinite Stochastic Objects Consumed by Finite Programs</a><a id="6.-Infinite-Stochastic-Objects-Consumed-by-Finite-Programs-1"></a><a class="docs-heading-anchor-permalink" href="#6.-Infinite-Stochastic-Objects-Consumed-by-Finite-Programs" title="Permalink"></a></h2><p>Finally, <a href="../../api/#Tilde.InfiniteIID"><code>InfiniteIID</code></a><code>(Beta(2, 2))</code> represents a countably infinite
+    difference = abs(prequential_codelength - batch_codelength),
+)</code></pre><pre><code class="nohighlight hljs">(row_1_posterior = Dirichlet(α = [2.0, 4.0, 1.0],), foldl_prequential_codelength = 11.77220806290031, batch_marginal_codelength = 11.772208062900312, difference = 1.7763568394002505e-15)</code></pre><h2 id="6.-Infinite-Stochastic-Objects-Consumed-by-Finite-Programs"><a class="docs-heading-anchor" href="#6.-Infinite-Stochastic-Objects-Consumed-by-Finite-Programs">6. Infinite Stochastic Objects Consumed by Finite Programs</a><a id="6.-Infinite-Stochastic-Objects-Consumed-by-Finite-Programs-1"></a><a class="docs-heading-anchor-permalink" href="#6.-Infinite-Stochastic-Objects-Consumed-by-Finite-Programs" title="Permalink"></a></h2><p>Finally, <a href="../../api/#Tilde.InfiniteIID"><code>InfiniteIID</code></a><code>(Beta(2, 2))</code> represents a countably infinite
 collection of latent coin biases. A finite experiment querying sparse indices
 <code>[1, 37, 1, 1_000_000_000, 37]</code> touches only <strong>three</strong> distinct coins:</p><pre><code class="language-julia hljs">random_environment = @model begin
     coins ~ InfiniteIID(Beta(2.0, 2.0))
     return i -&gt; Bernoulli(coins[i])
-end
+end;
 
 env_experiment = @model (environment, indices) begin
     f ~ environment
@@ -361,7 +287,7 @@ env_experiment = @model (environment, indices) begin
         f(i)
     end
     return y
-end
+end;
 
 sparse_indices = [1, 37, 1, 1_000_000_000, 37]
 observed_flips = [true, false, true, true, true]</code></pre><pre><code class="nohighlight hljs">5-element Vector{Bool}:
@@ -369,23 +295,34 @@ observed_flips = [true, false, true, true, true]</code></pre><pre><code class="n
  0
  1
  1
- 1</code></pre><p><a href="../../api/#Tilde.project_conjugate_bernoulli-Tuple{InfiniteIID{&lt;:Beta}, AbstractVector{&lt;:Integer}, AbstractVector{Bool}}"><code>project_conjugate_bernoulli</code></a> projects the <span>$\infty$</span>-dimensional prior onto
-the 3 active coordinates, groups repeated indices into counts <span>$(s_j, f_j)$</span>, and
-integrates out all three Beta latents in closed form
-<span>$\prod_{j \in \{1, 37, 10^9\}} \frac{B(2 + s_j, 2 + f_j)}{B(2, 2)}$</span> — while swapping
-<code>InfiniteIID</code> for a correlated <a href="../../api/#Tilde.InfiniteGaussianProcess"><code>InfiniteGaussianProcess</code></a> works with the
-exact same finite index-projection abstraction:</p><pre><code class="language-julia hljs">inf_result = project_conjugate_bernoulli(InfiniteIID(Beta(2.0, 2.0)), sparse_indices, observed_flips)
+ 1</code></pre><p>Projecting <code>InfiniteIID(Beta(2.0, 2.0))</code> onto the finite query footprint via
+<a href="../../api/#Tilde.project_finite-Tuple{InfiniteIID, AbstractVector{&lt;:Integer}}"><code>project_finite</code></a> reduces the <span>$\infty$</span>-dimensional model to the 3 active
+coordinates while retaining sharing across repeated indices, allowing conjugate
+<code>Beta</code>–<code>Bernoulli</code> updates via <code>foldl</code> to eliminate all three latents in closed form
+<span>$\prod_{j \in \{1, 37, 10^9\}} \frac{B(2 + s_j, 2 + f_j)}{B(2, 2)}$</span> — and swapping
+<code>InfiniteIID</code> for a correlated <a href="../../api/#Tilde.InfiniteGaussianProcess"><code>InfiniteGaussianProcess</code></a> uses the exact
+same <code>project_finite</code> interface:</p><pre><code class="language-julia hljs">proj = project_finite(InfiniteIID(Beta(2.0, 2.0)), sparse_indices)
+
+slot_posteriors = [
+    normalize_and_mass(
+        foldl(
+            bayesian_update(Bernoulli; normalize = false),
+            Bool[observed_flips[t] for t in eachindex(sparse_indices) if proj.slot_map[t] == slot];
+            init = Beta(2.0, 2.0),
+        ),
+    )
+    for slot in eachindex(proj.distinct_indices)
+]
 
 correlated_gp = InfiniteGaussianProcess(_ -&gt; 0.0, (i, j) -&gt; exp(-0.01 * (i - j)^2))
-gp_projection = project_finite(correlated_gp, [1, 37, 1, 40, 37])
+gp_projection = project_finite(correlated_gp, [1, 37, 1, 40, 37]);
 
 (
     sampled_sparse_run = predict(Xoshiro(8), env_experiment(random_environment(), sparse_indices)),
-    active_distinct_indices = inf_result.distinct_indices,
-    grouped_counts = inf_result.counts,
-    exact_marginal_probability = inf_result.evidence,
-    posterior_coin_1 = inf_result.posterior_at(1),
-    posterior_coin_37 = inf_result.posterior_at(37),
-    posterior_unqueried_coin_42 = inf_result.posterior_at(42),
+    active_distinct_indices = proj.distinct_indices,
+    exact_marginal_probability = prod(pm[2] for pm in slot_posteriors),
+    posterior_coin_1 = slot_posteriors[1][1],
+    posterior_coin_37 = slot_posteriors[2][1],
+    posterior_coin_1e9 = slot_posteriors[3][1],
     correlated_gp_active_dim = length(gp_projection.distinct_indices),
-)</code></pre><pre><code class="nohighlight hljs">(sampled_sparse_run = Bool[1, 0, 1, 1, 0], active_distinct_indices = [1, 37, 1000000000], grouped_counts = Dict(1 =&gt; (successes = 2, failures = 0), 1000000000 =&gt; (successes = 1, failures = 0), 37 =&gt; (successes = 1, failures = 1)), exact_marginal_probability = 0.03000000000000001, posterior_coin_1 = Beta(α = 4.0, β = 2.0), posterior_coin_37 = Beta(α = 3.0, β = 3.0), posterior_unqueried_coin_42 = Beta(α = 2.0, β = 2.0), correlated_gp_active_dim = 3)</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../08-model-transformations/">« Model Transformations as Functions</a><a class="docs-footer-nextpage" href="../01-programs-as-measures/">Programs as Measure Algebra »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 30 December 2026 03:59">Wednesday 30 December 2026</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+)</code></pre><pre><code class="nohighlight hljs">(sampled_sparse_run = Bool[1, 0, 1, 1, 0], active_distinct_indices = [1, 37, 1000000000], exact_marginal_probability = 0.030000000000000006, posterior_coin_1 = Beta(α = 4.0, β = 2.0), posterior_coin_37 = Beta(α = 3.0, β = 3.0), posterior_coin_1e9 = Beta(α = 3.0, β = 2.0), correlated_gp_active_dim = 3)</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../08-model-transformations/">« Model Transformations as Functions</a><a class="docs-footer-nextpage" href="../01-programs-as-measures/">Programs as Measure Algebra »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 30 December 2026 05:00">Wednesday 30 December 2026</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
