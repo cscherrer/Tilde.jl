@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Programs as Measure Algebra · Tilde.jl</title><meta name="title" content="Programs as Measure Algebra · Tilde.jl"/><meta property="og:title" content="Programs as Measure Algebra · Tilde.jl"/><meta property="twitter:title" content="Programs as Measure Algebra · Tilde.jl"/><meta name="description" content="Documentation for Tilde.jl."/><meta property="og:description" content="Documentation for Tilde.jl."/><meta property="twitter:description" content="Documentation for Tilde.jl."/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Tilde.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><a class="tocitem" href="../../getting-started/">Getting Started</a></li><li><span class="tocitem">Closure Under Composition</span><ul><li><a class="tocitem" href="../../composability/">Conceptual Overview</a></li><li><a class="tocitem" href="../06-models-as-building-blocks/">Models as Building Blocks</a></li><li><a class="tocitem" href="../07-random-functions-and-measures/">Models Returning Functions &amp; Measures</a></li><li><a class="tocitem" href="../08-model-transformations/">Model Transformations as Functions</a></li><li><a class="tocitem" href="../09-zero-cost-cas-composability/">Zero-Cost CAS Abstractions</a></li></ul></li><li><span class="tocitem">Showcase Tutorials</span><ul><li class="is-active"><a class="tocitem" href>Programs as Measure Algebra</a><ul class="internal"><li><a class="tocitem" href="#1.-Unifying-For-Combinators-and-Imperative-for-Loops"><span>1. Unifying <code>For</code> Combinators and Imperative <code>for</code> Loops</span></a></li><li><a class="tocitem" href="#2.-Mass-Preserving-Projection-and-Improper-Measures"><span>2. Mass-Preserving Projection &amp; Improper Measures</span></a></li><li><a class="tocitem" href="#3.-Variable-Sharing-(x,-x)-vs-Independence-(x,-y)"><span>3. Variable Sharing <code>(x, x)</code> vs Independence <code>(x, y)</code></span></a></li></ul></li><li><a class="tocitem" href="../02-exact-conditioning-and-collapse/">Exact Conditioning &amp; Collapse</a></li><li><a class="tocitem" href="../03-importance-sampling-logd/">Importance Sampling via Radon–Nikodym</a></li><li><a class="tocitem" href="../04-sticky-and-sparse-pdmp/">Sticky &amp; Sparse Graphical PDMPs</a></li><li><a class="tocitem" href="../05-zero-overhead-julia/">Plain Julia Without Compromise</a></li></ul></li><li><a class="tocitem" href="../../compiler-ir/">Compiler &amp; Measure IR</a></li><li><a class="tocitem" href="../../api/">API Reference</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Showcase Tutorials</a></li><li class="is-active"><a href>Programs as Measure Algebra</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Programs as Measure Algebra</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl/blob/main/docs/literate/01-programs-as-measures.jl" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Programs-as-Measure-Algebra"><a class="docs-heading-anchor" href="#Programs-as-Measure-Algebra">Programs as Measure Algebra</a><a id="Programs-as-Measure-Algebra-1"></a><a class="docs-heading-anchor-permalink" href="#Programs-as-Measure-Algebra" title="Permalink"></a></h1><p>Most probabilistic programming languages identify a program with a <em>normalized
+probability density</em>. Tilde instead compiles each <code>@model</code> into an algebraic
+<strong>measure expression</strong> in <code>MeasureTheory.Symbolic</code>, where improper measures,
+mass-preserving projections, and singular pushforwards obey exact equations.</p><pre><code class="language-julia hljs">using Tilde
+import MeasureTheory.Symbolic as MTS
+using Random: Xoshiro</code></pre><h2 id="1.-Unifying-For-Combinators-and-Imperative-for-Loops"><a class="docs-heading-anchor" href="#1.-Unifying-For-Combinators-and-Imperative-for-Loops">1. Unifying <code>For</code> Combinators and Imperative <code>for</code> Loops</a><a id="1.-Unifying-For-Combinators-and-Imperative-for-Loops-1"></a><a class="docs-heading-anchor-permalink" href="#1.-Unifying-For-Combinators-and-Imperative-for-Loops" title="Permalink"></a></h2><p>Whether you write a functional <code>For(1:n) do i ... end</code> combinator or an
+imperative <code>for i in 1:n; y[i] ~ ...; end</code> loop, Tilde proves loop independence
+and lowers both programs to alpha-identical <code>IndexedProduct</code> expressions:</p><pre><code class="language-julia hljs">m_combinator = @model (μ, σ, n) begin
+    y ~ For(1:n) do i
+        Normal(μ[i], σ)
+    end
+    return y
+end
+
+m_imperative = @model (μ, σ, n) begin
+    y = zeros(n)
+    for i in 1:n
+        y[i] ~ Normal(μ[i], σ)
+    end
+    return y
+end
+
+μ_vec = [1.0, -0.5, 2.0, 0.25]
+sym_comb = MTS.simplify(return_measure_sym(m_combinator(μ_vec, 1.5, 4)))
+sym_loop = MTS.simplify(return_measure_sym(m_imperative(μ_vec, 1.5, 4)))
+
+(MTS.alphaequiv(sym_comb, sym_loop), sym_loop)</code></pre><pre><code class="nohighlight hljs">(true, IndexedProduct(1:4, (@λ (i#10) -&gt; Normal(μ = [1.0, -0.5, 2.0, 0.25][i#10], σ = 1.5))))</code></pre><p>Because the binder <code>i</code> is mathematically transparent rather than trapped inside
+an opaque Julia closure, <code>MeasureTheory.Symbolic</code> can project onto a finite
+subset of coordinates without materializing unused indices, or collapse an
+<code>i</code>-invariant loop directly to a <code>PowerMeasure</code> (<code>Normal(m0, σ)^n</code>):</p><pre><code class="language-julia hljs">proj_13 = marginal_measure(m_imperative(μ_vec, 1.5, 4), :y; indices = (1, 3))</code></pre><pre><code class="nohighlight hljs">(Normal(μ = 1.0, σ = 1.5) ⊗ Normal(μ = 2.0, σ = 1.5))</code></pre><pre><code class="language-julia hljs">m_iid_loop = @model (m0, σ, n) begin
+    y = zeros(n)
+    for i in 1:n
+        y[i] ~ Normal(m0, σ)
+    end
+    return y
+end
+
+return_measure(m_iid_loop(2.0, 0.5, 100))</code></pre><pre><code class="nohighlight hljs">Normal(μ = 2.0, σ = 0.5) ^ 100</code></pre><p>By contrast, when a loop carries stochastic state from <code>y[i - 1]</code>, Tilde
+recognizes the sequential dependence and lowers it to a <code>Scan</code> trajectory
+rather than an independent product:</p><pre><code class="language-julia hljs">m_markov = @model (σ, n) begin
+    y = zeros(n)
+    y[1] ~ Normal(0.0, σ)
+    for i in 2:n
+        y[i] ~ Normal(0.8 * y[i - 1], σ)
+    end
+    return y
+end
+
+only(model_semantics(m_markov).trace_measure.factors)</code></pre><pre><code class="nohighlight hljs">Scan(Normal(μ = 0.0, σ = σ#27), (@λ (i#30, y_prev#31) -&gt; Normal(μ = *(0.8, y_prev#31), σ = σ#27)), Colon(2, n#28))</code></pre><h2 id="2.-Mass-Preserving-Projection-and-Improper-Measures"><a class="docs-heading-anchor" href="#2.-Mass-Preserving-Projection-and-Improper-Measures">2. Mass-Preserving Projection &amp; Improper Measures</a><a id="2.-Mass-Preserving-Projection-and-Improper-Measures-1"></a><a class="docs-heading-anchor-permalink" href="#2.-Mass-Preserving-Projection-and-Improper-Measures" title="Permalink"></a></h2><p>In a general measure calculus, projecting out an unused coordinate multiplies
+by its total mass: <span>$(\pi_X)_*(\mu \otimes \nu) = \nu(Y)\,\mu$</span>. Naive dead-code
+elimination would silently turn an improper <code>Lebesgue()</code> factor into a
+unit-mass distribution. Tilde preserves exact mass:</p><pre><code class="language-julia hljs">m_improper = @model begin
+    x ~ Normal()
+    y ~ Lebesgue()
+    return x
+end
+
+m_normalized = @model begin
+    x ~ Normal()
+    y ~ Exponential(1.0)
+    return x
+end
+
+(
+    improper_return = MTS.simplify(return_measure_sym(m_improper())),
+    improper_mass = massof(return_measure(m_improper())),
+    normalized_return = return_measure(m_normalized()),
+    normalized_mass = massof(return_measure(m_normalized())),
+)</code></pre><pre><code class="nohighlight hljs">(improper_return = Scale(Inf, Normal()), improper_mass = Inf, normalized_return = Normal(), normalized_mass = static(1.0))</code></pre><p>When a projected variable depends on an earlier latent <code>θ</code> through an
+unnormalized measure <span>$K(\theta)$</span>, eliminating <code>x</code> induces a new potential
+<span>$Z(K(\theta))$</span> on <code>θ</code> — the foundational mechanism behind marginal-likelihood
+accumulation:</p><pre><code class="language-julia hljs">m_dependent_mass = @model begin
+    θ ~ Normal(0.0, 1.0)
+    x ~ weightedmeasure(θ, Exponential(1.0))
+    return θ
+end
+
+ret_θ = return_measure(m_dependent_mass())
+(
+    symbolic = MTS.simplify(return_measure_sym(m_dependent_mass())),
+    logd_at_1_5 = logdensityof(ret_θ, 1.5),
+    expected = logdensityof(Normal(0.0, 1.0), 1.5) + 1.5,
+)</code></pre><pre><code class="nohighlight hljs">(symbolic = LogWeight((@λ (θ#49) -&gt; θ#49), Normal(μ = 0.0, σ = 1.0)), logd_at_1_5 = -0.5439385332046727, expected = -0.5439385332046727)</code></pre><h2 id="3.-Variable-Sharing-(x,-x)-vs-Independence-(x,-y)"><a class="docs-heading-anchor" href="#3.-Variable-Sharing-(x,-x)-vs-Independence-(x,-y)">3. Variable Sharing <code>(x, x)</code> vs Independence <code>(x, y)</code></a><a id="3.-Variable-Sharing-(x,-x)-vs-Independence-(x,-y)-1"></a><a class="docs-heading-anchor-permalink" href="#3.-Variable-Sharing-(x,-x)-vs-Independence-(x,-y)" title="Permalink"></a></h2><p>Returning <code>(x, x)</code> pushes a 1D <code>Normal()</code> forward onto the diagonal of <span>$\mathbb{R}^2$</span>
+(mutually singular with 2D Lebesgue measure!), whereas drawing <code>x</code> and <code>y</code>
+independently produces <span>$\mathcal{N}(0,1) \otimes \mathcal{N}(0,1)$</span>:</p><pre><code class="language-julia hljs">m_shared = @model begin
+    x ~ Normal()
+    return (x, x)
+end
+
+m_indep = @model begin
+    x ~ Normal()
+    y ~ Normal()
+    return (x, y)
+end
+
+s_sym = MTS.simplify(return_measure_sym(m_shared()))
+i_sym = MTS.simplify(return_measure_sym(m_indep()))
+leb2 = MTS.Product(Lebesgue(), Lebesgue())
+
+(
+    shared_term = s_sym,
+    indep_term = i_sym,
+    shared_singular_wrt_leb2 = MTS.is_mutually_singular(s_sym, leb2),
+    indep_singular_wrt_leb2 = MTS.is_mutually_singular(i_sym, leb2),
+    sample_shared = rand(Xoshiro(1), return_measure(m_shared())),
+    sample_indep = rand(Xoshiro(1), return_measure(m_indep())),
+)</code></pre><pre><code class="nohighlight hljs">(shared_term = SymPushforward((@λ (x#51) -&gt; (x#51, x#51)), Normal()), indep_term = Product(Normal(), Normal()), shared_singular_wrt_leb2 = true, indep_singular_wrt_leb2 = false, sample_shared = (-0.07058313895389791, -0.07058313895389791), sample_indep = (-0.07058313895389791, 0.5314767537831963))</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../09-zero-cost-cas-composability/">« Zero-Cost CAS Abstractions</a><a class="docs-footer-nextpage" href="../02-exact-conditioning-and-collapse/">Exact Conditioning &amp; Collapse »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 30 December 2026 03:59">Wednesday 30 December 2026</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

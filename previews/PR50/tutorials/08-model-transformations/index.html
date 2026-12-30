@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Model Transformations as Functions · Tilde.jl</title><meta name="title" content="Model Transformations as Functions · Tilde.jl"/><meta property="og:title" content="Model Transformations as Functions · Tilde.jl"/><meta property="twitter:title" content="Model Transformations as Functions · Tilde.jl"/><meta name="description" content="Documentation for Tilde.jl."/><meta property="og:description" content="Documentation for Tilde.jl."/><meta property="twitter:description" content="Documentation for Tilde.jl."/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Tilde.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><a class="tocitem" href="../../getting-started/">Getting Started</a></li><li><span class="tocitem">Closure Under Composition</span><ul><li><a class="tocitem" href="../../composability/">Conceptual Overview</a></li><li><a class="tocitem" href="../06-models-as-building-blocks/">Models as Building Blocks</a></li><li><a class="tocitem" href="../07-random-functions-and-measures/">Models Returning Functions &amp; Measures</a></li><li class="is-active"><a class="tocitem" href>Model Transformations as Functions</a><ul class="internal"><li><a class="tocitem" href="#1.-Refactoring-a-Model-into-prior-and-predictive"><span>1. Refactoring a Model into <code>prior</code> and <code>predictive</code></span></a></li><li><a class="tocitem" href="#2.-Sequential-Bayesian-Updating-as-foldl-and-accumulate"><span>2. Sequential Bayesian Updating as <code>foldl</code> and <code>accumulate</code></span></a></li><li><a class="tocitem" href="#3.-Closing-Under-Conditioning:-Downstream-Decision-Optimization"><span>3. Closing Under Conditioning: Downstream Decision Optimization</span></a></li><li><a class="tocitem" href="#4.-Bayesian-Channel-Inversion-as-Reversing-a-Composed-Computation"><span>4. Bayesian Channel Inversion as Reversing a Composed Computation</span></a></li><li><a class="tocitem" href="#5.-Causal-Interventions-vs-Observational-Conditioning"><span>5. Causal Interventions vs Observational Conditioning</span></a></li></ul></li><li><a class="tocitem" href="../09-zero-cost-cas-composability/">Zero-Cost CAS Abstractions</a></li></ul></li><li><span class="tocitem">Showcase Tutorials</span><ul><li><a class="tocitem" href="../01-programs-as-measures/">Programs as Measure Algebra</a></li><li><a class="tocitem" href="../02-exact-conditioning-and-collapse/">Exact Conditioning &amp; Collapse</a></li><li><a class="tocitem" href="../03-importance-sampling-logd/">Importance Sampling via Radon–Nikodym</a></li><li><a class="tocitem" href="../04-sticky-and-sparse-pdmp/">Sticky &amp; Sparse Graphical PDMPs</a></li><li><a class="tocitem" href="../05-zero-overhead-julia/">Plain Julia Without Compromise</a></li></ul></li><li><a class="tocitem" href="../../compiler-ir/">Compiler &amp; Measure IR</a></li><li><a class="tocitem" href="../../api/">API Reference</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Closure Under Composition</a></li><li class="is-active"><a href>Model Transformations as Functions</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Model Transformations as Functions</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl/blob/main/docs/literate/08-model-transformations.jl" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Model-Transformations-as-Ordinary-Functions"><a class="docs-heading-anchor" href="#Model-Transformations-as-Ordinary-Functions">Model Transformations as Ordinary Functions</a><a id="Model-Transformations-as-Ordinary-Functions-1"></a><a class="docs-heading-anchor-permalink" href="#Model-Transformations-as-Ordinary-Functions" title="Permalink"></a></h1><p>Inheriting one of Soss.jl&#39;s signature ideas and pushing it much further through
+<code>MeasureTheory.Symbolic</code>, Tilde treats model transformations — refactoring,
+sequential conditioning, decision composition, Bayesian inversion, and causal
+interventions — as ordinary functions returning first-class models and measures.</p><pre><code class="language-julia hljs">using Tilde
+using CairoMakie
+using LinearAlgebra: normalize
+using Random: Xoshiro
+
+CairoMakie.activate!(type = &quot;svg&quot;)</code></pre><h2 id="1.-Refactoring-a-Model-into-prior-and-predictive"><a class="docs-heading-anchor" href="#1.-Refactoring-a-Model-into-prior-and-predictive">1. Refactoring a Model into <code>prior</code> and <code>predictive</code></a><a id="1.-Refactoring-a-Model-into-prior-and-predictive-1"></a><a class="docs-heading-anchor-permalink" href="#1.-Refactoring-a-Model-into-prior-and-predictive" title="Permalink"></a></h2><p>Suppose someone wrote a self-contained Bayesian linear regression model:</p><pre><code class="language-julia hljs">full_model = @model x begin
+    α ~ Normal(0.0, 2.0)
+    β ~ Normal(0.0, 2.0)
+    σ ~ Exponential(1.0)
+    y ~ For(x) do xi
+        Normal(α + β * xi, σ)
+    end
+    return y
+end</code></pre><pre><code class="nohighlight hljs">@model x begin
+        local _tmp_4_4
+        local y
+        local α
+        local β
+        local σ
+        α ~ Normal(0.0, 2.0)
+        β ~ Normal(0.0, 2.0)
+        σ ~ Exponential(1.0)
+        y ~ For(((xi,)-&gt;Normal(α + β * xi, σ)), x)
+        return y
+    end
+</code></pre><p>Just as we refactor a monolithic Julia function into smaller functions,
+<a href="../../api/#Tilde.predictive-Tuple{Model, Vararg{Symbol}}"><code>predictive</code></a> extracts the downstream simulator given <code>(:α, :β, :σ)</code> and
+<a href="../../api/#Tilde.prior-Tuple{Model, Vararg{Symbol}}"><code>prior</code></a> extracts the minimal upstream parameter submodel (automatically
+dropping unused data arguments like <code>x</code>!):</p><pre><code class="language-julia hljs">simulator = predictive(full_model, :α, :β, :σ)
+parameters_prior = prior(full_model, :α, :β, :σ)
+
+(
+    prior_args = arguments(parameters_prior),
+    simulator_args = arguments(simulator),
+)</code></pre><pre><code class="nohighlight hljs">(prior_args = Symbol[], simulator_args = [:x, :α, :β, :σ])</code></pre><p>Recombining the pieces via <a href="../../api/#Tilde.compose_models-Tuple{Any, Model}"><code>compose_models</code></a> recovers a model with the
+exact same joint density — and either piece can now be swapped or decorated
+independently:</p><pre><code class="language-julia hljs">reconstructed = compose_models(parameters_prior, simulator)
+
+heavy_tailed_prior = @model begin
+    α ~ Cauchy(0.0, 1.0)
+    β ~ Cauchy(0.0, 1.0)
+    σ ~ HalfCauchy(1.0)
+    return (; α, β, σ)
+end
+robust_variant = compose_models(heavy_tailed_prior, simulator)
+
+xs = [-1.0, 0.0, 1.0, 2.0]
+ys = [0.2, 1.1, 2.3, 3.0]
+(
+    original_logd = logdensityof(full_model(xs) | (y = ys,), (α = 1.0, β = 1.0, σ = 0.5)),
+    reconstructed_logd = logdensityof(reconstructed(xs) | (y = ys,), (θ = (α = 1.0, β = 1.0, σ = 0.5),)),
+    robust_sample = round.(predict(Xoshiro(1), robust_variant(xs)); digits = 3),
+)</code></pre><pre><code class="nohighlight hljs">(original_logd = -5.1573368381081455, reconstructed_logd = -5.1573368381081455, robust_sample = [7.814, -3.729, -5.001, -2.223])</code></pre><h3 id="Syntactic-predictive-vs-Bayesian-Conditioning"><a class="docs-heading-anchor" href="#Syntactic-predictive-vs-Bayesian-Conditioning">Syntactic <code>predictive</code> vs Bayesian Conditioning</a><a id="Syntactic-predictive-vs-Bayesian-Conditioning-1"></a><a class="docs-heading-anchor-permalink" href="#Syntactic-predictive-vs-Bayesian-Conditioning" title="Permalink"></a></h3><p>Turning a stochastic site into an argument (<code>predictive(m, :x)</code>) is <strong>not</strong>
+generally the same operation as conditioning on <code>x</code> (<code>m | (x = ...,)</code>): if <code>x</code>
+depends on an upstream latent <code>u</code>, conditioning updates <code>u</code> via <code>x</code>&#39;s likelihood,
+whereas <code>predictive</code> simply fixes <code>x</code> as an input while leaving <code>u ~ prior</code>!</p><pre><code class="language-julia hljs">upstream_dep = @model begin
+    u ~ Normal(0.0, 1.0)
+    x ~ Normal(u, 1.0)
+    y ~ Normal(x + u, 1.0)
+    return y
+end
+
+(
+    syntactic_predictive_at_x2 = return_measure(predictive(upstream_dep, :x)(2.0)),
+    bayesian_conditioned_at_x2 = return_measure(upstream_dep() | (x = 2.0,)),
+)</code></pre><pre><code class="nohighlight hljs">(syntactic_predictive_at_x2 = Normal(μ = 2.0, σ = 1.41421), bayesian_conditioned_at_x2 = Normal(μ = 3.0, σ = 1.22474))</code></pre><h2 id="2.-Sequential-Bayesian-Updating-as-foldl-and-accumulate"><a class="docs-heading-anchor" href="#2.-Sequential-Bayesian-Updating-as-foldl-and-accumulate">2. Sequential Bayesian Updating as <code>foldl</code> and <code>accumulate</code></a><a id="2.-Sequential-Bayesian-Updating-as-foldl-and-accumulate-1"></a><a class="docs-heading-anchor-permalink" href="#2.-Sequential-Bayesian-Updating-as-foldl-and-accumulate" title="Permalink"></a></h2><p>Because <a href="../../api/#Tilde.bayesian_update-Tuple{AbstractMeasure, Any, Any}"><code>bayesian_update</code></a> maps <code>(prior_measure, observation) -&gt; posterior_measure</code>,
+sequential Bayesian inference is literally <code>Base.foldl</code> — and tracking the entire
+trajectory of posteriors over streaming data is <code>Base.accumulate</code>:</p><pre><code class="language-julia hljs">observations_stream = [true, true, false, true, true, true, false, true]
+likelihood(p) = Bernoulli(p)
+
+posterior_trajectory = accumulate(
+    bayesian_update(likelihood),
+    observations_stream;
+    init = Beta(2.0, 2.0),
+)</code></pre><pre><code class="nohighlight hljs">8-element Vector{Any}:
+ Beta(α = 3.0, β = 2.0)
+ Beta(α = 4.0, β = 2.0)
+ Beta(α = 4.0, β = 3.0)
+ Beta(α = 5.0, β = 3.0)
+ Beta(α = 6.0, β = 3.0)
+ Beta(α = 7.0, β = 3.0)
+ Beta(α = 7.0, β = 4.0)
+ Beta(α = 8.0, β = 4.0)</code></pre><p>Passing <code>normalize = false</code> preserves the unnormalized measure at every step so
+<a href="../../api/#Tilde.normalize_and_mass-Tuple{Tilde.ModelPosterior}"><code>normalize_and_mass</code></a> recovers both the exact conjugate posterior <em>and</em>
+the exact accumulated marginal likelihood (evidence) of the sequence:</p><pre><code class="language-julia hljs">joint_evidence_measure = foldl(
+    bayesian_update(likelihood; normalize = false),
+    observations_stream;
+    init = Beta(2.0, 2.0),
+)
+
+final_posterior, stream_evidence = normalize_and_mass(joint_evidence_measure)</code></pre><pre><code class="nohighlight hljs">(Beta(α = 8.0, β = 4.0), 0.0045454545454545435)</code></pre><p>Swapping to a Gaussian location model (or a nonconjugate Student-<span>$t$</span> prior) uses
+the exact same <code>foldl</code> call without changing a single character of the inference loop:</p><pre><code class="language-julia hljs">gauss_stream = [1.2, 0.9, 1.5, 1.1]
+gauss_post, gauss_evidence = normalize_and_mass(
+    foldl(
+        bayesian_update(θ -&gt; Normal(θ, 0.5); normalize = false),
+        gauss_stream;
+        init = Normal(0.0, 2.0),
+    ),
+)
+
+nonconj_unnorm = foldl(
+    bayesian_update(θ -&gt; Normal(θ, 0.5); normalize = false),
+    gauss_stream;
+    init = Cauchy(0.0, 1.0),
+)
+
+(
+    beta_trajectory_end = posterior_trajectory[end],
+    beta_final = final_posterior,
+    beta_sequence_evidence = stream_evidence,
+    gaussian_final = gauss_post,
+    gaussian_evidence = gauss_evidence,
+    nonconjugate_logd_at_1_2 = logdensityof(nonconj_unnorm, 1.2),
+)</code></pre><pre><code class="nohighlight hljs">(beta_trajectory_end = Beta(α = 8.0, β = 4.0), beta_final = Beta(α = 8.0, β = 4.0), beta_sequence_evidence = 0.0045454545454545435, gaussian_final = Normal(μ = 1.15692, σ = 0.248069), gaussian_evidence = 0.029150531809750548, nonconjugate_logd_at_1_2 = -3.31989333573342)</code></pre><p>Plotting the evolving posterior trajectory produced by <code>accumulate</code>:</p><pre><code class="language-julia hljs">let
+    fig = Figure(size = (760, 330))
+    ax = Axis(fig[1, 1]; title = &quot;Sequential Bayesian Updating via accumulate(bayesian_update(lik), data)&quot;, xlabel = &quot;p&quot;, ylabel = &quot;Posterior density&quot;)
+    pg = range(0.005, 0.995; length = 250)
+    lines!(ax, pg, [exp(logdensityof(Beta(2.0, 2.0), p)) for p in pg]; linestyle = :dash, linewidth = 2, label = &quot;Prior Beta(2, 2)&quot;)
+    for step_idx in (1, 3, 5, 8)
+        d_step = posterior_trajectory[step_idx]
+        lines!(ax, pg, [exp(logdensityof(d_step, p)) for p in pg]; linewidth = 2.2, label = &quot;t = $step_idx: $d_step&quot;)
+    end
+    axislegend(ax; position = :lt, labelsize = 10)
+    fig
+end</code></pre><p><img src="../08-model-transformations-19.svg" alt/></p><h2 id="3.-Closing-Under-Conditioning:-Downstream-Decision-Optimization"><a class="docs-heading-anchor" href="#3.-Closing-Under-Conditioning:-Downstream-Decision-Optimization">3. Closing Under Conditioning: Downstream Decision Optimization</a><a id="3.-Closing-Under-Conditioning:-Downstream-Decision-Optimization-1"></a><a class="docs-heading-anchor-permalink" href="#3.-Closing-Under-Conditioning:-Downstream-Decision-Optimization" title="Permalink"></a></h2><p>In a closed measure algebra, a posterior is not the dead-end output of an MCMC
+table — it is an input measure to downstream probabilistic programs. Suppose we
+estimate a customer conversion rate from historical data (<code>5</code> conversions out of <code>20</code>
+trials) and push the posterior predictive demand for <code>N = 200</code> visitors into an
+<code>inventory</code> profit model:</p><pre><code class="language-julia hljs">demand_history = (@model (a, b, n) begin
+    p ~ Beta(a, b)
+    k ~ Binomial(n, p)
+    return p
+end)(2.0, 6.0, 20) | (k = 5,)
+
+rate_posterior = normalized_posterior(demand_history; unwrap_single = true)
+
+demand_forecast = @model (rate_prior, visitors) begin
+    p ~ rate_prior
+    d ~ Binomial(visitors, p)
+    return d
+end
+
+predictive_demand = return_measure(demand_forecast(rate_posterior, 200))
+
+inventory = @model (demand, stock) begin
+    d ~ demand
+    sold = min(stock, d)
+    waste = stock - sold
+    profit = 10 * sold - 4 * stock - 2 * waste
+    return profit
+end
+
+profit_60 = return_measure(inventory(demand = predictive_demand, stock = 60))</code></pre><pre><code class="nohighlight hljs">MappedMeasure(#_materialize_return_plan##0, BetaBinomial(n = 200, α = 7.0, β = 21.0))</code></pre><p>Because <code>predictive_demand</code> collapses to <code>BetaBinomial(200, 7.0, 21.0)</code>,
+<a href="../../api/#Tilde.expectation-Tuple{Any, AbstractMeasure}"><code>expectation</code></a>, <a href="../../api/#Tilde.prob_of-Tuple{Any, AbstractMeasure}"><code>prob_of</code></a>, and <a href="../../api/#Tilde.quantile_of-Tuple{AbstractMeasure, Real}"><code>quantile_of</code></a> evaluate
+exact finite-support sums over <code>0:200</code>, allowing exact expected-profit maximization
+— and revealing how a naive plug-in point estimate (<code>p_hat = 5/20</code>) chooses a
+different stock level by ignoring parameter uncertainty:</p><pre><code class="language-julia hljs">optimal_stock_full_bayes = argmax(
+    s -&gt; expectation(identity, return_measure(inventory(demand = predictive_demand, stock = s))),
+    0:150,
+)
+
+plugin_demand = Binomial(200, 5 / 20)
+optimal_stock_plugin = argmax(
+    s -&gt; expectation(identity, return_measure(inventory(demand = plugin_demand, stock = s))),
+    0:150,
+)
+
+(
+    predictive_demand = predictive_demand,
+    expected_profit_at_60 = round(expectation(identity, profit_60); digits = 2),
+    loss_probability_at_60 = round(prob_of(&lt;(0), profit_60); digits = 4),
+    var_05_at_60 = quantile_of(profit_60, 0.05),
+    optimal_stock_full_bayes = optimal_stock_full_bayes,
+    optimal_stock_plugin = optimal_stock_plugin,
+)</code></pre><pre><code class="nohighlight hljs">(predictive_demand = BetaBinomial(n = 200, α = 7.0, β = 21.0), expected_profit_at_60 = 201.23, loss_probability_at_60 = 0.1099, var_05_at_60 = -72.0, optimal_stock_full_bayes = 49, optimal_stock_plugin = 50)</code></pre><h2 id="4.-Bayesian-Channel-Inversion-as-Reversing-a-Composed-Computation"><a class="docs-heading-anchor" href="#4.-Bayesian-Channel-Inversion-as-Reversing-a-Composed-Computation">4. Bayesian Channel Inversion as Reversing a Composed Computation</a><a id="4.-Bayesian-Channel-Inversion-as-Reversing-a-Composed-Computation-1"></a><a class="docs-heading-anchor-permalink" href="#4.-Bayesian-Channel-Inversion-as-Reversing-a-Composed-Computation" title="Permalink"></a></h2><p>Given a prior <code>source</code> <span>$\mu$</span> and a stochastic channel <span>$K : X \to Y$</span>,
+<a href="../../api/#Tilde.invert-Tuple{Any, Any}"><code>invert</code></a><code>(channel, source)</code> constructs the reverse kernel
+<span>$K^\dagger_\mu : y \mapsto P(X \mid Y = y)$</span>. For two composed channels
+<span>$X \xrightarrow{K} Y \xrightarrow{L} Z$</span>, we can invert in two ways:</p><ol><li>Compose forward (<span>$K L$</span>), then invert relative to <span>$\mu$</span>: <span>$(K L)^\dagger_\mu$</span>.</li><li>Invert <span>$L$</span> relative to the forward marginal <span>$\mu K$</span> and <span>$K$</span> relative to <span>$\mu$</span>,
+then compose in reverse order: <span>$L^\dagger_{\mu K} \circ K^\dagger_\mu$</span>.</li></ol><p><code>MeasureTheory.Symbolic</code> verifies their exact equality:</p><pre><code class="language-julia hljs">source = Normal(1.0, 1.5)
+K_channel = @model x begin
+    y ~ Normal(x, 0.4)
+    return y
+end
+L_channel = @model y begin
+    z ~ Normal(y, 0.7)
+    return z
+end
+
+rev_composed_then_inverted = invert(compose_kernels(K_channel, L_channel), source)
+
+marginal_Y = push_kernel(source, K_channel)
+rev_inverted_then_composed = compose_kernels(
+    invert(L_channel, marginal_Y),
+    invert(K_channel, source),
+)
+
+(
+    direct_inverse_at_2_4 = rev_composed_then_inverted(2.4),
+    factored_inverse_at_2_4 = rev_inverted_then_composed(2.4),
+    different_prior_inverse = invert(K_channel, Normal(-3.0, 0.3))(2.4),
+)</code></pre><pre><code class="nohighlight hljs">(direct_inverse_at_2_4 = Normal(μ = 2.08621, σ = 0.710148), factored_inverse_at_2_4 = Normal(μ = 2.08621, σ = 0.710148), different_prior_inverse = Normal(μ = -1.056, σ = 0.24))</code></pre><h2 id="5.-Causal-Interventions-vs-Observational-Conditioning"><a class="docs-heading-anchor" href="#5.-Causal-Interventions-vs-Observational-Conditioning">5. Causal Interventions vs Observational Conditioning</a><a id="5.-Causal-Interventions-vs-Observational-Conditioning-1"></a><a class="docs-heading-anchor-permalink" href="#5.-Causal-Interventions-vs-Observational-Conditioning" title="Permalink"></a></h2><p>Consider a confounded structural model <span>$U \to X$</span>, <span>$(U, X) \to Y$</span>:</p><pre><code class="language-julia hljs">causal_m = @model begin
+    u ~ Normal(0.0, 1.0)
+    x ~ Normal(u, 1.0)
+    y ~ Normal(2 * x + u, 1.0)
+    return y
+end</code></pre><pre><code class="nohighlight hljs">@model begin
+        local u
+        local x
+        local y
+        u ~ Normal(0.0, 1.0)
+        x ~ Normal(u, 1.0)
+        y ~ Normal(2x + u, 1.0)
+        return y
+    end
+</code></pre><ul><li><strong>Conditioning</strong> <code>causal_m() | (x = 2.0,)</code> updates <span>$U \mid X = 2 \sim \mathcal{N}(1, \sqrt{1/2})$</span>,
+yielding <span>$Y \mid X = 2 \sim \mathcal{N}(5, \sqrt{3/2})$</span>.</li><li><strong>Intervening</strong> <a href="../../api/#Tilde.intervene-Tuple{Model}"><code>intervene</code></a><code>(causal_m; x = 2.0)</code> replaces <code>x</code>&#39;s generating
+mechanism with <code>x = 2.0</code>, leaving <span>$U \sim \mathcal{N}(0, 1)$</span> and yielding
+<span>$Y \mid \operatorname{do}(X = 2) \sim \mathcal{N}(4, \sqrt{2})$</span>:</li></ul><pre><code class="language-julia hljs">policy = @model u begin
+    a ~ Normal(-0.5 * u, 0.5)
+    return a
+end
+
+(
+    observational_Y_given_X2 = return_measure(causal_m() | (x = 2.0,)),
+    interventional_Y_do_X2 = return_measure(intervene(causal_m; x = 2.0)()),
+    policy_replacement_Y = return_measure(intervene(causal_m; x = policy)()),
+)</code></pre><pre><code class="nohighlight hljs">(observational_Y_given_X2 = Normal(μ = 5.0, σ = 1.22474), interventional_Y_do_X2 = Normal(μ = 4.0, σ = 1.41421), policy_replacement_Y = Normal(μ = 0.0, σ = 1.41421))</code></pre><p>Crucially, <strong>two programs can denote the exact same observational joint measure
+while responding differently to interventions</strong> — Tilde retains the program
+structure needed to distinguish them, while MeasureTheory computes the resulting laws:</p><pre><code class="language-julia hljs">prog_x_causes_y = @model begin
+    x ~ Normal(0.0, 1.0)
+    y ~ Normal(x, 1.0)
+    return y
+end
+
+prog_y_causes_x = @model begin
+    y ~ Normal(0.0, sqrt(2.0))
+    x ~ Normal(0.5 * y, sqrt(0.5))
+    return y
+end
+
+(
+    obs_cov_prog1 = Matrix(MeasureBase.paramsof(joint_marginal(prog_x_causes_y(), :x, :y)).Σ),
+    obs_cov_prog2 = Matrix(MeasureBase.paramsof(joint_marginal(prog_y_causes_x(), :x, :y)).Σ),
+    do_x2_on_prog1 = return_measure(intervene(prog_x_causes_y; x = 2.0)()),
+    do_x2_on_prog2 = return_measure(intervene(prog_y_causes_x; x = 2.0)()),
+)</code></pre><pre><code class="nohighlight hljs">(obs_cov_prog1 = [1.0 1.0; 1.0 2.0], obs_cov_prog2 = [1.0 1.0000000000000002; 1.0000000000000002 2.0000000000000004], do_x2_on_prog1 = Normal(μ = 2.0, σ = 1.0), do_x2_on_prog2 = Normal(μ = 0.0, σ = 1.41421))</code></pre><p>Visualizing downstream decision optimization (full posterior predictive vs
+naive plug-in) alongside observational conditioning vs causal intervention:</p><pre><code class="language-julia hljs">let
+    fig = Figure(size = (860, 340))
+
+    ax1 = Axis(fig[1, 1]; title = &quot;Downstream Inventory Expected Profit vs Stock&quot;, xlabel = &quot;Stock level&quot;, ylabel = &quot;Expected profit&quot;)
+    stocks = collect(0:120)
+    ep_bayes = [expectation(identity, return_measure(inventory(demand = predictive_demand, stock = s))) for s in stocks]
+    ep_plugin = [expectation(identity, return_measure(inventory(demand = plugin_demand, stock = s))) for s in stocks]
+    lines!(ax1, stocks, ep_bayes; linewidth = 2.5, color = :steelblue, label = &quot;Full Bayes (opt = $optimal_stock_full_bayes)&quot;)
+    lines!(ax1, stocks, ep_plugin; linewidth = 2.5, linestyle = :dash, color = :darkorange, label = &quot;Plug-in p̂ (opt = $optimal_stock_plugin)&quot;)
+    vlines!(ax1, [optimal_stock_full_bayes]; color = :steelblue, linestyle = :dot)
+    vlines!(ax1, [optimal_stock_plugin]; color = :darkorange, linestyle = :dot)
+    axislegend(ax1; position = :rb, labelsize = 10)
+
+    ax2 = Axis(fig[1, 2]; title = &quot;Conditioning Y | X=2 vs Intervention Y | do(X=2)&quot;, xlabel = &quot;y&quot;, ylabel = &quot;Density&quot;)
+    yg = range(-3.5, 9.5; length = 300)
+    d_cond = return_measure(causal_m() | (x = 2.0,))
+    d_do   = return_measure(intervene(causal_m; x = 2.0)())
+    d_pol  = return_measure(intervene(causal_m; x = policy)())
+    lines!(ax2, yg, [exp(logdensityof(d_cond, y)) for y in yg]; linewidth = 2.5, label = &quot;Y | X = 2 ~ N(5, √1.5)&quot;)
+    lines!(ax2, yg, [exp(logdensityof(d_do, y)) for y in yg]; linewidth = 2.5, label = &quot;Y | do(X = 2) ~ N(4, √2)&quot;)
+    lines!(ax2, yg, [exp(logdensityof(d_pol, y)) for y in yg]; linewidth = 2.2, linestyle = :dash, label = &quot;Y | do(X ~ policy(U))&quot;)
+    axislegend(ax2; position = :lt, labelsize = 10)
+
+    fig
+end</code></pre><p><img src="../08-model-transformations-33.svg" alt/></p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../07-random-functions-and-measures/">« Models Returning Functions &amp; Measures</a><a class="docs-footer-nextpage" href="../09-zero-cost-cas-composability/">Zero-Cost CAS Abstractions »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 30 December 2026 03:59">Wednesday 30 December 2026</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
