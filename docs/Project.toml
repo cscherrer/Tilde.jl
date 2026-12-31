@@ -15,7 +15,7 @@ Tilde = "73a6ac3c-4b34-4cca-a813-308f7589d80d"
 ZigZagBoomerang = "36347407-b186-4a6a-8c98-4f4567861712"
 
 [sources]
-MeasureTheory = {rev = "9cad3ed27c5ff667d262afe40cfa7851f18be06b", url = "https://github.com/JuliaMath/MeasureTheory.jl"}
+MeasureTheory = {rev = "cas", url = "https://github.com/JuliaMath/MeasureTheory.jl"}
 Tilde = {path = ".."}
 
 [compat]

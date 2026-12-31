@@ -701,7 +701,7 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
                 if s.is_for
                     dom_sym = gensym(:_dom)
                     push!(stmts, :($dom_sym = $(_emit_l1_expr(s.domain_or_cond, sym_map))))
-                    s.has_exit || emit_loop_shape_checks!(stmts, s, dom_sym)
+                    s.has_early_exit || emit_loop_shape_checks!(stmts, s, dom_sym)
                     loop_ex = Expr(
                         :for,
                         Expr(:(=), sym_map[s.ivar::BindingId], dom_sym),
