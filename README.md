@@ -85,8 +85,8 @@ return_measure(noisy(noisy(Normal(0.0, 1.0))))  # Normal(μ = 0.0, σ = 1.73205)
 
 ## Learn more
 
-- [Getting started](https://cscherrer.github.io/Tilde.jl/dev/getting-started/)
-- [Complete analyses](https://cscherrer.github.io/Tilde.jl/dev/#Standard-Walkthroughs), from linear regression to change-point detection
-- [Closure under composition](https://cscherrer.github.io/Tilde.jl/dev/composability/): how models combine, and what you can do with the result
-- [How the compiler works](https://cscherrer.github.io/Tilde.jl/dev/compiler-ir/)
+- [Getting started](https://cscherrer.github.io/Tilde.jl/dev/tutorials/getting-started/)
+- [Robust regression](https://cscherrer.github.io/Tilde.jl/dev/tutorials/robust-regression/), a complete analysis from data to model checking
+- [Composing models](https://cscherrer.github.io/Tilde.jl/dev/composing/): how to build big models from small ones
+- [How Tilde works](https://cscherrer.github.io/Tilde.jl/dev/how-it-works/)
 - [Introducing Tilde](https://informativeprior.com/blog/2022/03-21-tilde/), a 2022 post on the original design; much of the implementation has changed since
