@@ -6,6 +6,15 @@ struct _UnsetSite end
 const _UNSET_SITE = _UnsetSite()
 
 @inline _maybe_add_site(nt::NamedTuple, ::Val, ::_UnsetSite) = nt
+
+# The variables of a submodel that `obs` doesn't cover
+@inline _draw_unobserved(_, ::AbstractMeasure, _) = _UNSET_SITE
+@inline function _draw_unobserved(ctx, d::ModelClosure, obs::NamedTuple)
+    x = _draw_latents(ctx, d | obs)
+    return isempty(x) ? _UNSET_SITE : x
+end
+@inline _with_unobserved(::_UnsetSite, obs) = obs
+@inline _with_unobserved(x::NamedTuple, obs) = _with_observations(x, obs)
 @inline function _maybe_add_site(nt::NamedTuple, ::Val{k}, v) where {k}
     return mymerge(nt, NamedTuple{(k,)}((v,)))
 end
@@ -89,9 +98,13 @@ end
     d::MeasureTheory.For{T,F,Tuple{Ind}},
     x::AbstractArray,
 ) where {T,F,Ind<:AbstractArray}
-    MeasureBase.mspace_ndims(T) === 0 || return f_ld(d, x)
     ind = first(d.inds)
-    size(x) == size(ind) || _throw_wrong_shape(size(ind), x)
+    # A model doesn't say how many dimensions its values have. If there's one number for each index,
+    # they're scalars.
+    if !(T <: AbstractConditionalModel && eltype(x) <: Number && size(x) == size(ind))
+        MeasureBase.mspace_ndims(T) === 0 || return f_ld(d, x)
+        size(x) == size(ind) || _throw_wrong_shape(size(ind), x)
+    end
     it_i = eachindex(ind)
     it_x = eachindex(x)
     yi = iterate(it_i)
@@ -308,9 +321,13 @@ function _emit_nested_get(root_sym::Symbol, path::SitePath)
     return ex
 end
 
-# The observed or given value of a site
-_emit_data_get(l2::L2Model, path::SitePath) =
-    _emit_nested_get(l2.path_sources[path] === SRC_OBS ? :_obs : :_pars, path)
+# The observed or given value of a site. For a partly observed submodel it's both together.
+function _emit_data_get(l2::L2Model, path::SitePath)
+    l2.path_sources[path] === SRC_OBS || return _emit_nested_get(:_pars, path)
+    obs_ex = _emit_nested_get(:_obs, path)
+    path in l2.split_paths || return obs_ex
+    return :($_with_observations($(_emit_nested_get(:_pars, path)), $obs_ex))
+end
 
 # Build nested `NamedTuple` constructor expression from `lat_vars::Dict{SitePath, Symbol}`
 # for `RandConfig` and `BasemeasureConfig`.
@@ -417,7 +434,7 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
         push!(out, :(local _ok = true))
     elseif is_rand || is_base
         for p in l2.site_paths
-            l2.path_sources[p] === SRC_OBS && continue
+            l2.path_sources[p] === SRC_OBS && !(is_rand && p in l2.observed_submodels) && continue
             lsym = gensym(Symbol("_lat_", join(p.segments, "_")))
             lat_vars[p] = lsym
             if is_rand && l2.path_sources[p] === SRC_ARG_DEFAULT && length(p.segments) == 1
@@ -475,9 +492,9 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
 
         if is_ld_safe || is_ld_unsafe || is_ld_def || is_insup
             zj_ex = if s.source === SRC_OBS
-                _emit_optic_get(_emit_nested_get(:_obs, s.path), s.optic, sym_map)
+                _emit_optic_get(_emit_data_get(l2, s.path), s.optic, sym_map)
             elseif s.source === SRC_PAR
-                _emit_optic_get(_emit_nested_get(:_pars, s.path), s.optic, sym_map)
+                _emit_optic_get(_emit_data_get(l2, s.path), s.optic, sym_map)
             elseif s.source === SRC_ARG_DEFAULT
                 _emit_optic_get(tsym, s.optic, sym_map)
             else
@@ -507,7 +524,13 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
             end
         elseif is_rand
             if s.source === SRC_OBS
-                zj_ex = _emit_optic_get(_emit_nested_get(:_obs, s.path), s.optic, sym_map)
+                zj_ex = _emit_optic_get(_emit_data_get(l2, s.path), s.optic, sym_map)
+                if haskey(lat_vars, s.path) && s.optic isa L1IdentityOptic
+                    # Draw what the observation leaves out
+                    lsym = lat_vars[s.path]
+                    push!(stmts, :($lsym = $_draw_unobserved(_cfg.ctx, $d_sym, $zj_ex)))
+                    zj_ex = :($_with_unobserved($lsym, $zj_ex))
+                end
                 if s.target_is_live
                     xj_ex = s.may_be_submodel ? :($predict($get_rng(_cfg.ctx), $d_sym, $zj_ex)) : zj_ex
                     if s.optic isa L1IdentityOptic
@@ -520,7 +543,7 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
             else
                 lsym = lat_vars[s.path]
                 zj_sym = gensym(:_zj)
-                push!(stmts, :($zj_sym = $rand(_cfg.ctx, $d_sym)))
+                push!(stmts, :($zj_sym = $_draw_site(_cfg.ctx, $d_sym)))
                 if s.optic isa L1IdentityOptic
                     push!(stmts, :($lsym = $zj_sym))
                 else
@@ -545,11 +568,11 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
         elseif is_pred
             xj_sym = gensym(:_xj)
             if s.source === SRC_PAR
-                zj_ex = _emit_optic_get(_emit_nested_get(:_pars, s.path), s.optic, sym_map)
+                zj_ex = _emit_optic_get(_emit_data_get(l2, s.path), s.optic, sym_map)
                 xj_rhs = s.may_be_submodel ? :($predict(_cfg.rng, $d_sym, $zj_ex)) : zj_ex
                 push!(stmts, :($xj_sym = $xj_rhs))
             elseif s.source === SRC_OBS
-                zj_ex = _emit_optic_get(_emit_nested_get(:_obs, s.path), s.optic, sym_map)
+                zj_ex = _emit_optic_get(_emit_data_get(l2, s.path), s.optic, sym_map)
                 xj_rhs = s.may_be_submodel ? :($predict(_cfg.rng, $d_sym, $zj_ex)) : zj_ex
                 push!(stmts, :($xj_sym = $xj_rhs))
             else
@@ -565,9 +588,9 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
             end
         elseif is_meas
             zj_ex = if s.source === SRC_OBS
-                _emit_optic_get(_emit_nested_get(:_obs, s.path), s.optic, sym_map)
+                _emit_optic_get(_emit_data_get(l2, s.path), s.optic, sym_map)
             elseif s.source === SRC_PAR
-                _emit_optic_get(_emit_nested_get(:_pars, s.path), s.optic, sym_map)
+                _emit_optic_get(_emit_data_get(l2, s.path), s.optic, sym_map)
             elseif s.source === SRC_ARG_DEFAULT
                 _emit_optic_get(tsym, s.optic, sym_map)
             else
@@ -588,7 +611,15 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
                 path_lens_ex = :($path_lens_ex ⨟ $Lens!!(identity))
             end
 
-            entry_ex = s.source === SRC_OBS ? :($measures($d_sym | $zj_sym)) : d_sym
+            # Only what's observed, and not the other values that `zj_sym` may include
+            entry_ex = if s.path in l2.split_paths
+                obs_ex = _emit_optic_get(_emit_nested_get(:_obs, s.path), s.optic, sym_map)
+                :($measures($d_sym | $obs_ex))
+            elseif s.source === SRC_OBS
+                :($measures($d_sym | $zj_sym))
+            else
+                d_sym
+            end
             push!(stmts, :(_ctx = $set(_ctx, $path_lens_ex, $entry_ex)))
 
             if s.target_is_live
@@ -602,9 +633,9 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
             end
         elseif is_base
             zj_ex = if s.source === SRC_OBS
-                _emit_optic_get(_emit_nested_get(:_obs, s.path), s.optic, sym_map)
+                _emit_optic_get(_emit_data_get(l2, s.path), s.optic, sym_map)
             elseif s.source === SRC_PAR
-                _emit_optic_get(_emit_nested_get(:_pars, s.path), s.optic, sym_map)
+                _emit_optic_get(_emit_data_get(l2, s.path), s.optic, sym_map)
             elseif s.source === SRC_ARG_DEFAULT
                 _emit_optic_get(tsym, s.optic, sym_map)
             else

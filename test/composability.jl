@@ -1,7 +1,7 @@
 using Test
 using Tilde
 using ForwardDiff
-using LinearAlgebra: cholesky, Symmetric, normalize
+using LinearAlgebra: cholesky, Diagonal, logdet, normalize, Symmetric
 using Random: Xoshiro
 
 _test_allocs(f, x) = @allocated f(x)
@@ -10,6 +10,54 @@ const _TEST_ONE_FLIP = @model population begin
     μ ~ population
     z ~ μ
     return z
+end
+
+_test_coins = @model begin
+    p ~ Beta(2, 3)
+    return Bernoulli(p)
+end
+const _TEST_LITERAL_POWER = @model begin
+    coin ~ _test_coins()
+    x ~ coin^12
+    return sum(x)
+end
+
+# Measures that hold their parameter inside an object, where symbolic algebra can't see it
+struct _TestOwnNormal{T} <: MeasureBase.AbstractMeasure
+    μ::T
+end
+MeasureBase.basemeasure(::_TestOwnNormal) = Lebesgue()
+MeasureBase.logdensity_def(d::_TestOwnNormal, x::Real) = logdensityof(Normal(d.μ, 5.0), x)
+MeasureBase.insupportof(::_TestOwnNormal, ::Real) = true
+_test_rounded(w) = Normal(w, 5.0) |> round_to(1)
+_test_censored(w) = Normal(w, 5.0) |> censor(0.0, 100.0)
+_test_missing(w) = Normal(w, 5.0) |> missing_at_random(0.1)
+_test_shifted(w) = For(i -> _TestOwnNormal(w + i), 1:2)
+
+# The same submodel, named in three ways
+const _TEST_PARTIAL_LINE = @model x begin
+    α ~ Normal(0.0, 1.0)
+    y ~ For(xi -> Normal(α + xi, 0.5), x)
+    return y
+end
+_test_partial_line = _TEST_PARTIAL_LINE
+const _TEST_PARTIAL_CONST = @model x begin
+    shift ~ Normal(0.0, 0.001)
+    part ~ _TEST_PARTIAL_LINE(x .+ shift)
+    return part
+end
+const _TEST_PARTIAL_GLOBAL = @model x begin
+    shift ~ Normal(0.0, 0.001)
+    part ~ _test_partial_line(x .+ shift)
+    return part
+end
+const _TEST_PARTIAL_PASSED = @model (x, sub) begin
+    shift ~ Normal(0.0, 0.001)
+    part ~ sub(x .+ shift)
+    return part
+end
+const _TEST_PARTIAL_ONLY = @model x begin
+    part ~ _test_partial_line(x)
 end
 
 const _TEST_FRESH_S = @model (population, n) begin
@@ -570,6 +618,282 @@ end
     end
 
     @testset "Edge cases, MeasureBase contracts, AD, type stability & predictive" begin
+        @testset "$how submodel, only partly observed" for (how, sub_line) in (
+            "a `const`" => x -> _TEST_PARTIAL_CONST(x),
+            "a global" => x -> _TEST_PARTIAL_GLOBAL(x),
+            "a passed" => x -> _TEST_PARTIAL_PASSED(x, _TEST_PARTIAL_LINE),
+        )
+            x = [-1.0, 0.0, 1.0, 2.0]
+            y = [0.2, 1.1, 2.3, 3.0]
+            post = sub_line(x) | (part = (; y),)
+            θ = (shift = 0.1, part = (α = 1.2,))
+            whole = (shift = 0.1, part = (; α = 1.2, y))
+            @test logdensityof(post, θ) ≈ logdensityof(sub_line(x), whole)
+            @test compile_logdensity(post)(θ) ≈ logdensityof(sub_line(x), whole)
+            @test keys(MeasureBase.testvalue(post).part) == (:α,)
+
+            # `α` is in the draws and `y` isn't
+            draws = sample(Xoshiro(1), post, 4_000)
+            @test keys(draws[1]) == (:shift, :part)
+            @test keys(draws[1].part) == (:α,)
+            # With `shift` near 0 this is a conjugate update with precision 1 + 4 / 0.25
+            mean(xs) = sum(xs) / length(xs)
+            sd(xs) = sqrt(mean(abs2.(xs .- mean(xs))))
+            v = inv(1 + 4 / 0.25)
+            m = v * sum(y .- x) / 0.25
+            αs = [d.part.α for d in draws]
+            @test mean(αs) ≈ m atol = 0.02
+            @test sd(αs) ≈ sqrt(v) atol = 0.02
+
+            # New data must come from the sampled `α`, not from its prior
+            for pred in (predictive(post, draws), predictive(post))
+                y1 = first.(rand(Xoshiro(2), pred, 4_000))
+                @test mean(y1) ≈ m - 1 atol = 0.05
+                @test sd(y1) ≈ sqrt(v + 0.25) atol = 0.05
+            end
+        end
+
+        @testset "the posterior uses the data when a measure hides its parameter" begin
+            named = [
+                (@model begin
+                    w ~ Normal(70.0, 20.0)
+                    y ~ _test_rounded(w)
+                end) => 90,
+                (@model begin
+                    w ~ Normal(70.0, 20.0)
+                    y ~ _test_censored(w)
+                end) => 90.0,
+                (@model begin
+                    w ~ Normal(70.0, 20.0)
+                    y ~ _test_missing(w)
+                end) => 90.0,
+                (@model begin
+                    w ~ Normal(70.0, 20.0)
+                    y ~ _test_shifted(w)
+                end) => [90.0, 92.0],
+                (@model begin
+                    w ~ Normal(70.0, 20.0)
+                    y ~ _TestOwnNormal(w)
+                end) => 90.0,
+                (@model begin
+                    w ~ Normal(70.0, 20.0)
+                    y ~ censor(Normal(w, 5.0), 0.0, 100.0)
+                end) => 90.0,
+                (@model n begin
+                    w ~ Normal(70.0, 20.0)
+                    y ~ _test_rounded(w)^n
+                end) => [90, 92],
+            ]
+            grid = 0.0:0.05:140.0
+            for (m, y) in named
+                post = (isempty(arguments(m)) ? m() : m(2)) | (; y)
+                p = [exp(logdensityof(post, (; w))) for w in grid]
+                m_exact = sum(grid .* p) / sum(p)
+                ws = [d.w for d in sample(Xoshiro(1), post, 2_000)]
+                @test sum(ws) / length(ws) ≈ m_exact atol = 0.6
+            end
+
+            # Updating a prior and inverting a kernel trace the likelihood too
+            exact(w) = logdensityof(Normal(70.0, 20.0), w) + logdensityof(_test_rounded(w), 90)
+            updated = bayesian_update(_test_rounded; normalize = false)(Normal(70.0, 20.0), 90)
+            @test logdensityof(updated, 85.0) - logdensityof(updated, 60.0) ≈ exact(85.0) - exact(60.0)
+            pushed = rand(Xoshiro(1), push_kernel(Normal(70.0, 20.0), _test_rounded)^2_000)
+            m = sum(pushed) / 2_000
+            @test m ≈ 70 atol = 2
+            @test sqrt(sum(abs2, pushed .- m) / 2_000) ≈ sqrt(20^2 + 5^2) atol = 1.5
+        end
+
+        @testset "marginals can be sampled when there's no closed form" begin
+            heavy = @model begin
+                w ~ Normal(70.0, 20.0)
+                y ~ StudentT(3.0, w, 5.0)
+            end
+            grid = 0.0:0.05:140.0
+            for (channel, y) in ((w -> StudentT(3.0, w, 5.0), 90.0), (_test_rounded, 90))
+                p = [exp(logdensityof(Normal(70.0, 20.0), w) + logdensityof(channel(w), y)) for w in grid]
+                m_exact = sum(grid .* p) / sum(p)
+                measures = Any[invert(channel, Normal(70.0, 20.0))(y)]
+                channel === _test_rounded || push!(measures, marginal(heavy() | (; y), :w))
+                for μ in measures
+                    ws = [rand(Xoshiro(i), μ) for i in 1:4_000]
+                    @test sum(ws) / length(ws) ≈ m_exact atol = 1
+                end
+            end
+        end
+
+        @testset "a literal power is the same as any other power" begin
+            coins = @model begin
+                p ~ Beta(2, 3)
+                return Bernoulli(p)
+            end
+            literal = @model coins begin
+                coin ~ coins
+                x ~ coin^12
+                return sum(x)
+            end
+            variable = @model (coins, n) begin
+                coin ~ coins
+                x ~ coin^n
+                return sum(x)
+            end
+            _test_same(a, b) = a isa BetaBinomial && all(k -> logdensityof(a, k) ≈ logdensityof(b, k), 0:12)
+            @test _test_same(return_measure(literal(coins())), return_measure(variable(coins(), 12)))
+            @test _test_same(return_measure(_TEST_LITERAL_POWER()), BetaBinomial(12, 2, 3))
+        end
+
+        @testset "a flat prior can have a proper posterior" begin
+            flat = @model begin
+                μ ~ Lebesgue()
+                y ~ Normal(μ, 1.0)
+            end
+            μs = [d.μ for d in sample(Xoshiro(1), flat() | (y = 2.0,), 4_000)]
+            m = sum(μs) / 4_000
+            @test m ≈ 2 atol = 0.06
+            @test sqrt(sum(abs2, μs .- m) / 4_000) ≈ 1 atol = 0.05
+            @test_throws Exception rand(flat())
+        end
+
+        @testset "a submodel inside `For` costs nothing extra" begin
+            m = @model (sensor, σ, x) begin
+                α ~ Normal(0.0, 1.0)
+                y ~ For(xi -> sensor(α + xi, σ), x)
+                return y
+            end
+            x = collect(1.0:100.0)
+            post = m(_TEST_NOISE15, 0.5, x) | (y = x .+ 0.1,)
+            @test @inferred(logdensityof(post, (α = 0.2,))) isa Float64
+            _test_ld_allocs(p, α) = @allocated logdensityof(p, (; α))
+            _test_ld_allocs(post, 0.2)
+            @test _test_ld_allocs(post, 0.2) == 0
+        end
+
+        @testset "exact posteriors for linear models of a vector" begin
+            rng = Xoshiro(1)
+            x = randn(rng, 7)
+            y = 1.0 .+ 2.0 .* x .+ randn(rng, 7)
+            s = 0.5 .+ rand(rng, 7)
+            by_for = @model (x, s) begin
+                α ~ Normal(0.5, 2.0)
+                β ~ Normal(0.0, 3.0)
+                y ~ For(i -> Normal(α + β * x[i] / 2 - 1, s[i]), eachindex(x))
+            end
+            by_loop = @model (x, s) begin
+                α ~ Normal(0.5, 2.0)
+                β ~ Normal(0.0, 3.0)
+                for i in eachindex(x)
+                    y[i] ~ Normal(α + β * x[i] / 2 - 1, s[i])
+                end
+            end
+            # The textbook answer, from the joint distribution of `(α, β, y)`
+            A = [ones(7) x ./ 2]
+            V0 = Diagonal([4.0, 9.0])
+            V_y = Symmetric(A * V0 * A' + Diagonal(s .^ 2))
+            r = y .- A * [0.5, 0.0] .+ 1
+            mean_ = [0.5, 0.0] + V0 * A' * (V_y \ r)
+            cov_ = V0 - V0 * A' * (V_y \ (A * V0))
+            evidence = -0.5 * (7 * log(2π) + logdet(V_y) + r' * (V_y \ r))
+            for m in (by_for, by_loop)
+                post = m(x, s) | (; y)
+                for (k, site) in enumerate((:α, :β))
+                    d = marginal(post, site)
+                    @test d isa Normal
+                    @test d.μ ≈ mean_[k] && d.σ ≈ sqrt(cov_[k, k])
+                end
+                @test log_evidence(post) ≈ evidence
+                draws = sample(Xoshiro(2), post, 20_000)
+                @test mean(d.β for d in draws) ≈ mean_[2] atol = 0.05
+            end
+
+            # A mean observed many times, with an unknown parent and another scalar observation
+            tree = @model n begin
+                m ~ Normal(0.0, 1.0)
+                μ ~ Normal(m, 1.0)
+                z ~ Normal(m, 1.0)
+                y ~ Normal(μ, 1.0)^n
+            end
+            post = tree(7) | (; y, z = 0.3)
+            V = Symmetric([1.0 1 1; 1 2 1; 1 1 2])   # of (m, μ, z)
+            A = [zeros(7) ones(7) zeros(7); 0 0 1]
+            V_o = Symmetric(A * V * A' + Diagonal([ones(7); 0]))
+            o = [y; 0.3]
+            @test marginal(post, :m).μ ≈ (V * A' * (V_o \ o))[1]
+            @test marginal(post, :μ).σ^2 ≈ (V - V * A' * (V_o \ (A * V)))[2, 2]
+            @test log_evidence(post) ≈ -0.5 * (8 * log(2π) + logdet(V_o) + o' * (V_o \ o))
+        end
+
+        @testset "a nonlinear function isn't mistaken for a linear one" begin
+            steep = @model begin
+                β ~ Normal(0.0, 1.0)
+                return x -> abs(β) * x
+            end
+            m = @model (F, x) begin
+                f ~ F
+                y ~ For(xi -> Normal(f(xi), 1.0), x)
+            end
+            post = m(steep(), [1.0, 2.0, 3.0]) | (y = [-1.0, -2.0, -3.0],)
+            f = marginal(post, :f)
+            slopes = [rand(Xoshiro(i), f)(1.0) for i in 1:2_000]
+            # The slope has to be positive, and the data is as negative as can be
+            grid = 0:0.001:5
+            w = [exp(-b^2 / 2 - sum(abs2, [1, 2, 3] .+ b .* [1, 2, 3]) / 2) for b in grid]
+            @test mean(slopes) ≈ sum(w .* grid) / sum(w) atol = 0.01
+
+            unknown_noise = @model x begin
+                β ~ Normal(0.0, 1.0)
+                σ ~ Exponential(1.0)
+                y ~ For(xi -> Normal(β * xi, σ), x)
+            end
+            @test !(marginal(unknown_noise([1.0, 2.0]) | (y = [1.0, 2.0],), :β) isa Normal)
+        end
+
+        @testset "`predictive` works without a `return`" begin
+            coin = @model n begin
+                p ~ Beta(2, 2)
+                heads ~ Binomial(n, p)
+            end
+            @test predictive(coin(10) | (heads = 7,); n = 5) == BetaBinomial(5, 9, 5)
+            iid = @model n begin
+                μ ~ Normal(0.0, 1.0)
+                y ~ Normal(μ, 1.0)^n
+            end
+            y_rep = rand(predictive(iid(3) | (y = [1.0, 2.0, 3.0],)))
+            @test y_rep isa AbstractVector{Float64} && length(y_rep) == 3
+        end
+
+        @testset "a marginal without a closed form is a set of draws" begin
+            heavy = @model begin
+                μ ~ Normal(0, 1)
+                τ ~ Exponential(1)
+                y ~ StudentT(3, μ, τ)
+            end
+            post = heavy() | (y = 2.0,)
+            @test repr(marginal(post, :μ)) == "EmpiricalDrawsMeasure(1500 draws)"
+            @test rand(marginal(post, :μ)) isa Float64
+            @test rand(Xoshiro(1), marginal(post, :μ), 5) isa Vector{Float64}
+            @test rand(marginal(post, :μ, :τ)) isa Tuple{Float64,Float64}
+        end
+
+        @testset "a partly observed submodel as the only site" begin
+            x = [-1.0, 0.0, 1.0, 2.0]
+            y = [0.2, 1.1, 2.3, 3.0]
+            post = _TEST_PARTIAL_ONLY(x) | (part = (; y),)
+            αs = [d.part.α for d in sample(Xoshiro(1), post, 4_000)]
+            @test sum(αs) / length(αs) ≈ inv(17) * sum(y .- x) / 0.25 atol = 0.02
+            # The compiler can't see into a global that isn't `const`
+            @test_throws "Declare that submodel `const`" normalize(post)
+        end
+
+        @testset "a measure made of draws prints their number, not the draws" begin
+            post = (@model x begin
+                α ~ Normal(0.0, 2.0)
+                σ ~ Exponential(1.0)
+                y ~ For(xi -> Normal(α + xi, σ), x)
+            end)([-1.0, 0.0, 1.0]) | (y = [0.1, 1.0, 2.2],)
+            s = string(marginal(post, :α))
+            @test occursin("1500 draws", s)
+            @test length(s) < 200
+        end
+
         # (a) `@inferred` type stability of `accumulate(bayesian_update(...), ...)` (never Vector{Any}!)
         t_beta = @inferred accumulate(bayesian_update(p -> Bernoulli(p)), [true, false, true]; init = Beta(2.0, 2.0))
         @test eltype(t_beta) <: Beta

@@ -128,6 +128,10 @@ end
     return MeasureBase.logdensityof_impl(cm, _wrap_single_site_val(cm, val))
 end
 
+# A model doesn't say how many dimensions its values have, so there's nothing to check first
+@inline MeasureBase.logdensityof(cm::AbstractConditionalModel, val::Number) =
+    MeasureBase.logdensityof_impl(cm, val)
+
 @inline function MeasureBase.unsafe_logdensityof(cm::AbstractConditionalModel, val)
     if cm isa ModelClosure && _single_identity_return_site(cm) === nothing
         rm = _collapsed_return_measure_or_nothing(cm)

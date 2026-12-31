@@ -351,6 +351,16 @@ function _extract_l1_optic(base_id::BindingId, optic_node::JNode, bctx::_L1Build
     return op
 end
 
+# The `3` in `Val{3}()`
+function _literal_exponent(ex::L1Expr)
+    ex isa L1Lit && ex.val isa Val && return typeof(ex.val).parameters[1]
+    ex isa L1Call && isempty(ex.args) && ex.fn isa L1Call || return nothing
+    type_args = (ex.fn::L1Call).args
+    length(type_args) == 2 && type_args[2] isa L1Lit || return nothing
+    n = (type_args[2]::L1Lit).val
+    return n isa Integer ? n : nothing
+end
+
 # Promote a measure-position `L1Expr` into a structural `L1Measure` term where applicable.
 # Runs at `@model` macro time (in the live world age), resolving `const` `Model` globals
 # and tagging known non-model MeasureTheory / MeasureBase measure constructors.
@@ -365,6 +375,9 @@ function _promote_to_l1_measure(ex::L1Expr)::L1Expr
         name = _global_callee_name(fn)
         if name === :^ && length(ex.args) == 2
             return L1Measure(:power, fn, Pair{Symbol,L1Expr}[], L1Expr[_promote_to_l1_measure(ex.args[1]), ex.args[2]])
+        elseif name === :literal_pow && length(ex.args) == 3 && (n = _literal_exponent(ex.args[3])) !== nothing
+            # Julia writes `d^3` as `Base.literal_pow(^, d, Val{3}())`
+            return L1Measure(:power, ex.args[1], Pair{Symbol,L1Expr}[], L1Expr[_promote_to_l1_measure(ex.args[2]), L1Lit(n)])
         elseif name === :For && !isempty(ex.args)
             return L1Measure(:for, fn, Pair{Symbol,L1Expr}[], ex.args)
         elseif name === :| && length(ex.args) == 2

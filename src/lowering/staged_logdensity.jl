@@ -32,10 +32,10 @@ end
 """
     CompiledLogDensity
 
-Zero-allocation multi-stage compiled log-density evaluator produced by
-[`compile_logdensity`](@ref). Holds precomputed stage-1 (`STAGE_MODEL_ARGS` +
-`STAGE_CONDITION`) summaries in a concretely typed `Tuple` `summaries` and evaluates
-the `STAGE_EVAL` inner DAG via a zero-field `RuntimeGeneratedFunction` `eval_rgf`.
+The result of [`compile_logdensity`](@ref). It's a function of a `NamedTuple` of parameters.
+
+When it prints, `precomputed` is the number of values that it computed from the data ahead of time, and
+`loops` is the number of loops over the data that it still needs for each evaluation.
 """
 struct CompiledLogDensity{F,S<:Tuple,CM<:AbstractConditionalModel} <: AbstractCompiledLogDensity
     eval_rgf::F
@@ -51,7 +51,10 @@ staged_runner(cld::CompiledLogDensity) = cld.workspace.runner
 MeasureTheory.as(cld::CompiledLogDensity) = as(cld.cm)
 
 function Base.show(io::IO, cld::CompiledLogDensity)
-    print(io, "CompiledLogDensity(", cld.workspace.plan, ")")
+    plan = cld.workspace.plan
+    precomputed = length(plan.model_args_bindings) + length(plan.condition_bindings)
+    loops = count(s -> s.stage == MTS.STAGE_EVAL, plan.schedules)
+    print(io, "CompiledLogDensity(precomputed = ", precomputed, ", loops = ", loops, ")")
 end
 
 function _infer_dim_hint!(dims::Dict{MTS.Variable,Any}, v::MTS.Variable, val)
@@ -169,19 +172,30 @@ function _collect_required_summary_vars(
 end
 
 """
-    compile_logdensity(
-        cm::AbstractConditionalModel;
-        workload::MTS.Workload = MTS.Workload(),
-        optimize::Bool = true,
-        stabilize::Bool = true,
-        group_covariates::Bool = false,
-        unroll_threshold::Int = 16,
-    ) -> AbstractCompiledLogDensity
+    compile_logdensity(post; group_covariates = false)
 
-Compile `cm` (`ModelPosterior` `m(args) | obs` or unconditioned `ModelClosure` `m(args)`)
-into a multi-stage [`CompiledLogDensity`](@ref) using `MeasureTheory.Symbolic` variable
-separation, single-pass product/guarded monoid reductions, centered Welford & 512-chunk
-`SumLog` numerical stabilization, and module-cached `RuntimeGeneratedFunctions`.
+Compile the log density of a model into a fast function of its parameters. Anything that depends only
+on the data is computed once, ahead of time. For a linear regression that's everything, so the time for
+each evaluation doesn't depend on the amount of data.
+
+Use [`recondition`](@ref) when the data changes, and [`explain_logdensity`](@ref) to see what the
+compiler did.
+
+`group_covariates = true` also groups rows that have the same inputs.
+
+```jldoctest
+julia> m = @model n begin
+           μ ~ Normal(0, 1)
+           y ~ Normal(μ, 1)^n
+       end;
+
+julia> post = m(3) | (y = [1.0, 2.0, 3.0],);
+
+julia> ℓ = compile_logdensity(post);
+
+julia> ℓ((μ = 1.5,)) ≈ logdensityof(post, (μ = 1.5,))
+true
+```
 """
 function compile_logdensity(
     cm::AbstractConditionalModel;
@@ -345,13 +359,11 @@ function recondition(ws::StagedLogDensityWorkspace, cm::AbstractConditionalModel
 end
 
 """
-    recondition(cld::CompiledLogDensity, new_cm::AbstractConditionalModel) -> CompiledLogDensity
-    recondition(cld::CompiledLogDensity, new_obs::NamedTuple) -> CompiledLogDensity
+    recondition(ℓ, post)
+    recondition(ℓ, data::NamedTuple)
 
-Refresh `cld` for updated observations `new_obs` or a re-conditioned model `new_cm`
-(including detecting in-place mutations to mutable input arrays via content-hash
-fingerprinting), reusing `STAGE_MODEL_ARGS` summaries (e.g. `qr(X)`) without
-recomputing them or recompiling `cld.eval_rgf`.
+Update a compiled log density for new data. This doesn't compile anything, and it reuses the work that
+depended only on the model's arguments.
 """
 recondition(cld::CompiledLogDensity, new_cm::AbstractConditionalModel) =
     recondition(cld.workspace, new_cm)

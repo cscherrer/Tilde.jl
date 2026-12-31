@@ -6,9 +6,8 @@
 """
     MappedMeasure(f, origin)
 
-First-class pushforward measure `f_* origin` over arbitrary Julia values —
-including functions (`x -> α + β*x`), probability measures (`Bernoulli(p)`),
-`missing` outcomes, `NamedTuple`s, and numeric scalars/arrays.
+The distribution of `f(x)`, where `x ~ origin`. The values can be anything: numbers, functions, or
+other distributions.
 """
 struct MappedMeasure{F,M<:AbstractMeasure} <: AbstractMeasure
     f::F
@@ -19,8 +18,7 @@ end
     mapped_measure(f, origin)
     mapped_measure(f)
 
-Construct a [`MappedMeasure`](@ref) pushing `origin` forward through `f` (or return
-the curried decorator `origin -> MappedMeasure(f, origin)`).
+The distribution of `f(x)`, where `x ~ origin`. The second form returns a function of `origin`.
 """
 mapped_measure(f, origin::AbstractMeasure) = f === identity ? origin : MappedMeasure(f, origin)
 mapped_measure(f) = origin -> mapped_measure(f, origin)
@@ -145,12 +143,15 @@ function _finite_weighted_atoms(μ::AbstractMeasure)
 end
 
 """
-    expectation(g, μ::AbstractMeasure; rng = Random.Xoshiro(0), n_draws::Int = 20_000)
+    expectation(g, μ; rng = Random.Xoshiro(0), n_draws = 20_000)
 
-Compute `∫ g(x) μ(dx)` — evaluating the exact finite sum when `μ` (or its origin
-under [`MappedMeasure`](@ref)) has finite discrete support (`Bernoulli`, `Binomial`,
-`BetaBinomial`, `Categorical`, `Dirac`), and falling back to Monte Carlo integration
-otherwise.
+The average of `g(x)`, where `x ~ μ`. This is exact if `μ` has finitely many values. Otherwise it's
+an average over `n_draws` samples.
+
+```jldoctest
+julia> expectation(abs2, Binomial(4, 0.5))
+5.0
+```
 """
 function expectation(
     g,
@@ -170,10 +171,15 @@ function expectation(
 end
 
 """
-    prob_of(pred, μ::AbstractMeasure; rng = Random.Xoshiro(0), n_draws::Int = 20_000)
+    prob_of(pred, μ; rng = Random.Xoshiro(0), n_draws = 20_000)
 
-Compute the measure `μ({x : pred(x)})` of the event defined by predicate `pred`
-(exact on finite-support discrete measures and pushforwards thereof).
+The probability that `pred(x)` is true, where `x ~ μ`. This is exact if `μ` has finitely many values.
+Otherwise it's estimated from `n_draws` samples.
+
+```jldoctest
+julia> prob_of(iseven, Dirac(4))
+1.0
+```
 """
 function prob_of(
     pred,
@@ -185,10 +191,15 @@ function prob_of(
 end
 
 """
-    quantile_of(μ::AbstractMeasure, q::Real; rng = Random.Xoshiro(0), n_draws::Int = 20_000)
+    quantile_of(μ, q; rng = Random.Xoshiro(0), n_draws = 20_000)
 
-Compute the `q`-quantile (`0 <= q <= 1`) of a real-valued probability measure `μ`
-(exact on finite-support discrete measures and pushforwards thereof).
+The `q` quantile of `μ`, for `q` between 0 and 1. This is exact if `μ` has finitely many values.
+Otherwise it's estimated from `n_draws` samples.
+
+```jldoctest
+julia> quantile_of(Binomial(4, 0.5), 0.5)
+2.0
+```
 """
 function quantile_of(
     μ::AbstractMeasure,
@@ -242,118 +253,26 @@ function _pack_nested_nt(rel_paths::Vector{Tuple{Vararg{Symbol}}}, vals::Abstrac
     return NamedTuple{Tuple(order)}(Tuple(fields))
 end
 
-# Try exact conjugate linear-Gaussian basis regression when `post` has independent
-# 1D Gaussian priors on `sub_site`'s parameters `(θ₁, ..., θ_p)` and observations
-# `y[i] ~ Normal(f(x[i]), σ)` where `f(x)` is affine in `θ`!
+# The exact posterior of a random function, when the model is linear and Normal
 function _try_exact_gaussian_function_posterior(
     post::ModelPosterior,
     sub_site::Symbol,
     sub_mc::ModelClosure,
 )
-    sem = model_semantics(post)
-    sem.has_residual && return nothing
-    obs = observations(post)
-    length(keys(obs)) == 1 || return nothing
-    obs_key = only(keys(obs))
-    y_vec = getproperty(obs, obs_key)
-    y_vec isa AbstractVector{<:Real} || return nothing
-
-    # Collect all leaf paths under `sub_site` (arbitrary composition depth >= 2, e.g. `add_functions`)
-    sub_paths = SitePath[p for p in sem.site_order if length(p.segments) >= 2 && p.segments[1] === sub_site]
-    isempty(sub_paths) && return nothing
-    other_latents = SitePath[
-        p for p in sem.site_order if p.segments[1] !== sub_site && !(length(p.segments) == 1 && p.segments[1] === obs_key)
+    gp = _gaussian_dag_posterior(post)
+    gp === nothing && return nothing
+    # Every variable under `sub_site`, however deep (for example, inside `add_functions`)
+    sub_paths = SitePath[
+        p for p in gp.gm.sem.site_order if length(p.segments) >= 2 && p.segments[1] === sub_site
     ]
-    isempty(other_latents) || return nothing
+    isempty(sub_paths) && return nothing
+    idxs = Int[get(gp.gm.name_to_idx, _stage_sym_of(gp.gm.sem, p), 0) for p in sub_paths]
+    all(in(gp.lat_idxs), idxs) || return nothing
 
-    tr_m = _bind_model_args(sem.trace_measure, sem, post)
-    flat = _flatten_merge_stages(tr_m)
-    flat === nothing && return nothing
-    stages, vars = flat
-    stage_dict = Dict{Symbol,Any}(nm => fac for (nm, fac) in stages)
-
-    p_dim = length(sub_paths)
     rel_paths = Tuple{Vararg{Symbol}}[p.segments[2:end] for p in sub_paths]
-    μ0 = zeros(Float64, p_dim)
-    σ0_sq = zeros(Float64, p_dim)
-    param_var_to_col = Dict{MTS.Variable,Int}()
-
-    for (col, sp) in enumerate(sub_paths)
-        st_sym = _stage_sym_of(sem, sp)
-        st_sym === nothing && return nothing
-        d = get(stage_dict, st_sym, nothing)
-        (d isa MTS.Dist && d.ctor === MeasureTheory.Normal) || return nothing
-        kws = _dist_kw_map(d)
-        m_k = get(kws, :μ, 0.0)
-        s_k = haskey(kws, :σ) ? kws[:σ] : 1.0
-        (m_k isa Real && s_k isa Real && s_k > 0) || return nothing
-        # Ensure prior is independent of other parameters
-        isempty(MTS.freevars(d)) || return nothing
-        μ0[col] = Float64(m_k)
-        σ0_sq[col] = Float64(s_k)^2
-        param_var_to_col[vars[st_sym]] = col
-    end
-
-    obs_st = _stage_sym_of(sem, SitePath(obs_key))
-    obs_st === nothing && return nothing
-    lik_term = get(stage_dict, obs_st, nothing)
-    (lik_term isa MTS.IndexedProduct && lik_term.kernel isa MTS.Lambda && length(lik_term.kernel.vars) == 1) ||
-        return nothing
-    iv = lik_term.kernel.vars[1]
-    lik_body = lik_term.kernel.body
-    (lik_body isa MTS.Dist && lik_body.ctor === MeasureTheory.Normal) || return nothing
-    lkws = _dist_kw_map(lik_body)
-    (haskey(lkws, :μ) && haskey(lkws, :σ) && lkws[:σ] isa Real && lkws[:σ] > 0) || return nothing
-    σ_noise = Float64(lkws[:σ])
-    μ_expr = lkws[:μ]
-
-    n_obs = length(y_vec)
-    lik_term.index_set == (1:n_obs) || return nothing
-
-    # Evaluate basis matrix Φ (n × p) and offset c0 (n) by probing `μ_expr` at `θ = 0` and unit vectors `e_col`!
-    c0_vec = zeros(Float64, n_obs)
-    Φ = zeros(Float64, n_obs, p_dim)
-    zero_env = Dict{MTS.Variable,Any}(v => 0.0 for v in keys(param_var_to_col))
-    for i in 1:n_obs
-        env0 = copy(zero_env)
-        env0[iv] = i
-        v0 = try
-            Float64(MTS.materialize(μ_expr, env0))
-        catch
-            return nothing
-        end
-        c0_vec[i] = v0
-        for (pv, col) in param_var_to_col
-            env_e = copy(env0)
-            env_e[pv] = 1.0
-            ve = Float64(MTS.materialize(μ_expr, env_e))
-            Φ[i, col] = ve - v0
-        end
-        # Verify exact linearity at a random test point so nonlinear functions aren't misclassified!
-        env_chk = Dict{MTS.Variable,Any}(iv => i)
-        pred_chk = c0_vec[i]
-        for (pv, col) in param_var_to_col
-            tval = 0.73 * col - 0.41
-            env_chk[pv] = tval
-            pred_chk += Φ[i, col] * tval
-        end
-        v_chk = Float64(MTS.materialize(μ_expr, env_chk))
-        abs(v_chk - pred_chk) <= 1e-10 * (1.0 + abs(v_chk)) || return nothing
-    end
-
-    # Exact conjugate Gaussian linear posterior:
-    #   Λ_post = Λ_0 + (1 / σ²) Φ'Φ
-    #   η_post = Λ_0 μ_0 + (1 / σ²) Φ'(y - c0)
-    inv_σ2 = 1.0 / (σ_noise^2)
-    Λ0_diag = 1.0 ./ σ0_sq
-    Λ_post = LinearAlgebra.Symmetric(LinearAlgebra.Diagonal(Λ0_diag) + inv_σ2 .* (Φ' * Φ))
-    chol_Λ = LinearAlgebra.cholesky(Λ_post)
-    Σ_post = Matrix(inv(chol_Λ))
-    Σ_post = 0.5 .* (Σ_post .+ Σ_post')
-    η_post = Λ0_diag .* μ0 .+ inv_σ2 .* (Φ' * (Float64.(y_vec) .- c0_vec))
-    μ_post = chol_Λ \ η_post
-
-    mv = MeasureTheory.MvNormal(μ = μ_post, Σ = LinearAlgebra.cholesky(LinearAlgebra.Symmetric(Σ_post)))
+    Σ = LinearAlgebra.cholesky(LinearAlgebra.Symmetric(gp.Σ_cond[idxs, idxs]); check = false)
+    LinearAlgebra.issuccess(Σ) || return nothing
+    mv = MeasureTheory.MvNormal(; μ = gp.μ_cond[idxs], Σ)
     return MappedMeasure(
         vec -> begin
             nt = _pack_nested_nt(rel_paths, vec)
