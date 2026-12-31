@@ -1,53 +1,100 @@
 # Multi-stage sufficient-statistic log-density compilation for Tilde models
 # (`compile_logdensity`, `CompiledLogDensity`, `recondition`), targeting
-# `MeasureTheory.Symbolic.compile_measure_logdensity` + zero-allocation
-# module-cached `RuntimeGeneratedFunctions`.
+# `MeasureTheory.Symbolic.compile_measure_logdensity`, `StagedRunner` and
+# `bind_stages!`.
+
+const MTCodegen = MeasureTheory.SymbolicCodegen
 
 abstract type AbstractCompiledLogDensity end
 
 DensityInterface.DensityKind(::AbstractCompiledLogDensity) = DensityInterface.IsDensity()
 @inline DensityInterface.logdensityof(cld::AbstractCompiledLogDensity, pars::NamedTuple) = cld(pars)
 
+"""
+    FallbackCompiledLogDensity
+
+What [`compile_logdensity`](@ref) returns when it can't stage a model. It evaluates the
+model's log-density directly. [`fallback_reason`](@ref) says why.
+"""
 struct FallbackCompiledLogDensity{CM<:AbstractConditionalModel} <: AbstractCompiledLogDensity
     cm::CM
+    reason::String
 end
+
+FallbackCompiledLogDensity(cm::AbstractConditionalModel) =
+    FallbackCompiledLogDensity(cm, "no reason was given")
 
 @inline (f::FallbackCompiledLogDensity)(pars::NamedTuple) = DensityInterface.logdensityof(f.cm, pars)
 is_staged(::FallbackCompiledLogDensity) = false
 staged_plan(::FallbackCompiledLogDensity) = nothing
 MeasureTheory.as(f::FallbackCompiledLogDensity) = as(f.cm)
 
-mutable struct StagedLogDensityWorkspace
-    const mod::Module
-    const plan::MTS.StagedPlan
-    const runner::MTS.StagedRunner
-    const arg_vars::Dict{Symbol,MTS.Variable}
-    const obs_paths::Dict{SitePath,MTS.Variable}
-    const lat_vars::Dict{Symbol,MTS.Variable}
-    const latent_keys::Tuple{Vararg{Symbol}}
-    const summary_vars::Vector{MTS.Variable}
-    const eval_rgf::Any
+function Base.show(io::IO, f::FallbackCompiledLogDensity)
+    print(io, "FallbackCompiledLogDensity(", repr(f.reason), ")")
+end
+
+"""
+    fallback_reason(ℓ) -> Union{Nothing,String}
+
+Why [`compile_logdensity`](@ref) evaluates the model directly instead of staging it, or
+`nothing` if `ℓ` is staged.
+"""
+fallback_reason(f::FallbackCompiledLogDensity) = f.reason
+
+# Errors that must never turn into a quiet fallback
+_rethrow_fatal(e) =
+    e isa Union{InterruptException,OutOfMemoryError,StackOverflowError} && throw(e)
+
+function _fallback(cm::AbstractConditionalModel, reason::AbstractString)
+    @debug "compile_logdensity evaluates the model directly" reason
+    return FallbackCompiledLogDensity(cm, String(reason))
+end
+
+_fallback(cm::AbstractConditionalModel, step::AbstractString, e) =
+    _fallback(cm, string(step, " failed: ", sprint(showerror, e)))
+
+struct StagedLogDensityWorkspace
+    mod::Module
+    plan::MTS.StagedPlan
+    runner::MTS.StagedRunner
+    arg_vars::Dict{Symbol,MTS.Variable}
+    obs_paths::Dict{SitePath,MTS.Variable}
+    lat_vars::Dict{Symbol,MTS.Variable}
+    latent_keys::Tuple{Vararg{Symbol}}
+    # Takes the (possibly nested) `NamedTuple` of parameters to the flat one the plan expects
+    flatten::Any
 end
 
 """
     CompiledLogDensity
 
-Zero-allocation multi-stage compiled log-density evaluator produced by
-[`compile_logdensity`](@ref). Holds precomputed stage-1 (`STAGE_MODEL_ARGS` +
-`STAGE_CONDITION`) summaries in a concretely typed `Tuple` `summaries` and evaluates
-the `STAGE_EVAL` inner DAG via a zero-field `RuntimeGeneratedFunction` `eval_rgf`.
+The result of [`compile_logdensity`](@ref) for a model it could stage: a function of a
+`NamedTuple` of parameters. Whatever depends only on the data was computed ahead of time by a
+`MeasureTheory.Symbolic.StagedRunner`. Use [`recondition`](@ref) when the data changes.
 """
-struct CompiledLogDensity{F,S<:Tuple,CM<:AbstractConditionalModel} <: AbstractCompiledLogDensity
-    eval_rgf::F
-    summaries::S
+struct CompiledLogDensity{B<:MTS.BoundStagedCallable,F,CM<:AbstractConditionalModel} <:
+       AbstractCompiledLogDensity
+    bound::B
+    flatten::F
     cm::CM
     workspace::StagedLogDensityWorkspace
 end
 
-@inline (cld::CompiledLogDensity)(pars::NamedTuple) = cld.eval_rgf(cld.summaries, pars)
-is_staged(::CompiledLogDensity) = true
+@inline (cld::CompiledLogDensity)(pars::NamedTuple) = cld.bound(; cld.flatten(pars)...)
+
+# Whether the bound data could be summarized. If not, for example when it is outside the
+# support, `cld.bound` evaluates the definition. `fast` is internal to MeasureTheory.
+_has_fast_path(b::MTS.BoundStagedCallable) = getfield(b, :fast) !== nothing
+
+is_staged(cld::CompiledLogDensity) =
+    MTCodegen.is_optimized(cld.workspace.plan) && _has_fast_path(cld.bound)
+fallback_reason(::CompiledLogDensity) = nothing
 staged_plan(cld::CompiledLogDensity) = cld.workspace.plan
 staged_runner(cld::CompiledLogDensity) = cld.workspace.runner
+
+# The values computed from the data before the parameters are known, for tests and
+# diagnostics. `frozen_env` is internal to MeasureTheory.
+staged_summaries(cld::CompiledLogDensity) = values(getfield(cld.bound, :frozen_env))
 MeasureTheory.as(cld::CompiledLogDensity) = as(cld.cm)
 
 function Base.show(io::IO, cld::CompiledLogDensity)
@@ -144,28 +191,29 @@ function _pack_data_dict(
     return out
 end
 
-function _collect_required_summary_vars(
-    plan::MTS.StagedPlan,
-    lat_set::Set{MTS.Variable},
-)::Vector{MTS.Variable}
-    req = MTS.Variable[]
-    seen = Set{MTS.Variable}()
-    function add_v!(v::MTS.Variable)
-        (v in lat_set || v in seen) && return
-        push!(seen, v)
-        push!(req, v)
+# `(pars) -> (; a = pars.a, b_c = pars.b.c, ...)`, with the keys in the order of `names`
+function _flatten_parameters_expr(names, lat_path_of::Dict{Symbol,SitePath})
+    fields = [_nested_getprop_expr(:_pars, lat_path_of[k].segments) for k in names]
+    return :((_pars) -> NamedTuple{$(Tuple(names))}(($(fields...),)))
+end
+
+# The latents in the order in which the plan takes its parameters, so that passing them needs
+# no reordering. Latents that the log-density doesn't depend on go last; the plan accepts but
+# ignores them. (`plan.define` is the plan's function for its definition.)
+function _parameter_order(plan::MTS.StagedPlan, latent_keys)
+    taken = Symbol[MTS.var_name(v) for v in plan.define.arguments[2]]
+    return Symbol[filter(in(latent_keys), taken); filter(!in(taken), collect(latent_keys))]
+end
+
+# Keywords that older versions of `compile_logdensity` accepted
+function _warn_removed_keywords(; stabilize, unroll_threshold)
+    for (name, value) in ((:stabilize, stabilize), (:unroll_threshold, unroll_threshold))
+        value === nothing || Base.depwarn(
+            "`compile_logdensity(...; $name)` is deprecated and has no effect. MeasureTheory now decides this itself.",
+            :compile_logdensity,
+        )
     end
-    plan.model_args_ok_var !== nothing && add_v!(plan.model_args_ok_var)
-    plan.condition_ok_var !== nothing && add_v!(plan.condition_ok_var)
-    for eg in plan.eval_guards
-        for v in sort!(collect(MTS.freevars(eg)); by = MTS.var_id)
-            add_v!(v)
-        end
-    end
-    for v in sort!(collect(MTS.freevars(plan.eval_expr)); by = MTS.var_id)
-        add_v!(v)
-    end
-    return req
+    return nothing
 end
 
 """
@@ -173,32 +221,43 @@ end
         cm::AbstractConditionalModel;
         workload::MTS.Workload = MTS.Workload(),
         optimize::Bool = true,
-        stabilize::Bool = true,
         group_covariates::Bool = false,
-        unroll_threshold::Int = 16,
     ) -> AbstractCompiledLogDensity
 
-Compile `cm` (`ModelPosterior` `m(args) | obs` or unconditioned `ModelClosure` `m(args)`)
-into a multi-stage [`CompiledLogDensity`](@ref) using `MeasureTheory.Symbolic` variable
-separation, single-pass product/guarded monoid reductions, centered Welford & 512-chunk
-`SumLog` numerical stabilization, and module-cached `RuntimeGeneratedFunctions`.
+Compile the log-density of `cm` (`ModelPosterior` `m(args) | obs` or unconditioned
+`ModelClosure` `m(args)`) into a function of a `NamedTuple` of parameters. Whatever depends
+only on the model's arguments and the data is computed once, ahead of time, by
+`MeasureTheory.Symbolic`.
+
+The result is a [`CompiledLogDensity`](@ref) if the model can be staged, and a
+[`FallbackCompiledLogDensity`](@ref) that evaluates the model directly otherwise. Check with
+[`is_staged`](@ref), and see why with [`fallback_reason`](@ref). Data for which the
+log-density is an error, such as an array of the wrong length, is an error here already.
+
+`group_covariates = true` also groups rows that have the same inputs. The keywords
+`stabilize` and `unroll_threshold` are deprecated and have no effect.
 """
 function compile_logdensity(
     cm::AbstractConditionalModel;
     workload::MTS.Workload = MTS.Workload(),
     optimize::Bool = true,
-    stabilize::Bool = true,
     group_covariates::Bool = false,
-    unroll_threshold::Int = 16,
+    stabilize = nothing,
+    unroll_threshold = nothing,
 )
+    _warn_removed_keywords(; stabilize, unroll_threshold)
     sem = model_semantics(cm)
-    sem.has_residual && return FallbackCompiledLogDensity(cm)
+    sem.has_residual && return _fallback(
+        cm,
+        "the model has statements that the symbolic lowering doesn't handle, such as `while` loops or array mutation",
+    )
 
     valid_site_set = Set{SitePath}(sem.site_order)
 
     av = argvals(cm)
     obs = observations(cm)
-    _all_obs_leaves_match_sites(obs, valid_site_set) || return FallbackCompiledLogDensity(cm)
+    _all_obs_leaves_match_sites(obs, valid_site_set) ||
+        return _fallback(cm, "an observation doesn't correspond to a `~` statement of the model")
 
     # Specialize higher-order callable/model/measure arguments while keeping
     # numeric/array arguments in `STAGE_MODEL_ARGS`!
@@ -232,7 +291,7 @@ function compile_logdensity(
 
     for p in sem.site_order
         st_sym = _stage_sym_of(sem, p)
-        st_sym === nothing && return FallbackCompiledLogDensity(cm)
+        st_sym === nothing && return _fallback(cm, "the site `$p` has no symbolic variable")
         push!(stage_syms, st_sym)
         sv_obs = _extract_path_val(obs, p)
         if sv_obs !== nothing
@@ -274,84 +333,49 @@ function compile_logdensity(
         dims = dims,
     )
 
-    plan = try
-        MTS.compile_measure_logdensity(
-            trace_m,
-            tr_pt,
-            senv;
-            workload,
-            optimize,
-            stabilize,
-            group_covariates,
-            unroll_threshold,
+    # A model that MeasureTheory can't stage shows up as an error here. Keep the error as the
+    # reason, so that `fallback_reason` can tell it from a mismatch between the two packages.
+    plan, runner = try
+        p = MTS.compile_measure_logdensity(
+            trace_m, tr_pt, senv; workload, optimize, group_covariates,
         )
-    catch
-        return FallbackCompiledLogDensity(cm)
+        p, MTS.StagedRunner(p)
+    catch e
+        _rethrow_fatal(e)
+        return _fallback(cm, "MeasureTheory.Symbolic.compile_measure_logdensity", e)
     end
-
-    lat_set = Set{MTS.Variable}(values(lat_vars))
-    summary_vars = _collect_required_summary_vars(plan, lat_set)
-
-    summary_exprs = Dict{MTS.Variable,Any}(
-        sv => :(@inbounds _summaries[$j]) for (j, sv) in enumerate(summary_vars)
-    )
-    eval_var_exprs = Dict{MTS.Variable,Any}(
-        lat_vars[k] => _nested_getprop_expr(:_pars, lat_path_of[k].segments) for k in latent_keys
-    )
 
     mod = getmodule(model(cm))
-    eval_rgf = try
-        body_ex = if plan.optimized
-            MTS.emit_eval_stage_expr(plan, summary_exprs, eval_var_exprs; unroll_threshold)
-        else
-            MTS.emit_julia_expr(plan.eval_expr, merge(summary_exprs, eval_var_exprs); unroll_threshold)
-        end
-        fexpr = :((_summaries, _pars) -> begin
-            $(Expr(:meta, :inline))
-            $body_ex
-        end)
-        lifted_function(mod, fexpr)
-    catch
-        return FallbackCompiledLogDensity(cm)
-    end
-
-    runner = MTS.StagedRunner(plan)
+    order = _parameter_order(plan, latent_keys)
+    flatten = lifted_function(mod, _flatten_parameters_expr(order, lat_path_of))
     ws = StagedLogDensityWorkspace(
-        mod, plan, runner, arg_vars, obs_paths, lat_vars, latent_keys, summary_vars, eval_rgf,
+        mod, plan, runner, arg_vars, obs_paths, lat_vars, latent_keys, flatten,
     )
-    cld = try
+    return try
         recondition(ws, cm)
-    catch
-        return FallbackCompiledLogDensity(cm)
+    catch e
+        _rethrow_fatal(e)
+        # As for `logdensityof`, data of the wrong shape or type is an error.
+        e isa Union{ArgumentError,DimensionMismatch,BoundsError} && rethrow()
+        _fallback(cm, "MeasureTheory.Symbolic.bind_stages!", e)
     end
-    any(s -> s isa MTS.AbstractMeasureSymTerm, cld.summaries) && return FallbackCompiledLogDensity(cm)
-    return cld
 end
 
 function recondition(ws::StagedLogDensityWorkspace, cm::AbstractConditionalModel)
-    data_dict = _pack_data_dict(cm, ws.arg_vars, ws.obs_paths)
-    bound = MTS.bind_stages!(ws.runner, data_dict)
-    summaries_tup = if ws.plan.optimized && !bound.stage1_support_ok
-        # When stage-1 support failed, `ok_var` is `false`; populate dummy `0.0` slots for unused summaries
-        Tuple(
-            (sv === ws.plan.model_args_ok_var || sv === ws.plan.condition_ok_var) ? false :
-            get(bound.frozen_env, sv, 0.0)
-            for sv in ws.summary_vars
-        )
-    else
-        Tuple(bound.frozen_env[sv] for sv in ws.summary_vars)
-    end
-    return CompiledLogDensity(ws.eval_rgf, summaries_tup, cm, ws)
+    bound = MTS.bind_stages!(ws.runner, _pack_data_dict(cm, ws.arg_vars, ws.obs_paths))
+    return CompiledLogDensity(bound, ws.flatten, cm, ws)
 end
 
 """
     recondition(cld::CompiledLogDensity, new_cm::AbstractConditionalModel) -> CompiledLogDensity
     recondition(cld::CompiledLogDensity, new_obs::NamedTuple) -> CompiledLogDensity
 
-Refresh `cld` for updated observations `new_obs` or a re-conditioned model `new_cm`
-(including detecting in-place mutations to mutable input arrays via content-hash
-fingerprinting), reusing `STAGE_MODEL_ARGS` summaries (e.g. `qr(X)`) without
-recomputing them or recompiling `cld.eval_rgf`.
+Refresh `cld` for updated observations `new_obs` or a re-conditioned model `new_cm`,
+without compiling anything. Summaries whose inputs haven't changed (e.g. `qr(X)` of the
+model's arguments) are reused; the runner fingerprints the inputs to tell.
+
+The result uses the data arrays without copying them. After changing one in place, call
+`recondition` again.
 """
 recondition(cld::CompiledLogDensity, new_cm::AbstractConditionalModel) =
     recondition(cld.workspace, new_cm)
@@ -361,8 +385,8 @@ function recondition(cld::CompiledLogDensity, new_obs::NamedTuple)
     return recondition(cld.workspace, base_cl | new_obs)
 end
 
-recondition(::FallbackCompiledLogDensity, new_cm::AbstractConditionalModel) =
-    FallbackCompiledLogDensity(new_cm)
+recondition(f::FallbackCompiledLogDensity, new_cm::AbstractConditionalModel) =
+    FallbackCompiledLogDensity(new_cm, f.reason)
 
 export AbstractCompiledLogDensity, CompiledLogDensity, FallbackCompiledLogDensity
-export compile_logdensity, recondition, is_staged, staged_plan, staged_runner
+export compile_logdensity, recondition, is_staged, fallback_reason, staged_plan, staged_runner

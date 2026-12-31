@@ -88,7 +88,8 @@ end
 # A temporary environment holding this Tilde (plus its local MeasureTheory/Metatheory checkouts) and `pkgs`.
 function probe_env(pkgs...)
     env = mktempdir()
-    mt_mod = MeasureTheory.Symbolic.Metatheory
+    # MeasureTheory loads Metatheory without binding its name, so look it up by its UUID.
+    mt_mod = Base.loaded_modules[Base.PkgId(Base.UUID("e9d8d322-4543-424a-9be4-0cc815abe26c"), "Metatheory")]
     paths = [pkgdir(mt_mod), pkgdir(MeasureTheory), pkgdir(Tilde), pkgs...]
     run_julia(
         env,

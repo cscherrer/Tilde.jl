@@ -1436,10 +1436,14 @@ end
     explain_logdensity(cm::AbstractConditionalModel; kwargs...)
 
 Compile `cm` with [`compile_logdensity`](@ref) and return a structured diagnostic
-summary `(; is_staged, inlined_sites, observed_sites, latent_sites, trace_measure,
-stage1_summaries, eval_guards, eval_expr, eval_complexity)` showing how Tilde and
-`MeasureTheory.Symbolic` inline nested submodels, separate data from parameters,
+summary `(; is_staged, fallback_reason, inlined_sites, observed_sites, latent_sites,
+trace_measure, stage1_summaries, eval_guards, eval_expr, eval_complexity)` showing how Tilde
+and `MeasureTheory.Symbolic` inline nested submodels, separate data from parameters,
 discover sufficient-statistic monoid reductions, and emit the `STAGE_EVAL` plan.
+
+`stage1_summaries` are the values computed from the model's arguments and the data before
+the parameters are known, and `eval_guards` the checks on them. If the model isn't staged,
+`fallback_reason` says why.
 """
 function explain_logdensity(cm::AbstractConditionalModel; kwargs...)
     sem = model_semantics(cm)
@@ -1451,6 +1455,10 @@ function explain_logdensity(cm::AbstractConditionalModel; kwargs...)
     if !is_staged(cld)
         return (;
             is_staged = false,
+            fallback_reason = something(
+                fallback_reason(cld),
+                "the data can't be summarized, for example because it is outside the support",
+            ),
             inlined_sites = copy(sem.site_order),
             observed_sites = obs_paths,
             latent_sites = lat_paths,
@@ -1463,19 +1471,19 @@ function explain_logdensity(cm::AbstractConditionalModel; kwargs...)
     end
 
     plan = staged_plan(cld)::MTS.StagedPlan
-    s1 = Pair{MTS.Variable,Any}[b.first => b.second for b in plan.model_args_bindings]
-    append!(s1, Pair{MTS.Variable,Any}[b.first => b.second for b in plan.condition_bindings])
+    s1 = MeasureTheory.SymbolicCodegen.prepared_bindings(plan)
 
     has_loop_in_eval = _expr_has_reduction(plan.eval_expr)
     return (;
         is_staged = true,
+        fallback_reason = nothing,
         inlined_sites = copy(sem.site_order),
         observed_sites = obs_paths,
         latent_sites = lat_paths,
         trace_measure = _bind_model_args(sem.trace_measure, sem, cm),
         stage1_summaries = s1,
-        num_summaries = length(cld.summaries),
-        eval_guards = copy(plan.eval_guards),
+        num_summaries = length(s1),
+        eval_guards = Any[check for stage in plan.preparation for check in stage.checks],
         eval_expr = plan.eval_expr,
         eval_complexity = has_loop_in_eval ? :data_dependent : :constant_time_O1,
     )
