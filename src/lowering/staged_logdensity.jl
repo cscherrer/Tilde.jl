@@ -7,6 +7,15 @@ const MTCodegen = MeasureTheory.SymbolicCodegen
 
 abstract type AbstractCompiledLogDensity end
 
+"""
+    is_staged(ℓ) -> Bool
+
+Whether `ℓ`, a result of [`compile_logdensity`](@ref), evaluates from summaries of the data
+that it computed ahead of time. If not, it evaluates the model's log-density directly, and
+[`fallback_reason`](@ref) says why.
+"""
+function is_staged end
+
 DensityInterface.DensityKind(::AbstractCompiledLogDensity) = DensityInterface.IsDensity()
 @inline DensityInterface.logdensityof(cld::AbstractCompiledLogDensity, pars::NamedTuple) = cld(pars)
 

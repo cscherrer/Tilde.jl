@@ -54,6 +54,8 @@ DocMeta.setdocmeta!(MeasureTheory, :DocTestSetup, :(using MeasureTheory); recurs
 
 makedocs(;
     modules = [Tilde, MeasureTheory],
+    # The last digits of a result can differ between Julia versions. Compare 12 after the point.
+    doctestfilters = [r"(\.\d{12})\d+" => s"\1"],
     remotes = Dict(pkgdir(MeasureTheory) => (Remotes.GitHub("JuliaMath", "MeasureTheory.jl"), "cas")),
     format = Documenter.HTML(;
         prettyurls = get(ENV, "CI", nothing) == "true",
@@ -77,6 +79,9 @@ makedocs(;
     sitename = "Tilde.jl",
     authors = "Chad Scherrer and contributors",
     checkdocs = :none,
+    # MeasureTheory's docstrings link to MeasureBase functions, such as `smf`, that this manual
+    # doesn't include. Report those links without failing the build.
+    warnonly = [:cross_references],
 )
 
 deploydocs(; repo = "github.com/cscherrer/Tilde.jl", devbranch = "main", push_preview = true)
