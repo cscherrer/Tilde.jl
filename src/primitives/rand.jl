@@ -45,6 +45,12 @@ function MeasureBase.testvalue(::Type{T}, post::ModelPosterior) where {T}
     _draw_latents(GenContext{T}(ConstantRNG()), post)
 end
 
+@inline _draw_site(ctx::GenContext, d) = _draw_site(ctx, get_rng(ctx), d)
+@inline _draw_site(ctx::GenContext, _, d) = rand(ctx, d)
+# There's no drawing from `Lebesgue()`, but it does have a test value
+@inline _draw_site(::GenContext{T}, ::ConstantRNG, d) where {T<:AbstractFloat} =
+    MeasureBase.testvalue(T, d)
+
 @inline function _draw_latents(ctx::GenContext, m::AbstractConditionalModel)
     runmodel(RandConfig(ctx), m, NamedTuple(), NamedTuple())
 end

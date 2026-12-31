@@ -55,6 +55,33 @@ function _symbolic_model_call_measure(
     return _collapse_multi_stage_return(MTS.SymPushforward(ret_f, tr_m))
 end
 
+# What a traced function returned, as a symbolic measure. It's `nothing` if that would hide some of
+# the symbols, and then the call has to stay a call.
+function _traced_measure(res)
+    sym = MTS.tosym(res)
+    return _hides_symbols(sym) ? nothing : sym
+end
+
+# Is there a symbolic term inside an ordinary object, like the `w` in `round_to(1)(Normal(w, 5))`?
+# Symbolic algebra treats such an object as a constant, so a likelihood would seem not to depend on
+# `w`, and the posterior would come out equal to the prior.
+_hides_symbols(x) = _hides_symbols(x, false, Base.IdSet{Any}())
+function _hides_symbols(@nospecialize(x), inside::Bool, seen)
+    x isa Union{Number,Symbol,AbstractString,Module,Type,Nothing,Missing} && return false
+    ismutable(x) && (x in seen ? (return false) : push!(seen, x))
+    if x isa MTS.SymTerm
+        inside && return true
+    elseif x isa Union{Tuple,NamedTuple,Pair,MTS.KwArg}
+        # These only group other values
+    elseif x isa AbstractArray
+        isbitstype(eltype(x)) && return false
+        return any(i -> isassigned(x, i) && _hides_symbols(x[i], inside, seen), eachindex(x))
+    else
+        inside = true
+    end
+    return any(i -> isdefined(x, i) && _hides_symbols(getfield(x, i), inside, seen), 1:nfields(x))
+end
+
 function _construct_sym_measure(
     fn_val,
     kws_val::Vector{Pair{Symbol,Any}},
@@ -111,7 +138,8 @@ function _construct_sym_measure(
             if res isa ModelClosure
                 return _collapse_multi_stage_return(return_measure_sym(res))
             elseif res isa AbstractMeasure || res isa MTS.SymTerm
-                return MTS.tosym(res)
+                sym = _traced_measure(res)
+                sym === nothing || return sym
             end
         catch
         end

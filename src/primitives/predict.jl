@@ -46,6 +46,24 @@ end
 ###############################################################################
 # `predict` for forward random sampling
 
+"""
+    predict([rng], m)
+    predict([rng], m, values::NamedTuple)
+
+Run a model once, and return what it returns. The variables in `values` have the values you give, and
+the others are random. To get all of the variables instead of the return value, use `rand`.
+
+```jldoctest
+julia> coin = @model n begin
+           p ~ Beta(2, 2)
+           heads ~ Binomial(n, p)
+           return n - heads
+       end;
+
+julia> predict(coin(10), (heads = 7,))
+3
+```
+"""
 predict(::AbstractRNG, d::AbstractMeasure, pars) = pars
 
 predict(d::AbstractMeasure, pars) = pars

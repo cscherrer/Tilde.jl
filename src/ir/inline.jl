@@ -127,7 +127,9 @@ function _block_stmt_has_site_or_return(s::L1Stmt)::Bool
 end
 
 _single_identity_return_site(m::Model) = _single_identity_return_site(model_ir(m)::L1Model)
-_single_identity_return_site(cm::ModelClosure) = _single_identity_return_site(model(cm))
+# This depends only on the model, so look it up at compile time. `For` asks for every element.
+@generated _single_identity_return_site(::ModelClosure{M}) where {M} =
+    QuoteNode(_single_identity_return_site(type2model(M)))
 
 _stmt_expr_contains_return(::L1Stmt) = false
 

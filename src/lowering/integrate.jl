@@ -358,56 +358,73 @@ function _collapse_multi_stage_return(sym_term; theories = MTS.DEFAULT_THEORY_NA
     return base_plan
 end
 
-# Parse affine combination `c0 + ∑ a_i * v_i` with numeric `c0, a_i`
-function _parse_affine_comb(ex, var_to_idx::Dict{MTS.Variable,Int}, n::Int)
-    coeffs = zeros(Float64, n)
-    if ex isa Real
-        return (Float64(ex), coeffs)
-    elseif ex isa MTS.Variable
-        idx = get(var_to_idx, ex, 0)
-        idx == 0 && return nothing
-        coeffs[idx] = 1.0
-        return (0.0, coeffs)
-    elseif ex isa MTS.SymCall && length(ex.args) >= 2 && ex.op === (+)
-        c_acc = 0.0
-        for arg in ex.args
-            p = _parse_affine_comb(arg, var_to_idx, n)
-            p === nothing && return nothing
-            c_acc += p[1]
-            coeffs .+= p[2]
-        end
-        return (c_acc, coeffs)
-    elseif ex isa MTS.SymCall && length(ex.args) == 2 && ex.op === (-)
-        l = _parse_affine_comb(ex.args[1], var_to_idx, n)
-        r = _parse_affine_comb(ex.args[2], var_to_idx, n)
-        (l === nothing || r === nothing) && return nothing
-        return (l[1] - r[1], l[2] .- r[2])
-    elseif ex isa MTS.SymCall && length(ex.args) == 1 && ex.op === (-)
-        a = _parse_affine_comb(ex.args[1], var_to_idx, n)
-        a === nothing && return nothing
-        return (-a[1], -a[2])
-    elseif ex isa MTS.SymCall && length(ex.args) >= 2 && ex.op === (*)
-        scale = 1.0
-        aff = nothing
-        for arg in ex.args
-            if arg isa Real
-                scale *= Float64(arg)
-            else
-                aff !== nothing && return nothing
-                p = _parse_affine_comb(arg, var_to_idx, n)
-                p === nothing && return nothing
-                aff = p
-            end
-        end
-        aff === nothing && return (scale, coeffs)
-        return (scale * aff[1], scale .* aff[2])
-    elseif ex isa MTS.SymCall && length(ex.args) == 2 && ex.op === (/) && ex.args[2] isa Real
-        l = _parse_affine_comb(ex.args[1], var_to_idx, n)
-        l === nothing && return nothing
-        c = 1.0 / Float64(ex.args[2])
-        return (c * l[1], c .* l[2])
+# The value of `ex` at each index in `idxs`, or `nothing` if it depends on anything but the index `iv`
+function _index_values(ex, iv, idxs)
+    ex isa Real && return fill(Float64(ex), length(idxs))
+    all(==(iv), MTS.freevars(ex)) || return nothing
+    try
+        iv === nothing && return fill(Float64(MTS.materialize(ex)), length(idxs))
+        f = MTS.materialize(MTS.Lambda(iv, ex))
+        return Float64[f(i) for i in idxs]
+    catch
+        return nothing
     end
-    return nothing
+end
+
+# Write `ex` as `c + A * v`, with one row for each index in `idxs`. Here `v` holds `n` variables, and
+# `var_to_idx` says where. Returns `nothing` if `ex` isn't linear in them. This goes by the structure
+# of `ex`: checking its values at a few points would mistake `abs(β)` for `β`.
+function _affine_rows(ex, var_to_idx::Dict{MTS.Variable,Int}, n::Int, iv = nothing, idxs = 1:1)
+    m = length(idxs)
+    if ex isa MTS.Variable && haskey(var_to_idx, ex)
+        A = zeros(m, n)
+        A[:, var_to_idx[ex]] .= 1.0
+        return (zeros(m), A)
+    end
+    c = _index_values(ex, iv, idxs)
+    c === nothing || return (c, zeros(m, n))
+    ex isa MTS.SymCall && ex.op in (+, -, *, /) && !isempty(ex.args) || return nothing
+    rows = Any[_affine_rows(a, var_to_idx, n, iv, idxs) for a in ex.args]
+    any(isnothing, rows) && return nothing
+    if ex.op === (+)
+        return (sum(first, rows), sum(last, rows))
+    elseif ex.op === (-)
+        length(rows) == 1 && return (-rows[1][1], -rows[1][2])
+        length(rows) == 2 && return (rows[1][1] - rows[2][1], rows[1][2] - rows[2][2])
+        return nothing
+    elseif ex.op === (/)
+        length(rows) == 2 && iszero(rows[2][2]) || return nothing
+        return (rows[1][1] ./ rows[2][1], rows[1][2] ./ rows[2][1])
+    end
+    c, A = rows[1]
+    for (ck, Ak) in @view rows[2:end]
+        c, A = if iszero(Ak)
+            (c .* ck, A .* ck)
+        elseif iszero(A)
+            (c .* ck, c .* Ak)
+        else
+            return nothing
+        end
+    end
+    return (c, A)
+end
+
+# `ex` as `c0 + ∑ a_i * v_i`
+function _parse_affine_comb(ex, var_to_idx::Dict{MTS.Variable,Int}, n::Int)
+    r = _affine_rows(ex, var_to_idx, n)
+    r === nothing && return nothing
+    return (only(r[1]), r[2][1, :])
+end
+
+# The standard deviation of a `Normal` at each index
+function _normal_sds(kws, iv = nothing, idxs = 1:1)
+    k = findfirst(k -> haskey(kws, k), (:σ, :σ², :logσ, :τ))
+    k === nothing && return ones(length(idxs))
+    v = _index_values(kws[(:σ, :σ², :logσ, :τ)[k]], iv, idxs)
+    v === nothing && return nothing
+    k == 3 && return exp.(v)
+    all(>(0), v) || return nothing
+    return k == 1 ? v : k == 2 ? sqrt.(v) : inv.(sqrt.(v))
 end
 
 function _parse_affine_gaussian_stages(var_stages::Vector{Tuple{MTS.Variable,Any}})
@@ -422,20 +439,9 @@ function _parse_affine_gaussian_stages(var_stages::Vector{Tuple{MTS.Variable,Any
         (dj isa MTS.Dist && dj.ctor === MeasureTheory.Normal) || return nothing
         kws = _dist_kw_map(dj)
         μ_ex = get(kws, :μ, 0.0)
-        σ_val = if haskey(kws, :σ) && kws[:σ] isa Real
-            Float64(kws[:σ])
-        elseif haskey(kws, :σ²) && kws[:σ²] isa Real && kws[:σ²] > 0
-            sqrt(Float64(kws[:σ²]))
-        elseif haskey(kws, :logσ) && kws[:logσ] isa Real
-            exp(Float64(kws[:logσ]))
-        elseif haskey(kws, :τ) && kws[:τ] isa Real && kws[:τ] > 0
-            1.0 / sqrt(Float64(kws[:τ]))
-        elseif !haskey(kws, :σ) && !haskey(kws, :σ²) && !haskey(kws, :logσ) && !haskey(kws, :τ)
-            1.0
-        else
-            return nothing
-        end
-        σ_val > 0 || return nothing
+        sds = _normal_sds(kws)
+        sds === nothing && return nothing
+        σ_val = only(sds)
         lin = _parse_affine_comb(μ_ex, var_to_idx, n)
         lin === nothing && return nothing
         cj, aj = lin
@@ -451,7 +457,9 @@ function _parse_affine_gaussian_stages(var_stages::Vector{Tuple{MTS.Variable,Any
     return (; var_to_idx, μ, Σ, vars = MTS.Variable[v for (v, _) in var_stages])
 end
 
-function _try_gaussian_dag_model(cm::AbstractConditionalModel)
+# `vectors` names the stages that are observed as a vector. They're likelihoods rather than part of the
+# DAG, so they're returned separately, as `likelihoods`.
+function _try_gaussian_dag_model(cm::AbstractConditionalModel, vectors = ())
     sem = model_semantics(cm)
     sem.has_residual && return nothing
     tr_m = _bind_model_args(sem.trace_measure, sem, cm)
@@ -464,10 +472,13 @@ function _try_gaussian_dag_model(cm::AbstractConditionalModel)
     active = Tuple{Symbol,MTS.Variable,Any}[(nm, vars[nm], fac) for (nm, fac) in stages]
     kept = Tuple{Symbol,MTS.Variable,Any}[]
     dirac_vals = Dict{Symbol,Any}()
+    likelihoods = Pair{Symbol,Any}[]
     for i in eachindex(active)
         nm_i, vi, di = active[i]
         di_res = _resolve_bound_callables(di)
-        if di_res isa MTS.DiracTerm
+        if nm_i in vectors
+            push!(likelihoods, nm_i => di_res)
+        elseif di_res isa MTS.DiracTerm
             atom = di_res.atom
             dirac_vals[nm_i] = atom
             for j in (i + 1):length(active)
@@ -485,16 +496,61 @@ function _try_gaussian_dag_model(cm::AbstractConditionalModel)
     gdag === nothing && return nothing
     stage_names = Symbol[nm for (nm, _, _) in kept]
     name_to_idx = Dict{Symbol,Int}(nm => i for (i, nm) in enumerate(stage_names))
-    return (; sem, gdag, stage_names, name_to_idx, vars, dirac_vals)
+    return (; sem, gdag, stage_names, name_to_idx, vars, dirac_vals, likelihoods)
+end
+
+# A vector `y` of independent Normal values whose means are linear in the variables of the DAG:
+# `y[i] ~ Normal(c[i] + A[i, :]' * v, s[i])`
+function _linear_likelihood(lik, y::AbstractVector{<:Real}, var_to_idx, n)
+    idxs = 1:length(y)
+    iv, d = if lik isa MTS.IndexedProduct && lik.kernel isa MTS.Lambda && length(lik.kernel.vars) == 1
+        lik.index_set == idxs || return nothing
+        (lik.kernel.vars[1], lik.kernel.body)
+    elseif lik isa MTS.Power
+        lik.dims == length(y) || lik.dims == (length(y),) || return nothing
+        (nothing, lik.base)
+    else
+        return nothing
+    end
+    d isa MTS.Dist && d.ctor === MeasureTheory.Normal || return nothing
+    kws = _dist_kw_map(d)
+    s = _normal_sds(kws, iv, idxs)
+    s === nothing && return nothing
+    lin = _affine_rows(get(kws, :μ, 0.0), var_to_idx, n, iv, idxs)
+    lin === nothing && return nothing
+    return (; c = lin[1], A = lin[2], s)
+end
+
+# Condition `v ~ MvNormal(μ, Σ)` on that `y`, updating `μ` and `Σ` in place. Only the entries `lat` of
+# `v` are unknown. Returns the log density of `y`.
+function _condition_on_rows!(μ, Σ, lat, (; c, A, s), y)
+    r = (y .- c .- A * μ) ./ s
+    prior = LinearAlgebra.cholesky(LinearAlgebra.Symmetric(Σ[lat, lat]); check = false)
+    LinearAlgebra.issuccess(prior) || return nothing
+    B = (A[:, lat] * prior.L) ./ s
+    M = LinearAlgebra.cholesky(LinearAlgebra.Symmetric(LinearAlgebra.I + B' * B))
+    b = B' * r
+    w = M \ b
+    μ[lat] .+= prior.L * w
+    half = M.L \ Matrix(prior.L')
+    Σ[lat, lat] .= half' * half
+    return -0.5 * (
+        length(y) * log(2π) + 2 * sum(log, s; init = 0.0) + LinearAlgebra.logdet(M) +
+        LinearAlgebra.dot(r, r) - LinearAlgebra.dot(b, w)
+    )
 end
 
 function _gaussian_dag_posterior(cm::ModelPosterior)
-    gm = _try_gaussian_dag_model(cm)
-    gm === nothing && return nothing
-    raw_obs_pairs = _collect_observed_stages(gm.sem, observations(cm))
+    sem = model_semantics(cm)
+    sem.has_residual && return nothing
+    raw_obs_pairs = _collect_observed_stages(sem, observations(cm))
     isempty(raw_obs_pairs) && return nothing
+    vectors = Dict{Symbol,Any}(k => v for (k, v) in raw_obs_pairs if v isa AbstractVector{<:Real})
+    gm = _try_gaussian_dag_model(cm, keys(vectors))
+    gm === nothing && return nothing
     obs_pairs = Pair{Symbol,Any}[]
     for (k, v) in raw_obs_pairs
+        haskey(vectors, k) && continue
         if haskey(gm.dirac_vals, k)
             gm.dirac_vals[k] == v || return nothing
         else
@@ -502,7 +558,7 @@ function _gaussian_dag_posterior(cm::ModelPosterior)
             push!(obs_pairs, k => v)
         end
     end
-    isempty(obs_pairs) && return nothing
+    isempty(obs_pairs) && isempty(gm.likelihoods) && return nothing
 
     obs_idxs = Int[gm.name_to_idx[kv.first] for kv in obs_pairs]
     obs_vals = Float64[Float64(kv.second) for kv in obs_pairs]
@@ -517,7 +573,7 @@ function _gaussian_dag_posterior(cm::ModelPosterior)
     diff_O = obs_vals .- μ_O
     α_O = chol_O \ diff_O
     k_O = length(obs_idxs)
-    log_det_O = 2.0 * sum(log, LinearAlgebra.diag(chol_O.U))
+    log_det_O = 2.0 * sum(log, LinearAlgebra.diag(chol_O.U); init = 0.0)
     log_ev = -0.5 * (k_O * log(2π) + log_det_O + LinearAlgebra.dot(diff_O, α_O))
 
     μ_cond = copy(gm.gdag.μ)
@@ -532,6 +588,13 @@ function _gaussian_dag_posterior(cm::ModelPosterior)
         Σ_LL = 0.5 .* (Σ_LL .+ Σ_LL')
         μ_cond[lat_idxs] .= μ_L
         Σ_cond[lat_idxs, lat_idxs] .= Σ_LL
+    end
+    for (nm, lik) in gm.likelihoods
+        rows = _linear_likelihood(lik, vectors[nm], gm.gdag.var_to_idx, n)
+        rows === nothing && return nothing
+        ℓ = _condition_on_rows!(μ_cond, Σ_cond, lat_idxs, rows, vectors[nm])
+        ℓ === nothing && return nothing
+        log_ev += ℓ
     end
     return (; gm, obs_idxs, lat_idxs, log_ev, μ_cond, Σ_cond)
 end
@@ -730,13 +793,21 @@ function _to_flat_stage_nt(sem::ModelSemantics, lat_nt::NamedTuple, obs::NamedTu
 end
 
 """
-    return_measure(mc::ModelClosure; collapse::Bool = true, theories = MTS.DEFAULT_THEORY_NAMES)
-    return_measure(post::ModelPosterior; collapse::Bool = true, theories = MTS.DEFAULT_THEORY_NAMES)
+    return_measure(m; collapse = true)
 
-Return a concrete `MeasureBase.AbstractMeasure` denoting the distribution of `mc`'s
-(or conditioned `post`'s) return value. When `collapse = true` (default), unobserved
-intermediate latent variables are analytically marginalized where `MeasureTheory.Symbolic`
-discovers a closed form (while preserving total mass!).
+The distribution of what a model returns, with everything else averaged out if there's a formula for
+it. `m` can be conditioned on data or not.
+
+```jldoctest
+julia> two_steps = @model begin
+           x ~ Normal(0, 3)
+           y ~ Normal(x, 4)
+           return y
+       end;
+
+julia> return_measure(two_steps())
+Normal(μ = 0.0, σ = 5.0)
+```
 """
 return_measure(
     μ::AbstractMeasure;
@@ -839,27 +910,36 @@ function _try_replicated_normal_posterior(post::ModelPosterior, st_sym::Symbol)
 end
 
 """
-    marginal(μ, site; indices = nothing, normalize::Bool = true, theories = MTS.DEFAULT_THEORY_NAMES)
-    marginal(μ, s₁, s₂, rest...)
+    marginal(post, site)
+    marginal(m, site)
+    marginal(m, site1, site2, ...)
 
-Extract the marginal measure over one or more sites or coordinates of `μ` via
-multiple dispatch across unconditioned models (`ModelClosure`), conditioned models
-(`ModelPosterior`), probabilistic circuits (`mixture` / `independent`), and
-`NamedTuple`-valued measures:
+The distribution of one variable, averaged over all the others. For a posterior, that's the variable
+given the data. For a model that isn't conditioned on anything, it's the variable under the prior.
 
-- **Single site / path** (`Symbol`, `Tuple{Vararg{Symbol}}`, or `SitePath`):
-  - On `mc::ModelClosure`, returns the prior/unconditioned marginal of `site`
-    (optionally projected onto finite `indices`, e.g. `(1, 3)`), or the measure over
-    `site`'s return values when `site` is a return-bearing submodel (such as
-    `f ~ random_line()`).
-  - On `post::ModelPosterior`, returns the normalized marginal of `site` by default
-    (including exact closed-form posteriors over submodel return values such as
-    `marginal(noisy_observations(...) | (y = y,), :f)`), or the evidence-weighted
-    unnormalized marginal when `normalize = false`.
-  - On a probabilistic circuit or `NamedTuple`-valued measure, projects onto `site`.
-- **Multiple sites** (`marginal(μ, s₁, s₂, ...)`): returns the joint marginal over
-  `(s₁, s₂, ...)` (producing an exact `MvNormal` on linear-Gaussian DAGs for both
-  `ModelClosure` and `ModelPosterior`).
+A `site` is the name of a variable, like `:p`. For a variable inside a submodel, it's a tuple of names,
+like `(:sensor, :σ)`. With more than one site, you get their joint distribution.
+
+If there's a formula, you get a distribution that you can read. If there isn't one for a posterior, you
+get a set of 1,500 draws.
+
+Keyword arguments:
+
+- `indices`: for a variable that's an array, the elements to keep, like `(1, 3)`
+- `normalize = false`: weight the result by the probability of the data
+
+```jldoctest
+julia> coin = @model n begin
+           p ~ Beta(2, 2)
+           heads ~ Binomial(n, p)
+       end;
+
+julia> marginal(coin(10), :heads)
+BetaBinomial(n = 10, α = 2, β = 2)
+
+julia> marginal(coin(10) | (heads = 7,), :p)
+Beta(α = 9, β = 5)
+```
 """
 function marginal(
     mc::ModelClosure,
@@ -955,12 +1035,8 @@ function marginal(
             exact_fn_post !== nothing && return exact_fn_post
             id_ret = _single_identity_return_site(sub_mc)
             id_ret !== nothing && return marginal(post, (site, id_ret); theories)
-            base_p = try
-                _normalize_posterior(post; theories)
-            catch
-                EmpiricalDrawsMeasure(sample(Random.Xoshiro(0), post, 1_500))
-            end
-            return MappedMeasure(tr -> predict(FixedRNG(), sub_mc, getproperty(tr, site)), base_p)
+            base_p = _posterior_or_draws(post; theories)
+            return _map_draws(tr -> predict(FixedRNG(), sub_mc, getproperty(tr, site)), base_p)
         end
     end
 
@@ -988,12 +1064,13 @@ function marginal(
     catch
         nothing
     end
-    sym_res !== nothing && return sym_res
+    # Without a closed form, all that's left is an unevaluated term. That's an answer only if it's
+    # part of a larger symbolic calculation.
+    unevaluated = sym_res isa MTS.SymTerm && isempty(MTS.freevars(sym_res))
+    sym_res === nothing || unevaluated || return sym_res
 
-    return MappedMeasure(
-        nt -> _extract_site_val(nt, site),
-        EmpiricalDrawsMeasure(sample(Random.Xoshiro(0), post, 1_500)),
-    )
+    draws = EmpiricalDrawsMeasure(sample(Random.Xoshiro(0), post, 1_500))
+    return _map_draws(nt -> _extract_site_val(nt, site), draws)
 end
 
 function marginal(post::ModelPosterior, s1, s2, rest...)
@@ -1016,12 +1093,26 @@ function marginal(post::ModelPosterior, s1, s2, rest...)
             end
         end
     end
-    base_p = try
-        _normalize_posterior(post)
+    base_p = _posterior_or_draws(post)
+    return _map_draws(nt -> Tuple(_extract_site_val(nt, s) for s in sites), base_p)
+end
+
+# The exact posterior if it's one we can draw from, and otherwise some draws. A posterior without a
+# closed form can still "normalize", but only to a density with an unknown constant.
+function _posterior_or_draws(post::ModelPosterior; kwargs...)
+    exact = _try_exact_posterior(() -> _normalize_posterior(post; kwargs...))
+    exact === nothing || return exact
+    return EmpiricalDrawsMeasure(sample(Random.Xoshiro(0), post, 1_500))
+end
+
+function _try_exact_posterior(normalized)
+    try
+        np = normalized()
+        rand(FixedRNG(), np)
+        return np
     catch
-        EmpiricalDrawsMeasure(sample(Random.Xoshiro(0), post, 1_500))
+        return nothing
     end
-    return MappedMeasure(nt -> Tuple(_extract_site_val(nt, s) for s in sites), base_p)
 end
 
 function marginal(g::GaussianTraceMeasure, site)
@@ -1037,12 +1128,10 @@ function marginal(g::GaussianTraceMeasure, site)
 end
 
 """
-    trace_measure(cm::AbstractConditionalModel; unwrap_single::Bool = false, theories = MTS.DEFAULT_THEORY_NAMES)
+    trace_measure(m; unwrap_single = false)
 
-Materialize the concrete `MeasureBase.AbstractMeasure` over the latent trace of an
-unconditioned `ModelClosure` or conditioned `ModelPosterior`. For a `ModelPosterior`,
-`trace_measure(post)` preserves the exact unnormalized marginal-likelihood weight
-(`massof(trace_measure(post)) == massof(post)`).
+The joint distribution of all the variables in a model that aren't observed. For a posterior, it isn't
+normalized: its total mass is the probability of the data.
 """
 trace_measure(μ::AbstractMeasure; kwargs...) = μ
 
@@ -1071,6 +1160,23 @@ function trace_measure(
     return MTS.materialize(unnorm)
 end
 
+# A submodel in a global that isn't `const` can't be inlined, so an exact answer would leave out
+# the variables that aren't observed.
+function _check_partial_submodels(post::ModelPosterior, paths)
+    isempty(_partly_observed(post)) && return nothing
+    rest, obs = _unobserved_measures(post), observations(post)
+    at(nt, p) = foldl((v, s) -> v isa NamedTuple && haskey(v, s) ? v[s] : nothing, p.segments; init = nt)
+    for p in paths
+        at(rest, p) isa NamedTuple && at(obs, p) isa NamedTuple || continue
+        name = join(p.segments, ".")
+        throw(ArgumentError(
+            "There's no exact answer for `$name`, because the compiler can't see the submodel it comes from. " *
+            "Declare that submodel `const`, or pass it as an argument.",
+        ))
+    end
+    return nothing
+end
+
 function _normalize_posterior(
     post::ModelPosterior;
     unwrap_single::Bool = false,
@@ -1078,6 +1184,7 @@ function _normalize_posterior(
 )
     sem = model_semantics(post)
     st_to_path = _stage_to_path_map(sem)
+    _check_partial_submodels(post, values(st_to_path))
     unnorm = MTS.simplify(trace_measure_sym(post); theories)
     norm_sym = MTS.simplify(MTS.Normalize(unnorm); theories)
     if norm_sym isa MTS.Normalize
@@ -1119,11 +1226,20 @@ function _normalize_posterior(
 end
 
 """
-    normalize(post::ModelPosterior; unwrap_single::Bool = false, theories = MTS.DEFAULT_THEORY_NAMES)
+    normalize(post; unwrap_single = false)
 
-Normalize a conditioned model `post` (or unnormalized measure) into a probability
-measure (`NamedTuple`-valued by default so `rand(normalize(post))` returns a Tilde
-latent `NamedTuple`, or unwrapped scalar/array measure when `unwrap_single = true`).
+The exact posterior as a probability distribution. Draws from it are `NamedTuple`s. If there's only one
+variable, `unwrap_single = true` gives you its distribution directly.
+
+```jldoctest
+julia> coin = @model n begin
+           p ~ Beta(2, 2)
+           heads ~ Binomial(n, p)
+       end;
+
+julia> normalize(coin(10) | (heads = 7,); unwrap_single = true)
+Beta(α = 9, β = 5)
+```
 """
 LinearAlgebra.normalize(
     post::ModelPosterior;
@@ -1319,11 +1435,20 @@ function _statespace_scan_log_evidence(post::ModelPosterior)
 end
 
 """
-    log_evidence(μ::AbstractMeasure; theories = MTS.DEFAULT_THEORY_NAMES)
+    log_evidence(post)
 
-Compute the exact log total mass (log marginal likelihood / log evidence) of `μ`
-via multiple dispatch across conditioned models (`ModelPosterior`), unconditioned
-models (`ModelClosure`), and weighted or normalized `MeasureBase` measures.
+The log probability of the data under a model, averaged over the unobserved variables. Differences
+between models are log Bayes factors.
+
+```jldoctest
+julia> coin = @model (a, b) begin
+           p ~ Beta(a, b)
+           heads ~ Binomial(10, p)
+       end;
+
+julia> round(log_evidence(coin(2, 2) | (heads = 7,)); digits = 3)
+-2.19
+```
 """
 function log_evidence(post::ModelPosterior; theories = MTS.DEFAULT_THEORY_NAMES)
     ss_ev = _statespace_scan_log_evidence(post)
@@ -1368,10 +1493,10 @@ function MeasureBase.massof(post::ModelPosterior)
 end
 
 """
-    normalize_and_mass(μ::AbstractMeasure; unwrap_single::Bool = false, theories = MTS.DEFAULT_THEORY_NAMES)
+    normalize_and_mass(post; unwrap_single = false)
 
-Factor `μ` (`ModelPosterior` or weighted `AbstractMeasure`) into `(normalize(μ), massof(μ))`,
-separating probability shape from accumulated marginal-likelihood evidence.
+Split a posterior into a probability distribution and the probability of the data, as
+`(normalize(post), massof(post))`.
 """
 function normalize_and_mass(
     post::ModelPosterior;
