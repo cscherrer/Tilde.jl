@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Models as Building Blocks · Tilde.jl</title><meta name="title" content="Models as Building Blocks · Tilde.jl"/><meta property="og:title" content="Models as Building Blocks · Tilde.jl"/><meta property="twitter:title" content="Models as Building Blocks · Tilde.jl"/><meta name="description" content="Documentation for Tilde.jl."/><meta property="og:description" content="Documentation for Tilde.jl."/><meta property="twitter:description" content="Documentation for Tilde.jl."/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script><script src="../../assets/mermaid.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Tilde.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><a class="tocitem" href="../../getting-started/">Getting Started</a></li><li><span class="tocitem">Standard Walkthroughs</span><ul><li><a class="tocitem" href="../walkthrough-01-linear-and-robust-regression/">Linear &amp; Robust Regression</a></li><li><a class="tocitem" href="../walkthrough-02-logistic-regression/">Bayesian Logistic Regression</a></li><li><a class="tocitem" href="../walkthrough-03-eight-schools/">Eight Schools Partial Pooling</a></li><li><a class="tocitem" href="../walkthrough-04-changepoint-detection/">Discrete Change-Point Detection</a></li></ul></li><li><span class="tocitem">Closure Under Composition</span><ul><li><a class="tocitem" href="../../composability/">Conceptual Overview</a></li><li class="is-active"><a class="tocitem" href>Models as Building Blocks</a><ul class="internal"><li><a class="tocitem" href="#1.-A-Higher-Order-Function-That-Adds-Measurement-Error-to-Any-Model"><span>1. A Higher-Order Function That Adds Measurement Error to Any Model</span></a></li><li><a class="tocitem" href="#2.-Distribution-Decorators-and-Mixed-Measure-Spaces"><span>2. Distribution Decorators and Mixed Measure Spaces</span></a></li><li><a class="tocitem" href="#3.-Separation-of-Concerns:-Generic-Errors-in-Variables"><span>3. Separation of Concerns: Generic Errors-in-Variables</span></a></li><li><a class="tocitem" href="#4.-Erasing-the-Boundary-Between-Parameters-and-Hyperparameters"><span>4. Erasing the Boundary Between Parameters and Hyperparameters</span></a></li></ul></li><li><a class="tocitem" href="../07-random-functions-and-measures/">Models Returning Functions &amp; Measures</a></li><li><a class="tocitem" href="../08-model-transformations/">Model Transformations as Functions</a></li><li><a class="tocitem" href="../09-zero-cost-cas-composability/">Zero-Cost CAS Abstractions</a></li></ul></li><li><span class="tocitem">Showcase Tutorials</span><ul><li><a class="tocitem" href="../01-programs-as-measures/">Programs as Measure Algebra</a></li><li><a class="tocitem" href="../02-exact-conditioning-and-collapse/">Exact Conditioning &amp; Collapse</a></li><li><a class="tocitem" href="../03-importance-sampling-logd/">Importance Sampling via Radon–Nikodym</a></li><li><a class="tocitem" href="../04-sticky-and-sparse-pdmp/">Sticky &amp; Sparse Graphical PDMPs</a></li><li><a class="tocitem" href="../05-zero-overhead-julia/">Plain Julia Without Compromise</a></li></ul></li><li><a class="tocitem" href="../../compiler-ir/">Compiler &amp; Measure IR</a></li><li><a class="tocitem" href="../../api/">API Reference</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Closure Under Composition</a></li><li class="is-active"><a href>Models as Building Blocks</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Models as Building Blocks</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl/blob/main/docs/literate/06-models-as-building-blocks.jl" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Models-as-Ordinary-Building-Blocks"><a class="docs-heading-anchor" href="#Models-as-Ordinary-Building-Blocks">Models as Ordinary Building Blocks</a><a id="Models-as-Ordinary-Building-Blocks-1"></a><a class="docs-heading-anchor-permalink" href="#Models-as-Ordinary-Building-Blocks" title="Permalink"></a></h1><p>In ordinary Julia code, passing a function to another function — or wrapping a
+function in a decorator pipeline — requires no special ceremony. Because every
+applied Tilde <code>@model</code> is a <code>ModelClosure &lt;: MeasureBase.AbstractMeasure</code>,
+models participate in the exact same operations as built-in distributions.</p><pre><code class="language-julia hljs">using Tilde
+using LinearAlgebra: cholesky, Symmetric
+using Random: Xoshiro
+</code></pre><h2 id="1.-A-Higher-Order-Function-That-Adds-Measurement-Error-to-Any-Model"><a class="docs-heading-anchor" href="#1.-A-Higher-Order-Function-That-Adds-Measurement-Error-to-Any-Model">1. A Higher-Order Function That Adds Measurement Error to Any Model</a><a id="1.-A-Higher-Order-Function-That-Adds-Measurement-Error-to-Any-Model-1"></a><a class="docs-heading-anchor-permalink" href="#1.-A-Higher-Order-Function-That-Adds-Measurement-Error-to-Any-Model" title="Permalink"></a></h2><p>Consider the simplest higher-order probabilistic program, <a href="../../api/#Tilde.observe"><code>observe</code></a>:</p><pre><code class="language-julia hljs">observe = @model (prior, sensor) begin
+    x ~ prior
+    y ~ sensor(x)
+    return y
+end</code></pre><p>We can apply <code>observe</code> to an elementary distribution, to a multi-component
+mixture, to a physical submodel, or <strong>to itself</strong> (<code>observe(prior = observe(...))</code>):</p><pre><code class="language-julia hljs">m_gaussian = observe(prior = Normal(0.0, 1.0), sensor = x -&gt; Normal(x, 0.1))
+
+prior_mixture = mixture([0.35, 0.65], [Normal(-2.0, 0.4), Normal(2.0, 0.4)])
+m_mixture = observe(prior = prior_mixture, sensor = x -&gt; Normal(x, 0.35))
+
+m_nested = observe(
+    prior = observe(prior = Normal(0.0, 1.0), sensor = x -&gt; Normal(x, 0.4)),
+    sensor = x -&gt; Normal(x, 0.5),
+);</code></pre><p><code>MeasureTheory.Symbolic</code> collapses <code>return_measure(m_nested)</code> analytically to
+<span>$\mathcal{N}(0, \sqrt{1 + 0.4^2 + 0.5^2})$</span>, yet <code>m_nested</code> retains its full
+internal trace when conditioned on <code>y = 1.2</code>:</p><pre><code class="language-julia hljs">post_nested = m_nested | (y = 1.2,)
+(
+    collapsed_return = return_measure(m_nested),
+    posterior_latent = marginal(post_nested, (:x, :x)),
+    posterior_sensor1 = marginal(post_nested, (:x, :y)),
+)</code></pre><pre><code class="nohighlight hljs">(collapsed_return = Normal(μ = 0.0, σ = 1.18743), posterior_latent = Normal(μ = 0.851064, σ = 0.53924), posterior_sensor1 = Normal(μ = 0.987234, σ = 0.453513))</code></pre><p>Plotting <code>observe</code> across Gaussian and bimodal mixture priors alongside the
+exact posteriors of both internal latents inside <code>m_nested | (y = 1.2,)</code>:</p><p><img src="../06-models-as-building-blocks-9.svg" alt/></p><h2 id="2.-Distribution-Decorators-and-Mixed-Measure-Spaces"><a class="docs-heading-anchor" href="#2.-Distribution-Decorators-and-Mixed-Measure-Spaces">2. Distribution Decorators and Mixed Measure Spaces</a><a id="2.-Distribution-Decorators-and-Mixed-Measure-Spaces-1"></a><a class="docs-heading-anchor-permalink" href="#2.-Distribution-Decorators-and-Mixed-Measure-Spaces" title="Permalink"></a></h2><p>Tilde&#39;s curried distribution decorators — <a href="../../api/#MeasureTheory.contaminate"><code>contaminate</code></a>,
+<a href="../../api/#MeasureTheory.zero_inflate"><code>zero_inflate</code></a>, <a href="../../api/#Tilde.round_to-Tuple{AbstractMeasure, Real}"><code>round_to</code></a>, <a href="../../api/#MeasureTheory.censor"><code>censor</code></a>, <a href="../../api/#MeasureTheory.truncated"><code>truncated</code></a>,
+<a href="../../api/#MeasureTheory.missing_at_random"><code>missing_at_random</code></a>, <a href="../../api/#Tilde.add_noise-Tuple{Any, Any}"><code>add_noise</code></a>, and <a href="../../api/#Tilde.quantize-Tuple{AbstractMeasure, AbstractVector{&lt;:Real}}"><code>quantize</code></a> —
+compose via <code>|&gt;</code> to build realistic sensor models combining continuous interiors,
+quantized grid values, censoring boundary atoms, and <code>missing</code> dropouts:</p><pre><code class="language-julia hljs">sensor =
+    Normal(50.0, 25.0) |&gt;
+    contaminate(Normal(50.0, 160.0), 0.08) |&gt;
+    round_to(0.1) |&gt;
+    censor(0.0, 100.0) |&gt;
+    missing_at_random(0.05)
+
+draws = rand(Xoshiro(7), sensor^2_000)
+non_missing = Float64[x for x in draws if !ismissing(x)];
+
+(
+    logp_missing = round(logdensityof(sensor, missing); digits = 3),
+    logp_interior_50 = round(logdensityof(sensor, 50.0); digits = 3),
+    logp_ceiling_atom_100 = round(logdensityof(sensor, 100.0); digits = 3),
+    logp_off_grid_50_03 = logdensityof(sensor, 50.03),
+)</code></pre><pre><code class="nohighlight hljs">(logp_missing = -2.996, logp_interior_50 = -6.562, logp_ceiling_atom_100 = -3.023, logp_off_grid_50_03 = -Inf)</code></pre><p>Order of composition matters (<code>censor(round_to(...))</code> <span>$\neq$</span> <code>round_to(censor(...))</code>),
+and <a href="../../api/#MeasureTheory.censor"><code>censor</code></a> (pushforward clamping, creating boundary Dirac atoms) differs
+structurally from <a href="../../api/#MeasureTheory.truncated"><code>truncated</code></a> (restriction followed by renormalization):</p><pre><code class="language-julia hljs">μ_base = Normal(0.0, 1.0)
+μ_cens = censor(μ_base, -1.0, 1.0)
+μ_trun = truncated(μ_base, -1.0, 1.0);
+</code></pre><p><img src="../06-models-as-building-blocks-13.svg" alt/></p><h2 id="3.-Separation-of-Concerns:-Generic-Errors-in-Variables"><a class="docs-heading-anchor" href="#3.-Separation-of-Concerns:-Generic-Errors-in-Variables">3. Separation of Concerns: Generic Errors-in-Variables</a><a id="3.-Separation-of-Concerns:-Generic-Errors-in-Variables-1"></a><a class="docs-heading-anchor-permalink" href="#3.-Separation-of-Concerns:-Generic-Errors-in-Variables" title="Permalink"></a></h2><p>Suppose you have written an ordinary regression model assuming clean covariates <code>x</code>:</p><pre><code class="language-julia hljs">regression = @model (x, α, β, σ) begin
+    y ~ For(x) do xi
+        Normal(α + β * xi, σ)
+    end
+    return y
+end;</code></pre><p>When covariate measurements <code>xobs</code> carry instrument noise, <a href="../../api/#Tilde.errors_in_variables"><code>errors_in_variables</code></a>
+wraps <em>any</em> response model without modifying <code>regression</code> — protecting inference
+against the classic attenuation bias of naive regression on noisy predictors:</p><pre><code class="language-julia hljs">eiv = errors_in_variables(
+    xprior = Normal(0.0, 1.2)^18,
+    measurement = x -&gt; For(x) do xi
+        Normal(xi, 0.75)
+    end,
+    response = x -&gt; regression(x = x, α = 1.0, β = 2.0, σ = 0.35),
+)
+
+trace_eiv = rand(Xoshiro(9), eiv)
+y_eiv     = trace_eiv.y.y
+post_eiv  = eiv | (xobs = trace_eiv.xobs, y = y_eiv)
+round(logdensityof(post_eiv, (x = trace_eiv.x,)); digits = 2)</code></pre><pre><code class="nohighlight hljs">-59.96</code></pre><p>Plotting the latent covariates <code>x</code> against noisy <code>xobs</code> illustrates how covariate
+noise flattens the apparent slope when <code>xobs</code> is treated naively as exact:</p><p><img src="../06-models-as-building-blocks-19.svg" alt/></p><h2 id="4.-Erasing-the-Boundary-Between-Parameters-and-Hyperparameters"><a class="docs-heading-anchor" href="#4.-Erasing-the-Boundary-Between-Parameters-and-Hyperparameters">4. Erasing the Boundary Between Parameters and Hyperparameters</a><a id="4.-Erasing-the-Boundary-Between-Parameters-and-Hyperparameters-1"></a><a class="docs-heading-anchor-permalink" href="#4.-Erasing-the-Boundary-Between-Parameters-and-Hyperparameters" title="Permalink"></a></h2><p>Notice that <code>regression</code> never decided whether <code>(α, β, σ)</code> were fixed numbers
+or random variables. <a href="../../api/#Tilde.parameterize-Tuple{Model, Any}"><code>parameterize</code></a> lifts <code>regression</code> over any parameter
+measure — independent priors, nested hierarchical hyperpriors, correlated
+<code>MvNormal</code> priors, or a <code>Dirac</code> point mass (which collapses back to fixed parameters!):</p><pre><code class="language-julia hljs">indep_prior = @model begin
+    α ~ Normal(0.0, 1.5)
+    β ~ Normal(0.0, 1.5)
+    σ ~ Exponential(0.5)
+    return (; α, β, σ)
+end;
+
+Σ_ab = cholesky(Symmetric([2.25 1.95; 1.95 2.25]))
+correlated_prior = @model Σ begin
+    ab ~ MvNormal(μ = [0.0, 0.0], Σ = Σ)
+    σ ~ Exponential(0.5)
+    return (; α = ab[1], β = ab[2], σ)
+end;
+
+point_prior = Dirac((α = 1.0, β = 2.0, σ = 0.5))
+
+m_indep = parameterize(regression, indep_prior)
+m_corr  = parameterize(regression, correlated_prior(Σ_ab))
+m_fixed = parameterize(regression, point_prior);
+
+xs = [-1.0, 0.0, 1.0, 2.0]
+ys = [0.9, 1.1, 2.8, 5.1]
+(
+    collapsed_dirac_logd = logdensityof(return_measure(m_fixed(xs)), ys),
+    direct_fixed_logd    = logdensityof(return_measure(regression(xs, 1.0, 2.0, 0.5)), ys),
+)</code></pre><pre><code class="nohighlight hljs">(collapsed_dirac_logd = -8.24316541057891, direct_fixed_logd = -8.24316541057891)</code></pre><p>Comparing prior predictive regression lines across the three parameter measures —
+notice how positive correlation (<span>$\rho \approx 0.87$</span>) focuses <code>m_corr</code>&#39;s lines
+through a shared pivot at negative <span>$x$</span>, while <code>Dirac</code> collapses to a single line:</p><p><img src="../06-models-as-building-blocks-23.svg" alt/></p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../../composability/">« Conceptual Overview</a><a class="docs-footer-nextpage" href="../07-random-functions-and-measures/">Models Returning Functions &amp; Measures »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Thursday 31 December 2026 21:24">Thursday 31 December 2026</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

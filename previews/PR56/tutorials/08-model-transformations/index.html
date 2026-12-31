@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Model Transformations as Functions · Tilde.jl</title><meta name="title" content="Model Transformations as Functions · Tilde.jl"/><meta property="og:title" content="Model Transformations as Functions · Tilde.jl"/><meta property="twitter:title" content="Model Transformations as Functions · Tilde.jl"/><meta name="description" content="Documentation for Tilde.jl."/><meta property="og:description" content="Documentation for Tilde.jl."/><meta property="twitter:description" content="Documentation for Tilde.jl."/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script><script src="../../assets/mermaid.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Tilde.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><a class="tocitem" href="../../getting-started/">Getting Started</a></li><li><span class="tocitem">Standard Walkthroughs</span><ul><li><a class="tocitem" href="../walkthrough-01-linear-and-robust-regression/">Linear &amp; Robust Regression</a></li><li><a class="tocitem" href="../walkthrough-02-logistic-regression/">Bayesian Logistic Regression</a></li><li><a class="tocitem" href="../walkthrough-03-eight-schools/">Eight Schools Partial Pooling</a></li><li><a class="tocitem" href="../walkthrough-04-changepoint-detection/">Discrete Change-Point Detection</a></li></ul></li><li><span class="tocitem">Closure Under Composition</span><ul><li><a class="tocitem" href="../../composability/">Conceptual Overview</a></li><li><a class="tocitem" href="../06-models-as-building-blocks/">Models as Building Blocks</a></li><li><a class="tocitem" href="../07-random-functions-and-measures/">Models Returning Functions &amp; Measures</a></li><li class="is-active"><a class="tocitem" href>Model Transformations as Functions</a><ul class="internal"><li><a class="tocitem" href="#1.-Refactoring-into-prior-and-predictive-(vs-Conditioning)"><span>1. Refactoring into <code>prior</code> &amp; <code>predictive</code> (vs Conditioning)</span></a></li><li><a class="tocitem" href="#2.-Sequential-Bayesian-Updating-as-foldl-and-accumulate"><span>2. Sequential Bayesian Updating as <code>foldl</code> and <code>accumulate</code></span></a></li><li><a class="tocitem" href="#3.-Downstream-Decision-Optimization-Under-Posterior-Uncertainty"><span>3. Downstream Decision Optimization Under Posterior Uncertainty</span></a></li><li><a class="tocitem" href="#4.-Bayesian-Channel-Inversion-as-Reversing-a-Chained-Computation"><span>4. Bayesian Channel Inversion as Reversing a Chained Computation</span></a></li><li><a class="tocitem" href="#5.-Causal-Interventions-vs-Observational-Conditioning"><span>5. Causal Interventions vs Observational Conditioning</span></a></li><li><a class="tocitem" href="#6.-Posterior-Predictive-Checks-(y_rep)-and-Closing-Box&#39;s-Loop"><span>6. Posterior Predictive Checks (<code>y_rep</code>) and Closing Box&#39;s Loop</span></a></li></ul></li><li><a class="tocitem" href="../09-zero-cost-cas-composability/">Zero-Cost CAS Abstractions</a></li></ul></li><li><span class="tocitem">Showcase Tutorials</span><ul><li><a class="tocitem" href="../01-programs-as-measures/">Programs as Measure Algebra</a></li><li><a class="tocitem" href="../02-exact-conditioning-and-collapse/">Exact Conditioning &amp; Collapse</a></li><li><a class="tocitem" href="../03-importance-sampling-logd/">Importance Sampling via Radon–Nikodym</a></li><li><a class="tocitem" href="../04-sticky-and-sparse-pdmp/">Sticky &amp; Sparse Graphical PDMPs</a></li><li><a class="tocitem" href="../05-zero-overhead-julia/">Plain Julia Without Compromise</a></li></ul></li><li><a class="tocitem" href="../../compiler-ir/">Compiler &amp; Measure IR</a></li><li><a class="tocitem" href="../../api/">API Reference</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Closure Under Composition</a></li><li class="is-active"><a href>Model Transformations as Functions</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Model Transformations as Functions</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl/blob/main/docs/literate/08-model-transformations.jl" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Model-Transformations-as-Ordinary-Functions"><a class="docs-heading-anchor" href="#Model-Transformations-as-Ordinary-Functions">Model Transformations as Ordinary Functions</a><a id="Model-Transformations-as-Ordinary-Functions-1"></a><a class="docs-heading-anchor-permalink" href="#Model-Transformations-as-Ordinary-Functions" title="Permalink"></a></h1><p>Inheriting one of Soss.jl&#39;s signature ideas and pushing it much further through
+<code>MeasureTheory.Symbolic</code>, Tilde treats model transformations — refactoring,
+sequential conditioning, decision composition, Bayesian inversion, causal
+interventions, and posterior predictive checks — as ordinary functions returning
+first-class models and measures.</p><pre><code class="language-julia hljs">using Tilde
+using Random: Xoshiro
+using Statistics: mean
+</code></pre><h2 id="1.-Refactoring-into-prior-and-predictive-(vs-Conditioning)"><a class="docs-heading-anchor" href="#1.-Refactoring-into-prior-and-predictive-(vs-Conditioning)">1. Refactoring into <code>prior</code> &amp; <code>predictive</code> (vs Conditioning)</a><a id="1.-Refactoring-into-prior-and-predictive-(vs-Conditioning)-1"></a><a class="docs-heading-anchor-permalink" href="#1.-Refactoring-into-prior-and-predictive-(vs-Conditioning)" title="Permalink"></a></h2><p><a href="../../api/#Tilde.predictive-Tuple{Model, Vararg{Symbol}}"><code>predictive</code></a> extracts a downstream simulator given selected sites and
+<a href="../../api/#Tilde.prior-Tuple{Model, Vararg{Symbol}}"><code>prior</code></a> extracts the minimal upstream parameter submodel, while
+<a href="../../api/#Tilde.compose_models-Tuple{Any, Model}"><code>compose_models</code></a> recombines or swaps pieces freely:</p><pre><code class="language-julia hljs">full_model = @model x begin
+    α ~ Normal(0.0, 2.0)
+    β ~ Normal(0.0, 2.0)
+    σ ~ Exponential(1.0)
+    y ~ For(x) do xi
+        Normal(α + β * xi, σ)
+    end
+    return y
+end;
+
+simulator = predictive(full_model, :α, :β, :σ)
+parameters_prior = prior(full_model, :α, :β, :σ)
+reconstructed = compose_models(parameters_prior, simulator);
+
+(prior_args = arguments(parameters_prior), simulator_args = arguments(simulator))</code></pre><pre><code class="nohighlight hljs">(prior_args = Symbol[], simulator_args = [:x, :α, :β, :σ])</code></pre><p>Turning <code>:x</code> into an argument via <code>predictive(m, :x)</code> is <strong>not</strong> the same as
+conditioning <code>m() | (x = 2.0,)</code> when <code>x</code> depends on an upstream latent <code>u</code>:
+conditioning updates <span>$U \mid X = 2 \sim \mathcal{N}(1, \sqrt{0.5})$</span>, shifting
+<span>$Y = X + U + \varepsilon$</span> upward compared to leaving <span>$U \sim \mathcal{N}(0, 1)$</span>:</p><pre><code class="language-julia hljs">upstream_dep = @model begin
+    u ~ Normal(0.0, 1.0)
+    x ~ Normal(u, 1.0)
+    y ~ Normal(x + u, 1.0)
+    return y
+end;
+
+law_pred = return_measure(predictive(upstream_dep, :x)(2.0))
+law_cond = return_measure(upstream_dep() | (x = 2.0,))
+(syntactic_predictive = law_pred, bayesian_conditioned = law_cond)
+</code></pre><p><img src="../08-model-transformations-7.svg" alt/></p><h2 id="2.-Sequential-Bayesian-Updating-as-foldl-and-accumulate"><a class="docs-heading-anchor" href="#2.-Sequential-Bayesian-Updating-as-foldl-and-accumulate">2. Sequential Bayesian Updating as <code>foldl</code> and <code>accumulate</code></a><a id="2.-Sequential-Bayesian-Updating-as-foldl-and-accumulate-1"></a><a class="docs-heading-anchor-permalink" href="#2.-Sequential-Bayesian-Updating-as-foldl-and-accumulate" title="Permalink"></a></h2><p>Because <a href="../../api/#Tilde.bayesian_update-Tuple{AbstractMeasure, Any, Any}"><code>bayesian_update</code></a> maps <code>(prior, obs) -&gt; posterior</code> with concrete
+return-type inference, sequential updating is <code>Base.foldl</code> and streaming
+posterior trajectories are <code>Base.accumulate</code> (never <code>Vector{Any}</code>!):</p><pre><code class="language-julia hljs">observations_stream = [true, true, false, true, true, true, false, true]
+posterior_trajectory = accumulate(
+    bayesian_update(Bernoulli),
+    observations_stream;
+    init = Beta(2.0, 2.0),
+)
+
+final_posterior, stream_evidence = normalize_and_mass(
+    foldl(bayesian_update(Bernoulli; normalize = false), observations_stream; init = Beta(2.0, 2.0)),
+)
+(eltype_trajectory = eltype(posterior_trajectory), final_posterior, stream_evidence = round(stream_evidence; digits = 5))
+</code></pre><p><img src="../08-model-transformations-9.svg" alt/></p><h2 id="3.-Downstream-Decision-Optimization-Under-Posterior-Uncertainty"><a class="docs-heading-anchor" href="#3.-Downstream-Decision-Optimization-Under-Posterior-Uncertainty">3. Downstream Decision Optimization Under Posterior Uncertainty</a><a id="3.-Downstream-Decision-Optimization-Under-Posterior-Uncertainty-1"></a><a class="docs-heading-anchor-permalink" href="#3.-Downstream-Decision-Optimization-Under-Posterior-Uncertainty" title="Permalink"></a></h2><p>A posterior predictive measure is an ordinary input to downstream decision
+models. Observing <code>5</code> conversions out of <code>20</code> pilot trials yields an exact
+<code>BetaBinomial(200, 7, 21)</code> demand forecast for <code>n = 200</code> upcoming visitors,
+which feeds directly into an <code>inventory</code> profit model:</p><pre><code class="language-julia hljs">conversion_model = @model (a, b, n) begin
+    p ~ Beta(a, b)
+    k ~ Binomial(n, p)
+    return k
+end;
+
+demand_history = conversion_model(2.0, 6.0, 20) | (k = 5,)
+predictive_demand = predictive(demand_history; n = 200)
+
+inventory = @model (demand, stock) begin
+    d ~ demand
+    sold = min(stock, d)
+    waste = stock - sold
+    return 24 * sold - 4 * stock - 1 * waste
+end;
+
+profit_60 = return_measure(inventory(demand = predictive_demand, stock = 60))
+plugin_demand = Binomial(200, 5 / 20)
+
+opt_bayes  = argmax(s -&gt; expectation(identity, return_measure(inventory(demand = predictive_demand, stock = s))), 0:150)
+opt_plugin = argmax(s -&gt; expectation(identity, return_measure(inventory(demand = plugin_demand, stock = s))), 0:150)
+
+(
+    predictive_demand,
+    loss_prob_at_60 = round(prob_of(&lt;(0), profit_60); digits = 4),
+    opt_bayes,
+    opt_plugin,
+)</code></pre><pre><code class="nohighlight hljs">(predictive_demand = BetaBinomial(n = 200, α = 7.0, β = 21.0), loss_prob_at_60 = 0.002, opt_bayes = 64, opt_plugin = 55)</code></pre><p>Plotting the full profit distribution at <code>stock = 60</code> (highlighting downside
+loss probability) alongside the expected-profit optimization curve shows why
+naive plug-in <span>$\hat{p} = 0.25$</span> under-stocks by 10 units:</p><p><img src="../08-model-transformations-13.svg" alt/></p><h2 id="4.-Bayesian-Channel-Inversion-as-Reversing-a-Chained-Computation"><a class="docs-heading-anchor" href="#4.-Bayesian-Channel-Inversion-as-Reversing-a-Chained-Computation">4. Bayesian Channel Inversion as Reversing a Chained Computation</a><a id="4.-Bayesian-Channel-Inversion-as-Reversing-a-Chained-Computation-1"></a><a class="docs-heading-anchor-permalink" href="#4.-Bayesian-Channel-Inversion-as-Reversing-a-Chained-Computation" title="Permalink"></a></h2><p>For chained stochastic channels <span>$X \xrightarrow{K} Y \xrightarrow{L} Z$</span> under
+prior <span>$\mu$</span>, chaining forward then inverting <span>$(K L)^\dagger_\mu$</span> agrees
+identically with inverting each stage relative to its forward marginal and
+chaining in reverse <span>$L^\dagger_{\mu K} K^\dagger_\mu$</span>:</p><pre><code class="language-julia hljs">source = Normal(1.0, 1.5)
+K_channel = @model x begin
+    y ~ Normal(x, 0.4)
+    return y
+end;
+L_channel = @model y begin
+    z ~ Normal(y, 0.7)
+    return z
+end;
+
+rev_direct   = invert(chain_kernels(K_channel, L_channel), source)
+rev_factored = chain_kernels(invert(L_channel, push_kernel(source, K_channel)), invert(K_channel, source))
+rev_shifted  = invert(chain_kernels(K_channel, L_channel), Normal(-2.0, 0.6))
+
+(direct_at_2_4 = rev_direct(2.4), factored_at_2_4 = rev_factored(2.4))
+</code></pre><p><img src="../08-model-transformations-15.svg" alt/></p><h2 id="5.-Causal-Interventions-vs-Observational-Conditioning"><a class="docs-heading-anchor" href="#5.-Causal-Interventions-vs-Observational-Conditioning">5. Causal Interventions vs Observational Conditioning</a><a id="5.-Causal-Interventions-vs-Observational-Conditioning-1"></a><a class="docs-heading-anchor-permalink" href="#5.-Causal-Interventions-vs-Observational-Conditioning" title="Permalink"></a></h2><p>In a confounded graph <span>$U \to X$</span>, <span>$(U, X) \to Y$</span>, conditioning on <span>$X = 2$</span>
+updates the confounder <span>$U$</span>, whereas <a href="../../api/#Tilde.intervene-Tuple{Model}"><code>intervene</code></a><code>(causal_m; x = 2.0)</code>
+severs <span>$U \to X$</span> (or replaces <span>$X$</span>&#39;s mechanism with a stochastic policy!).
+Moreover, two programs <code>prog_x_causes_y</code> and <code>prog_y_causes_x</code> with the <strong>exact
+same observational joint law</strong> respond differently to <code>intervene(...; x = 2.0)</code>:</p><pre><code class="language-julia hljs">causal_m = @model begin
+    u ~ Normal(0.0, 1.0)
+    x ~ Normal(u, 1.0)
+    y ~ Normal(2 * x + u, 1.0)
+    return y
+end;
+
+policy = @model u begin
+    a ~ Normal(-0.5 * u, 0.5)
+    return a
+end;
+
+prog_x_causes_y = @model begin
+    x ~ Normal(0.0, 1.0)
+    y ~ Normal(x, 1.0)
+    return y
+end;
+
+prog_y_causes_x = @model begin
+    y ~ Normal(0.0, sqrt(2.0))
+    x ~ Normal(0.5 * y, sqrt(0.5))
+    return y
+end;
+
+(
+    Y_given_X2 = return_measure(causal_m() | (x = 2.0,)),
+    Y_do_X2    = return_measure(intervene(causal_m; x = 2.0)()),
+    do_x2_x_to_y = return_measure(intervene(prog_x_causes_y; x = 2.0)()),
+    do_x2_y_to_x = return_measure(intervene(prog_y_causes_x; x = 2.0)()),
+)
+</code></pre><p><img src="../08-model-transformations-17.svg" alt/></p><h2 id="6.-Posterior-Predictive-Checks-(y_rep)-and-Closing-Box&#39;s-Loop"><a class="docs-heading-anchor" href="#6.-Posterior-Predictive-Checks-(y_rep)-and-Closing-Box&#39;s-Loop">6. Posterior Predictive Checks (<code>y_rep</code>) and Closing Box&#39;s Loop</a><a id="6.-Posterior-Predictive-Checks-(y_rep)-and-Closing-Box&#39;s-Loop-1"></a><a class="docs-heading-anchor-permalink" href="#6.-Posterior-Predictive-Checks-(y_rep)-and-Closing-Box&#39;s-Loop" title="Permalink"></a></h2><p>When <a href="../../api/#Tilde.predictive-Tuple{Model, Vararg{Symbol}}"><code>predictive</code></a> exposes excess zeros in a plain Poisson
+model (<span>$p \approx 0$</span> on zero fraction and realized Gelman–Meng–Stern <span>$\chi^2(y, \theta)$</span>),
+decorating the likelihood with <a href="../../api/#MeasureTheory.zero_inflate"><code>zero_inflate</code></a> closes Box&#39;s loop cleanly:</p><pre><code class="language-julia hljs">y_counts = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 4, 2, 5, 3, 4, 3, 5, 2, 4, 0, 0, 4, 3]
+zero_fraction(y) = count(==(0), y) / length(y)
+
+plain_poisson = @model n begin
+    logλ ~ Normal(0.5, 1.0)
+    y ~ Poisson(exp(logλ))^n
+    return y
+end;
+
+zi_poisson = @model n begin
+    logλ ~ Normal(0.5, 1.0)
+    p0 ~ Beta(2.0, 2.0)
+    y ~ zero_inflate(Poisson(exp(logλ)), p0)^n
+    return y
+end;
+
+y_rep_plain = predictive(plain_poisson(length(y_counts)) | (y = y_counts,); n_draws = 1_000, rng = Xoshiro(21))
+y_rep_zi    = predictive(zi_poisson(length(y_counts))    | (y = y_counts,); n_draws = 1_000, rng = Xoshiro(23))
+
+(
+    plain_pval_zeros = round(prob_of(y -&gt; zero_fraction(y) &gt;= zero_fraction(y_counts), y_rep_plain; rng = Xoshiro(32), n_draws = 1_000); digits = 3),
+    zi_pval_zeros    = round(prob_of(y -&gt; zero_fraction(y) &gt;= zero_fraction(y_counts), y_rep_zi;    rng = Xoshiro(35), n_draws = 1_000); digits = 3),
+)
+</code></pre><p><img src="../08-model-transformations-19.svg" alt/></p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../07-random-functions-and-measures/">« Models Returning Functions &amp; Measures</a><a class="docs-footer-nextpage" href="../09-zero-cost-cas-composability/">Zero-Cost CAS Abstractions »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Thursday 31 December 2026 21:24">Thursday 31 December 2026</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
