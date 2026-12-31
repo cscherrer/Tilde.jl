@@ -384,3 +384,58 @@ end
         @test expansion_error(where_fn) isa ArgumentError
     end
 end
+
+@testset "Models print the way they are written" begin
+    m = @model (x, σ) begin
+        α ~ Normal(μ = 0.0, σ = 2.0)
+        for i in eachindex(x)
+            η = α + x[i]
+            y[i] ~ Normal(η, σ)
+        end
+    end
+    @test string(m) == """
+    @model (x, σ) begin
+        α ~ Normal(μ = 0.0, σ = 2.0)
+        for i = eachindex(x)
+            η = α + x[i]
+            y[i] ~ Normal(η, σ)
+        end
+    end"""
+    @test occursin("\n    α = 2.0\n", string(intervene(m; α = 2.0)))
+
+    noise = @model (μ, σ) begin
+        y ~ Normal(μ, σ)
+    end
+    outer = @model σ begin
+        μ ~ Normal()
+        z ~ noise(; μ, σ)
+        w ~ noise(; μ = 1.0, σ)
+    end
+    @test occursin("(; μ, σ)", string(outer))
+    @test occursin("(; μ = 1.0, σ)", string(outer))
+    @test string(@model begin
+        x ~ Normal()
+    end) == "@model begin\n    x ~ Normal()\nend"
+
+    # A function that came out of a model prints its source and what it uses
+    line = @model begin
+        α ~ Dirac(1.0)
+        β ~ Dirac(2.0)
+        return x -> α + β * x
+    end
+    f = predict(line())
+    @test f(3.0) == 7.0
+    @test repr(f) == "x -> α + β * x, with α = 1.0, β = 2.0"
+    @test repr(MIME"text/plain"(), f) == repr(f)
+
+    # Names that lowering made up aren't shown
+    looped = @model (group, C) begin
+        α ~ Normal(0, 1)
+        β ~ Normal(0, 1)^C
+        for i in eachindex(group)
+            y[i] ~ Bernoulli(logitp = α + β[group[i]])
+        end
+    end
+    @test occursin("y[i] ~ Bernoulli(logitp = α + β[group[i]])", repr(looped))
+    @test !occursin("tmp", repr(looped))
+end

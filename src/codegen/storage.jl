@@ -111,6 +111,7 @@ body_id(ex::Expr)::UInt64 = hash(string(canonical(strip_lines(ex))))
 # expression, all held in its type.
 canonical(x) = x
 canonical(ex::Expr) = Expr(ex.head, map(canonical, ex.args)...)
+canonical(q::QuoteNode) = q.value isa Symbol ? q : (QuoteNode, canonical(q.value))
 canonical(t::Tuple) = (Tuple, map(canonical, t))
 canonical(nt::NamedTuple{K}) where {K} = (NamedTuple, K, map(canonical, values(nt)))
 canonical(a::AbstractArray) = (typeof(a), size(a), Tuple(canonical(e) for e in a))
@@ -163,6 +164,8 @@ function same_body(
 )
     return canonical(a) == canonical(b)
 end
+
+same_body(a::QuoteNode, b::QuoteNode) = same_body(a.value, b.value)
 
 function same_body(a::Expr, b::Expr)
     a.head === b.head &&

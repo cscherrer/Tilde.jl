@@ -16,6 +16,24 @@ end
 
 @inline (c::Closure)(args...) = c.f(c.captures..., args...)
 
+# Print the source, and then the values it uses from outside: `x -> α + β * x, with α = 1.0, β = 2.0`
+function Base.show(io::IO, c::Closure{<:RuntimeGeneratedFunctions.RuntimeGeneratedFunction})
+    fexpr = RuntimeGeneratedFunctions.get_expression(c.f)
+    names = fexpr.args[1].args
+    n = length(c.captures)
+    params = names[(n + 1):end]
+    lhs = length(params) == 1 && params[1] isa Symbol ? params[1] : Expr(:tuple, params...)
+    print(io, _one_line(Expr(:->, lhs, _only_statement(display_body(fexpr.args[2], @__MODULE__)))))
+    n == 0 && return nothing
+    print(io, ", with ")
+    join(io, (string(k, " = ", repr(v; context = io)) for (k, v) in zip(names, c.captures)), ", ")
+end
+Base.show(io::IO, ::MIME"text/plain", c::Closure{<:RuntimeGeneratedFunctions.RuntimeGeneratedFunction}) =
+    show(io, c)
+
+_only_statement(ex) = Meta.isexpr(ex, :block, 1) ? ex.args[1] : ex
+_one_line(ex) = Base.replace(string(ex), r"^(\w+)->" => s"\1 -> ")
+
 # `invokelatest`, because `init_module!` may have just defined the module's cache.
 lifted_function(mod::Module, fexpr::Expr) = Base.invokelatest(new_lifted_function, mod, fexpr)
 
@@ -310,9 +328,18 @@ function _unsugar_display_node(x, mod::Module)
         for st in x.args
             st isa LineNumberNode && continue
             Meta.isexpr(st, :local) && continue
-            push!(kept, st)
+            Meta.isexpr(st, :block) ? append!(kept, st.args) : push!(kept, st)
         end
-        return Expr(:block, kept...)
+        return Expr(:block, _inline_temporaries!(kept)...)
+    elseif Meta.isexpr(x, (:call, :(=), :kw)) && any(a -> Meta.isexpr(a, :block, 1), x.args)
+        return _unsugar_display_node(Expr(x.head, map(_only_statement, x.args)...), mod)
+    elseif x isa QuoteNode && !(x.value isa Union{Symbol,Expr,QuoteNode})
+        return x.value
+    elseif Meta.isexpr(x, :call, 2) && Meta.isexpr(x.args[2], :parameters)
+        # `f(; a = 1)` -> `f(a = 1)`, but `f(; a, b = 1)` stays as it is
+        kws = Any[Meta.isexpr(k, :kw) && k.args[1] === k.args[2] ? k.args[1] : k for k in x.args[2].args]
+        all(k -> Meta.isexpr(k, :kw), kws) && return Expr(:call, x.args[1], kws...)
+        return Expr(:call, x.args[1], Expr(:parameters, kws...))
     elseif Meta.isexpr(x, :call) && !isempty(x.args)
         fn = x.args[1]
         cargs = @view x.args[2:end]
@@ -347,6 +374,26 @@ function _unsugar_display_node(x, mod::Module)
         end
     end
     return x
+end
+
+# Lowering names some arguments, as in `tmp_4 = α + x; Bernoulli(logitp = tmp_4)`. Put them back.
+function _inline_temporaries!(stmts)
+    i = 1
+    while i < length(stmts)
+        st = stmts[i]
+        if Meta.isexpr(st, :(=), 2) && st.args[1] isa Symbol && occursin(r"^_?tmp_\d+$", string(st.args[1]))
+            name, val = st.args
+            uses(ex) = (n = 0; MacroTools.postwalk(y -> (n += y === name; y), ex); n)
+            if uses(stmts[i + 1]) == 1 && sum(uses, stmts) == 2
+                stmts[i + 1] = MacroTools.postwalk(y -> y === name ? val : y, stmts[i + 1])
+                deleteat!(stmts, i)
+                i = max(1, i - 1)
+                continue
+            end
+        end
+        i += 1
+    end
+    return stmts
 end
 
 """

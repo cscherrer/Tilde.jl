@@ -24,23 +24,34 @@ function _drop_sites_ast(ast, drop_set::Set{Symbol})
 end
 
 """
-    predictive(m::Model, sites::Symbol...) -> Model
-    predictive(mc::ModelClosure; new_args...) -> AbstractMeasure
-    predictive(post::ModelPosterior[, draws]; joint::Bool = false, n_draws::Int = 1_500, rng = Random.Xoshiro(0), new_args...) -> AbstractMeasure
+    predictive(post; joint = false, n_draws = 1_500, rng, args...)
+    predictive(post, draws; joint = false, args...)
+    predictive(m(args...); args...)
+    predictive(m::Model, sites...)
 
-Construct a downstream simulator or predictive measure via multiple dispatch:
+What new data would look like.
 
-1. **Unapplied `Model`** (`predictive(m, :α, :β, :σ)`): promotes stochastic `sites`
-   into explicit model arguments and drops their `~` statements, returning a new
-   `Model` simulator (a syntactic refactoring distinct from Bayesian conditioning `|`).
-2. **Unconditioned `ModelClosure`** (`predictive(mc; new_args...)`): returns the
-   **prior predictive measure** over `mc`'s return value (or observation site),
-   optionally overriding arguments via `new_args...`.
-3. **Conditioned `ModelPosterior`** (`predictive(post[, draws]; joint = false, new_args...)`):
-   returns the first-class **posterior predictive measure** over replicated data `y_rep`
-   (or over `(; θ, y_rep)` when `joint = true` for Gelman–Meng–Stern realized discrepancy
-   checks `T(y_rep, θ) >= T(y_obs, θ)`), collapsing analytically to closed forms such as
-   `BetaBinomial` or `Normal` whenever conjugate.
+- For a posterior, this is the distribution of new data given what you've seen. Use keyword arguments
+  to change the model's arguments, for example to predict at new inputs. If you already have posterior
+  `draws`, you can pass them in. With `joint = true`, each sample is `(; θ, y_rep)`.
+- For a model that isn't conditioned on anything, it's the distribution of the data under the prior.
+- For a `Model` without arguments, it's a new `Model` where the variables `sites` are
+  arguments.
+
+```jldoctest
+julia> coin = @model n begin
+           p ~ Beta(2, 2)
+           heads ~ Binomial(n, p)
+       end;
+
+julia> predictive(coin(10) | (heads = 7,); n = 5)
+BetaBinomial(n = 5, α = 9, β = 5)
+
+julia> predictive(coin, :p)
+@model (n, p) begin
+    heads ~ Binomial(n, p)
+end
+```
 """
 function predictive(m::Model, sites::Symbol...)
     ir = model_ir(m)::L1Model
@@ -104,6 +115,16 @@ function predictive(m::Model, sites::Symbol...)
     return Model(getmodule(m), new_arg_syms, disp_body, new_ir)
 end
 
+# The same model, but returning the variable `site`
+function _returning(m::Model, site::Symbol)
+    ir = model_ir(m)::L1Model
+    ret = L1Return(L1Var(ir.site_targets[site]), SourceRef(:predictive, 0))
+    new_ir = L1Model(
+        ir.mod, ir.args, ir.sites, ir.site_targets, ir.bindings, L1Block(L1Stmt[ir.body.stmts; ret]), true,
+    )
+    return Model(getmodule(m), Symbol[arguments(m)...], Expr(:block, body(m).args..., Expr(:return, site)), new_ir)
+end
+
 function _stmt_defined_ids(st::L1Stmt)::Set{BindingId}
     out = Set{BindingId}()
     if st isa L1Site
@@ -134,14 +155,24 @@ function _stmt_read_ids(st::L1Stmt)::Set{BindingId}
 end
 
 """
-    prior(m::Model, sites::Symbol...) -> Model
-    prior(mc::ModelClosure, sites::Symbol...) -> ModelClosure
-    prior(post::ModelPosterior[, sites::Symbol...]) -> ModelClosure
+    prior(post)
+    prior(m, sites...)
 
-Extract the minimal upstream submodel required to generate `sites` (or all
-unobserved latent sites of `post::ModelPosterior` when `sites` are omitted),
-retaining only ancestor statements and required arguments and returning a
-`NamedTuple` `(; s₁, s₂, ...)`.
+The part of a model that comes before the data. Given a posterior, this is a model of its unobserved
+variables. Given `sites`, it keeps only what's needed to produce those variables.
+
+```jldoctest
+julia> coin = @model n begin
+           p ~ Beta(2, 2)
+           heads ~ Binomial(n, p)
+       end;
+
+julia> prior(coin, :p)
+@model begin
+    p ~ Beta(2, 2)
+    return (; p)
+end
+```
 """
 function prior(m::Model, sites::Symbol...)
     ir = model_ir(m)::L1Model
@@ -213,11 +244,10 @@ function prior(post::ModelPosterior)
 end
 
 """
-    compose_models(prior_part, simulator::Model) -> Model
+    compose_models(first, second::Model) -> Model
 
-Compose a `NamedTuple`-returning `prior_part` (`Model`, `ModelClosure`, or measure)
-with a downstream `simulator` `Model` (inverse to splitting a model into
-[`prior`](@ref) and [`predictive`](@ref)).
+Run `first`, which returns a `NamedTuple`, and use its values as arguments of `second`. This undoes
+splitting a model with [`prior`](@ref) and [`predictive`](@ref).
 """
 compose_models(prior_part, simulator::Model) = parameterize(simulator, prior_part)
 
@@ -225,19 +255,27 @@ compose_models(prior_part, simulator::Model) = parameterize(simulator, prior_par
 # 2. Causal `intervene` transformation (Pearl's `do`-operator)
 
 """
-    intervene(m::Model; kwargs...) -> Model
-    intervene(mc::ModelClosure; kwargs...) -> ModelClosure
+    intervene(m; site = value, ...)
 
-Apply a causal `do`-intervention to `m` (or `mc`), replacing the generating
-mechanism of each specified site `s`:
-- `intervene(m; x = 2.0)` replaces `x ~ ...` with deterministic assignment `x = 2.0`
-  (severing incoming arrows into `x` while leaving upstream latents unconditioned
-  and propagating `x = 2.0` to all downstream children);
-- `intervene(m; x = dist)` (where `dist isa AbstractMeasure`) replaces `x ~ ...`
-  with `x ~ dist`;
-- `intervene(m; x = policy_model)` (where `policy_model isa Model`) wires
-  `policy_model`'s named arguments strictly from variables defined **upstream** of `x`
-  and replaces `x ~ ...` with `x ~ policy_model(...)`.
+Replace the way that `m` produces a variable, and keep the rest of the model. The new value can be a
+constant, a distribution, or a `Model` whose arguments are variables that come earlier in `m`.
+
+This is different from conditioning. `m | (x = 2.0,)` says that you saw `x = 2.0`, which tells you
+about the things that affect `x`. `intervene(m; x = 2.0)` says that you set `x` yourself, which
+doesn't.
+
+```jldoctest
+julia> coin = @model n begin
+           p ~ Beta(2, 2)
+           heads ~ Binomial(n, p)
+       end;
+
+julia> intervene(coin; p = 0.5)
+@model n begin
+    p = 0.5
+    heads ~ Binomial(n, p)
+end
+```
 """
 function intervene(m::Model; kwargs...)
     isempty(kwargs) && return m
@@ -401,7 +439,7 @@ function _sym_likelihood_kernel(likelihood, x_var::MTS.Variable)
     if res isa ModelClosure
         return _collapse_multi_stage_return(return_measure_sym(res))
     elseif res isa AbstractMeasure || res isa MTS.SymTerm
-        return MTS.tosym(res)
+        return _traced_measure(res)
     end
     return nothing
 end
@@ -576,18 +614,21 @@ end
     _bayesian_update_val(prior_m, u.likelihood, obs, Val(Norm), u.theories)
 
 """
-    bayesian_update(prior::AbstractMeasure, likelihood, observation; normalize::Bool = true)
-    bayesian_update(likelihood; normalize::Bool = true)
+    bayesian_update(prior, likelihood, observation; normalize = true)
+    bayesian_update(likelihood; normalize = true)
 
-Perform a single Bayesian conditioning update of measure `prior` with `observation`
-under kernel `likelihood(θ) -> measure`:
-- When `normalize = true` (default), returns the concrete normalized posterior measure
-  (`Beta`, `Normal`, or `Dirichlet` with concrete type stability across `foldl` and `accumulate`!).
-- When `normalize = false`, preserves the exact unnormalized `WeightedMeasure`
-  carrying accumulated marginal log-evidence (extractable via [`normalize_and_mass`](@ref)).
+Update `prior` with one observation, where `likelihood(θ)` is the distribution of an observation given
+`θ`. The second form returns a function that you can pass to `foldl` or `accumulate`.
 
-The curried form `bayesian_update(likelihood; normalize)` returns a type-stable
-two-argument reducer ready for `Base.foldl` and `Base.accumulate`.
+With `normalize = false`, the result also keeps track of how probable the data was. Use
+[`normalize_and_mass`](@ref) to separate the two.
+
+```jldoctest
+julia> flips = [true, true, false];
+
+julia> foldl(bayesian_update(p -> Bernoulli(p)), flips; init = Beta(1, 1))
+Beta(α = 3.0, β = 2.0)
+```
 """
 function bayesian_update(
     prior_m::AbstractMeasure,
@@ -620,10 +661,14 @@ end
 """
     push_kernel(source, channel)
 
-Push prior measure `source` forward through stochastic kernel `channel` (`x ~ source;
-y ~ channel(x); return y`), returning the marginal output law `μ K` (collapsed
-analytically when `MeasureTheory.Symbolic` discovers a closed form, and returning
-a symbolic `SymTerm` when `source` contains free symbolic variables).
+The distribution of `y`, where `x ~ source` and then `y ~ channel(x)`.
+
+```jldoctest
+julia> push_kernel(Beta(2, 2), p -> Binomial(5, p))
+BetaBinomial(n = 5, α = 2, β = 2)
+```
+
+See also [`chain_kernels`](@ref) and [`invert`](@ref).
 """
 function push_kernel(source, channel)
     MTS.is_tracing() && return MTS.untraced(() -> push_kernel(source, channel))
@@ -640,7 +685,8 @@ function push_kernel(source, channel)
     catch # a channel that can't be traced, such as one that branches on `x`, stays opaque
         MTS.SymCall(channel, Any[xv])
     end
-    ky_sym = ky_raw isa ModelClosure ? _collapse_multi_stage_return(return_measure_sym(ky_raw)) : MTS.tosym(ky_raw)
+    ky_sym = ky_raw isa ModelClosure ? _collapse_multi_stage_return(return_measure_sym(ky_raw)) : _traced_measure(ky_raw)
+    ky_sym === nothing && (ky_sym = MTS.SymCall(channel, Any[xv]))
     tr_v = MTS.variable(:tr)
     j_sym = MTS.Joint(
         MTS.NamedProduct((:x,), Any[src_sym]),
@@ -655,9 +701,15 @@ end
 """
     chain_kernels(k1, k2)
 
-Chain two stochastic kernels `X -> Y` (`k1`) and `Y -> Z` (`k2`) in left-to-right
-Kleisli order (`x -> push_kernel(k1(x), k2)`), collapsing intermediate state `Y`
-symbolically when possible.
+Join two steps into one. If `k1(x)` is a distribution for `y`, and `k2(y)` is a distribution for `z`,
+then `chain_kernels(k1, k2)(x)` is a distribution for `z`.
+
+```jldoctest
+julia> two_steps = chain_kernels(x -> Normal(x, 3), y -> Normal(y, 4));
+
+julia> two_steps(0)
+Normal(μ = 0.0, σ = 5.0)
+```
 """
 function chain_kernels(k1, k2)
     return x -> push_kernel(_eval_kernel(k1, x), k2)
@@ -668,10 +720,15 @@ const compose_kernels = chain_kernels
 """
     invert(channel, source)
 
-Compute the Bayesian inverse kernel `channel†_source : y -> P(X | Y = y)` of
-stochastic `channel` (`Model` or callable `x -> measure`) relative to prior
-measure `source`. Satisfies the reverse chaining identity
-`invert(chain_kernels(K, L), μ)(z) == chain_kernels(invert(L, push_kernel(μ, K)), invert(K, μ))(z)`.
+Turn a step around. If `x ~ source` and `y ~ channel(x)`, then `invert(channel, source)(y)` is the
+distribution of `x` given `y`. This is Bayes' rule.
+
+```jldoctest
+julia> bias_given_heads = invert(p -> Binomial(5, p), Beta(2, 2));
+
+julia> bias_given_heads(4)
+Beta(α = 6, β = 3)
+```
 """
 function invert(channel, source)
     src_m = source isa ModelClosure ? return_measure(source) : _coerce_measure(source)
@@ -763,14 +820,28 @@ function _eval_sym_or_mat(ex, env::Dict{MTS.Variable,Any})
 end
 
 """
-    collapse(m::Model, site::Symbol) -> (collapsed_model, reconstruct)
+    collapse(m::Model, site::Symbol) -> (collapsed, recover)
 
-Analytically marginalize private latent `site` out of submodel `m`, returning:
-1. `collapsed_model`: a callable drop-in replacement (`<: Function`) for `m`
-   (returning low-rank [`CompoundNormal`](@ref) for Normal random effects,
-   `BetaBinomial` for Beta–Binomial, and collapsed `Normal` for Gaussian hierarchies);
-2. `reconstruct(args_nt, y_obs)`: the exact Rao–Blackwellized conditional
-   reconstruction kernel `P(site | args, y = y_obs)` as a normalized measure.
+Average over the variable `site` ahead of time, so that a sampler doesn't have to deal with it.
+
+- `collapsed` takes the same arguments as `m`, and gives the same distribution for the return value.
+- `recover(args, y)` is the distribution of `site`, given a `NamedTuple` of arguments and the
+  observed return value.
+
+This works when there's a formula for the average, as with Normal group means or Beta–Binomial counts.
+
+```jldoctest
+julia> school = @model (μ, τ, σ, n) begin
+           θ ~ Normal(μ, τ)
+           y ~ Normal(θ, σ)^n
+           return y
+       end;
+
+julia> collapsed, recover = collapse(school, :θ);
+
+julia> recover((μ = 0.0, τ = 1.0, σ = 1.0, n = 3), [1.0, 2.0, 3.0])
+Normal(μ = 1.5, σ = 0.5)
+```
 """
 function collapse(m::Model, site::Symbol)
     rep = _match_replicated_normal_group(m, site)
@@ -829,7 +900,14 @@ Base.rand(rng::Random.AbstractRNG, ::Type, e::EmpiricalDrawsMeasure) =
     e.draws[rand(rng, 1:length(e.draws))]
 Base.rand(rng::Random.AbstractRNG, e::EmpiricalDrawsMeasure) =
     e.draws[rand(rng, 1:length(e.draws))]
+Base.rand(rng::Random.AbstractRNG, e::EmpiricalDrawsMeasure, n::Integer) = rand(rng, e.draws, n)
 Base.rand(e::EmpiricalDrawsMeasure) = rand(Random.default_rng(), e)
+Base.show(io::IO, e::EmpiricalDrawsMeasure) =
+    print(io, "EmpiricalDrawsMeasure(", length(e.draws), " draws)")
+
+# Applying a function to a set of draws gives another set of draws
+_map_draws(f, μ) = MappedMeasure(f, μ)
+_map_draws(f, e::EmpiricalDrawsMeasure) = EmpiricalDrawsMeasure(map(f, e.draws))
 
 struct PredictiveMeasure{Joint,P<:AbstractMeasure,S<:Model,A<:NamedTuple,OK} <: AbstractMeasure
     param_measure::P
@@ -847,10 +925,13 @@ function _draw_predictive(
 ) where {Joint}
     θ_nt = rand(rng, pp.param_measure)
     sim_mc = pp.simulator(merge(pp.pred_args, θ_nt))
+    # Draws for part of a submodel, like `(part = (α = 1.2,),)`. The rest of it is simulated.
+    given = NamedTuple{filter(in(pp.obs_keys), keys(θ_nt))}(θ_nt)
     y_rep = if pp.has_return
-        predict(rng, sim_mc)
+        isempty(given) ? predict(rng, sim_mc) : predict(rng, sim_mc, given)
     else
-        tr = rand(rng, sim_mc)
+        tr = isempty(given) ? rand(rng, sim_mc) :
+             _draw_latents(MeasureBase.GenContext{Float64}(rng), sim_mc | given)
         length(pp.obs_keys) == 1 ? getproperty(tr, pp.obs_keys[1]) :
         NamedTuple{pp.obs_keys}(Tuple(getproperty(tr, k) for k in pp.obs_keys))
     end
@@ -1238,24 +1319,29 @@ function _sample_mixed_or_discrete(
 end
 
 """
-    sample([rng::AbstractRNG], post::ModelPosterior, nsamples::Integer = 1_000;
-           burnin::Integer = max(400, div(nsamples, 2)), thin::Integer = 1) -> Vector{<:NamedTuple}
-    sample([rng::AbstractRNG], mc::ModelClosure, nsamples::Integer = 1_000) -> Vector{<:NamedTuple}
+    sample([rng], post, n = 1_000; burnin = max(400, n ÷ 2), thin = 1)
+    sample([rng], m, n = 1_000)
 
-Draw `nsamples` typed posterior `NamedTuple` samples from `post` (or prior trace
-draws from `mc`) without boilerplate:
-- **Exact analytical sampling**: when `normalize(post)` admits a closed-form
-  representation (conjugate Beta–Binomial, Dirichlet–Categorical, Normal–Normal, or
-  multivariate affine-Gaussian DAG), draws `nsamples` exact i.i.d. samples.
-- **Continuous posteriors**: transforms constrained parameters automatically via
-  `MeasureTheory.as`, compiles the target density with [`compile_logdensity`](@ref),
-  and runs covariance-preconditioned hit-and-run + coordinate shrinkage slice sampling.
-- **Mixed discrete + continuous posteriors**: automatically alternates exact
-  full-conditional Categorical Gibbs updates on finite-support discrete sites
-  (e.g. switchpoints `τ ~ Categorical(...)`) with continuous slice updates.
+Draw `n` samples from a posterior, or from a model that isn't conditioned on anything. Each one is a
+`NamedTuple`.
 
-Extension backends (such as `SampleChainsDynamicHMC` via `sample(post, DynamicHMCConfig())`)
-extend `Tilde.sample` with backend-specific configurations.
+If the posterior has a formula, the samples are exact and independent. Otherwise Tilde uses slice
+sampling, and alternates it with updates of the discrete variables if there are any. `burnin` and
+`thin` only matter in that case.
+
+For a large or difficult posterior, give [`compile_logdensity`](@ref) to a sampler of your choice.
+
+```jldoctest
+julia> coin = @model n begin
+           p ~ Beta(2, 2)
+           heads ~ Binomial(n, p)
+       end;
+
+julia> draws = sample(coin(10) | (heads = 7,), 500);
+
+julia> length(draws), keys(first(draws))
+(500, (:p,))
+```
 """
 function sample(
     rng::Random.AbstractRNG,
@@ -1270,13 +1356,7 @@ function sample(
     th = max(1, Int(thin))
 
     # 1. Exact analytical posterior fast path
-    exact_np = try
-        np = LinearAlgebra.normalize(post)
-        rand(FixedRNG(), np)
-        np
-    catch
-        nothing
-    end
+    exact_np = _try_exact_posterior(() -> LinearAlgebra.normalize(post))
     if exact_np !== nothing
         d1 = rand(rng, exact_np)
         out = Vector{typeof(d1)}(undef, n)
@@ -1291,11 +1371,15 @@ function sample(
     ir = model_ir(m)::L1Model
     obs_keys = keys(observations(post))
     latent_sites = Symbol[s for s in ir.sites if !(s in obs_keys)]
-    isempty(latent_sites) && return fill(NamedTuple(), n)
+    partial_sites = _partly_observed(post)
+    isempty(latent_sites) && isempty(partial_sites) && return fill(NamedTuple(), n)
 
-    prior_mc = prior(m, latent_sites...)(argvals(post))
     t_all = try
-        MeasureTheory.as(prior_mc)
+        if isempty(partial_sites)
+            MeasureTheory.as(prior(m, latent_sites...)(argvals(post)))
+        else
+            _as_nested(_unobserved_measures(post))
+        end
     catch
         nothing
     end
@@ -1303,6 +1387,10 @@ function sample(
     if t_all !== nothing
         return _sample_continuous_slice(rng, post, t_all, n, b_in, th)
     end
+    isempty(partial_sites) || throw(ArgumentError(
+        "`sample` can't yet draw discrete variables when a submodel is only partly observed, " *
+        "as `$(join(partial_sites, "`, `"))` is here",
+    ))
     return _sample_mixed_or_discrete(rng, post, latent_sites, n, b_in, th)
 end
 
@@ -1320,6 +1408,16 @@ sample(rng::Random.AbstractRNG, μ::AbstractMeasure, nsamples::Integer = 1_000) 
 
 sample(μ::AbstractMeasure, nsamples::Integer = 1_000) =
     sample(Random.default_rng(), μ, nsamples)
+
+# The measures of everything `post` doesn't observe. A partly observed submodel gives a nested
+# `NamedTuple` with the rest of its variables.
+_unobserved_measures(post::ModelPosterior) = _drop_observed(measures(post), observations(post))
+
+function _partly_observed(post::ModelPosterior)
+    obs = observations(post)
+    any(o -> o isa NamedTuple, values(obs)) || return Symbol[]
+    return Symbol[k for k in keys(_unobserved_measures(post)) if haskey(obs, k)]
+end
 
 function _sample_posterior_draws_fallback(
     post::ModelPosterior,
@@ -1378,7 +1476,7 @@ function predictive(
     sim = isempty(latent_sites) ? m : predictive(m, latent_sites...)
     pred_args = isempty(new_args) ? argvals(post) : merge(argvals(post), values(new_args))
 
-    if isempty(latent_sites)
+    if isempty(latent_sites) && isempty(_partly_observed(post))
         rm = return_measure(sim(pred_args); collapse = true)
         return joint ? MappedMeasure(y -> (; θ = NamedTuple(), y_rep = y), rm) : rm
     end
@@ -1394,17 +1492,9 @@ function predictive(
     end
 
     # When `joint == false`, check if composing `exact_param_post` with `sim` collapses analytically!
-    if !joint && exact_param_post !== nothing && (ir.has_return || length(obs_keys) == 1)
-        sim_ret = if ir.has_return
-            sim
-        else
-            y_k = obs_keys[1]
-            Model(
-                getmodule(sim),
-                arguments(sim),
-                Expr(:block, body(sim).args..., Expr(:return, y_k)),
-            )
-        end
+    # That would draw a partly observed submodel from scratch, so leave those to simulation.
+    if !joint && isempty(_partly_observed(post)) && exact_param_post !== nothing && (ir.has_return || length(obs_keys) == 1)
+        sim_ret = ir.has_return ? sim : _returning(sim, obs_keys[1])
         composed_mc = parameterize(sim_ret, exact_param_post)(pred_args)
         collapsed = try
             return_measure(composed_mc; collapse = true)
@@ -1433,16 +1523,11 @@ end
 # 7. Compilation & sufficient-statistic plan introspection (`explain_logdensity`)
 
 """
-    explain_logdensity(cm::AbstractConditionalModel; kwargs...)
+    explain_logdensity(cm; kwargs...)
 
-Compile `cm` with [`compile_logdensity`](@ref) and return a structured diagnostic
-summary `(; is_staged, fallback_reason, inlined_sites, observed_sites, latent_sites,
-trace_measure, stage1_summaries, eval_guards, eval_expr, eval_complexity)` showing how Tilde
-and `MeasureTheory.Symbolic` inline nested submodels, separate data from parameters,
-discover sufficient-statistic monoid reductions, and emit the `STAGE_EVAL` plan.
-
-`stage1_summaries` are the values computed from the model's arguments and the data before
-the parameters are known, and `eval_guards` the checks on them. If the model isn't staged,
+Compile `cm` with [`compile_logdensity`](@ref) and return a `NamedTuple` that says what the compiler
+did: which submodels it inlined, what it computes from the data ahead of time (`stage1_summaries`),
+and what's left to do for each new set of parameters (`eval_expr`). When the model isn't staged,
 `fallback_reason` says why.
 """
 function explain_logdensity(cm::AbstractConditionalModel; kwargs...)

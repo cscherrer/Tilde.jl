@@ -223,6 +223,18 @@ end
         @test before[3] === after[3]
     end
 
+    @testset "a body can hold an array" begin
+        m = @model begin
+            v ~ Normal()^2
+            y ~ Normal(v[1] + v[2], 1.0)
+        end
+        # Used to throw "hash collision", because the body didn't equal its own copy
+        fixed = intervene(m; v = [1.0, 2.0])
+        @test fixed === intervene(m; v = [1.0, 2.0])
+        @test fixed !== intervene(m; v = [1.0, 3.0])
+        @test logdensityof(fixed(), (; y = 0.5)) ≈ logdensityof(Normal(3.0, 1.0), 0.5)
+    end
+
     @testset "a hash collision is an error" begin
         ex = :(begin
             z ~ Normal()

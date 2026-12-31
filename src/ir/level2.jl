@@ -107,6 +107,10 @@ struct L2Model
     site_paths::Vector{SitePath}
     path_sources::Dict{SitePath,SiteSource}
     bindings::Dict{BindingId,BindingMeta}
+    # Submodels with an observation, which may cover only some of their variables
+    observed_submodels::Set{SitePath}
+    # The ones with other values among the parameters. The two have to be merged.
+    split_paths::Set{SitePath}
     # Arrays that are the data themselves (see `_find_data_targets`)
     data_targets::Dict{BindingId,SitePath}
     body::L2Region
@@ -133,6 +137,16 @@ function _has_nested_path(@nospecialize(NT), path::SitePath)::Bool
         end
     end
     return true
+end
+
+# Is the value at `path` a `NamedTuple`, as it is for a submodel?
+function _has_nested_namedtuple(@nospecialize(NT), path::SitePath)::Bool
+    _has_nested_path(NT, path) || return false
+    cur = NT
+    for seg in path.segments
+        cur = fieldtype(cur, seg)
+    end
+    return cur <: NamedTuple
 end
 
 function _known_non_submodel_measure(ex::L1Expr)::Bool
@@ -384,6 +398,8 @@ function lower_to_l2(
         end
         path_sources[p] = src
     end
+    observed_submodels = Set{SitePath}(p for p in site_paths if _has_nested_namedtuple(obsT, p))
+    split_paths = Set{SitePath}(p for p in observed_submodels if _has_nested_namedtuple(parsT, p))
 
     arg_sources = Dict{BindingId,SiteSource}()
     for aid in ir.args
@@ -630,6 +646,8 @@ function lower_to_l2(
         site_paths,
         path_sources,
         copy(ir.bindings),
+        observed_submodels,
+        split_paths,
         data_targets,
         body_l2,
         ir.has_return,
