@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Zero-Cost CAS Abstractions · Tilde.jl</title><meta name="title" content="Zero-Cost CAS Abstractions · Tilde.jl"/><meta property="og:title" content="Zero-Cost CAS Abstractions · Tilde.jl"/><meta property="twitter:title" content="Zero-Cost CAS Abstractions · Tilde.jl"/><meta name="description" content="Documentation for Tilde.jl."/><meta property="og:description" content="Documentation for Tilde.jl."/><meta property="twitter:description" content="Documentation for Tilde.jl."/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script><script src="../../assets/mermaid.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Tilde.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><a class="tocitem" href="../../getting-started/">Getting Started</a></li><li><span class="tocitem">Standard Walkthroughs</span><ul><li><a class="tocitem" href="../walkthrough-01-linear-and-robust-regression/">Linear &amp; Robust Regression</a></li><li><a class="tocitem" href="../walkthrough-02-logistic-regression/">Bayesian Logistic Regression</a></li><li><a class="tocitem" href="../walkthrough-03-eight-schools/">Eight Schools Partial Pooling</a></li><li><a class="tocitem" href="../walkthrough-04-changepoint-detection/">Discrete Change-Point Detection</a></li></ul></li><li><span class="tocitem">Closure Under Composition</span><ul><li><a class="tocitem" href="../../composability/">Conceptual Overview</a></li><li><a class="tocitem" href="../06-models-as-building-blocks/">Models as Building Blocks</a></li><li><a class="tocitem" href="../07-random-functions-and-measures/">Models Returning Functions &amp; Measures</a></li><li><a class="tocitem" href="../08-model-transformations/">Model Transformations as Functions</a></li><li class="is-active"><a class="tocitem" href>Zero-Cost CAS Abstractions</a><ul class="internal"><li><a class="tocitem" href="#1.-Five-Layers-of-Statistical-Abstraction-O(1)-Sufficient-Statistics"><span>1. Five Layers of Statistical Abstraction → <span>$O(1)$</span> Sufficient Statistics</span></a></li><li><a class="tocitem" href="#2.-Plug-and-Play-Inference-on-One-Generic-statespace-Model"><span>2. Plug-and-Play Inference on One Generic <code>statespace</code> Model</span></a></li><li><a class="tocitem" href="#3.-Replacing-a-Submodel-with-Its-Analytical-Marginal-(collapse)"><span>3. Replacing a Submodel with Its Analytical Marginal (<code>collapse</code>)</span></a></li><li><a class="tocitem" href="#4.-Probabilistic-Circuits-Built-Only-from-Higher-Order-Functions"><span>4. Probabilistic Circuits Built Only from Higher-Order Functions</span></a></li><li><a class="tocitem" href="#5.-Prequential-MDL-Language-Models-and-Infinite-Stochastic-Objects"><span>5. Prequential MDL Language Models &amp; Infinite Stochastic Objects</span></a></li></ul></li></ul></li><li><span class="tocitem">Showcase Tutorials</span><ul><li><a class="tocitem" href="../01-programs-as-measures/">Programs as Measure Algebra</a></li><li><a class="tocitem" href="../02-exact-conditioning-and-collapse/">Exact Conditioning &amp; Collapse</a></li><li><a class="tocitem" href="../03-importance-sampling-logd/">Importance Sampling via Radon–Nikodym</a></li><li><a class="tocitem" href="../04-sticky-and-sparse-pdmp/">Sticky &amp; Sparse Graphical PDMPs</a></li><li><a class="tocitem" href="../05-zero-overhead-julia/">Plain Julia Without Compromise</a></li></ul></li><li><a class="tocitem" href="../../compiler-ir/">Compiler &amp; Measure IR</a></li><li><a class="tocitem" href="../../api/">API Reference</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Closure Under Composition</a></li><li class="is-active"><a href>Zero-Cost CAS Abstractions</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Zero-Cost CAS Abstractions</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl/blob/main/docs/literate/09-zero-cost-cas-composability.jl" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Zero-Cost-Statistical-Abstractions-with-the-MeasureTheory-CAS"><a class="docs-heading-anchor" href="#Zero-Cost-Statistical-Abstractions-with-the-MeasureTheory-CAS">Zero-Cost Statistical Abstractions with the MeasureTheory CAS</a><a id="Zero-Cost-Statistical-Abstractions-with-the-MeasureTheory-CAS-1"></a><a class="docs-heading-anchor-permalink" href="#Zero-Cost-Statistical-Abstractions-with-the-MeasureTheory-CAS" title="Permalink"></a></h1><p>In general-purpose compilers, we expect to write modular, human-readable software
+without paying an abstraction tax at runtime. This tutorial demonstrates how
+Tilde and <code>MeasureTheory.Symbolic</code> collapse deeply composed probabilistic programs
+across abstraction boundaries into specialized, zero-allocation inference plans.</p><pre><code class="language-julia hljs">using Tilde
+using Tilde: Categorical
+using Random: Xoshiro
+</code></pre><h2 id="1.-Five-Layers-of-Statistical-Abstraction-O(1)-Sufficient-Statistics"><a class="docs-heading-anchor" href="#1.-Five-Layers-of-Statistical-Abstraction-O(1)-Sufficient-Statistics">1. Five Layers of Statistical Abstraction → <span>$O(1)$</span> Sufficient Statistics</a><a id="1.-Five-Layers-of-Statistical-Abstraction-O(1)-Sufficient-Statistics-1"></a><a class="docs-heading-anchor-permalink" href="#1.-Five-Layers-of-Statistical-Abstraction-O(1)-Sufficient-Statistics" title="Permalink"></a></h2><p>Write univariate linear regression in five separate higher-order building blocks
+(<code>noise</code>, <code>measurement</code>, <code>line</code>, <code>observations_m</code>, and <code>regression</code>):</p><pre><code class="language-julia hljs">noise = @model (μ, σ) begin
+    y ~ Normal(μ, σ)
+    return y
+end;
+
+measurement = @model (sensor, value) begin
+    y ~ sensor(value)
+    return y
+end;
+
+line = @model begin
+    α ~ Normal(0.0, 1.0)
+    β ~ Normal(0.0, 1.0)
+    return x -&gt; α + β * x
+end;
+
+observations_m = @model (f, sensor, x) begin
+    y ~ For(x) do xi
+        measurement(sensor = sensor, value = f(xi))
+    end
+    return y
+end;
+
+regression = @model (functions, x) begin
+    f ~ functions
+    σ ~ Exponential(1.0)
+    sensor = μ -&gt; noise(; μ, σ)
+    y ~ observations_m(; f, sensor, x)
+    return y
+end;</code></pre><p>Conditioning on <span>$N = 10{,}000$</span> observations, <a href="../../api/#Tilde.explain_logdensity-Tuple{Tilde.AbstractConditionalModel}"><code>explain_logdensity</code></a> and
+<a href="../../api/#Tilde.compile_logdensity-Tuple{Tilde.AbstractConditionalModel}"><code>compile_logdensity</code></a> inline every submodel, eliminate closures, fuse
+data reductions into centered <code>WelfordCovMonoid</code> sufficient statistics, and
+emit a <strong><code>0</code>-byte, <span>$O(1)$</span> parameter evaluator</strong> matching a monolithic <code>@model</code>:</p><pre><code class="language-julia hljs">n_obs = 10_000
+xs = collect(range(-2.0, 2.0; length = n_obs))
+ys = 0.75 .+ 1.4 .* xs .+ 0.35 .* randn(Xoshiro(42), n_obs)
+
+post_composed = regression(functions = line(), x = xs) | (y = ys,)
+plan_info = explain_logdensity(post_composed)
+
+monolithic = @model x begin
+    α ~ Normal(0.0, 1.0)
+    β ~ Normal(0.0, 1.0)
+    σ ~ Exponential(1.0)
+    y ~ For(x) do xi
+        Normal(α + β * xi, σ)
+    end
+    return y
+end;
+
+cld_composed = compile_logdensity(post_composed)
+cld_mono     = compile_logdensity(monolithic(xs) | (y = ys,));
+
+p_comp = (f = (α = 0.75, β = 1.4), σ = 0.35)
+p_mono = (α = 0.75, β = 1.4, σ = 0.35)
+
+(
+    eval_complexity = plan_info.eval_complexity,
+    composed_alloc_bytes = _alloc_bytes(cld_composed, p_comp),
+    composed_ns = min_ns(cld_composed, p_comp),
+    monolithic_ns = min_ns(cld_mono, p_mono),
+    handwritten_On_loop_ns = min_ns(p -&gt; handwritten_loop_logd(xs, ys, p.α, p.β, p.σ), p_mono),
+)</code></pre><pre><code class="nohighlight hljs">(eval_complexity = :constant_time_O1, composed_alloc_bytes = 0, composed_ns = 29, monolithic_ns = 29, handwritten_On_loop_ns = 9287)</code></pre><blockquote><p><em>You can structure your statistical software for readability and reuse,
+without committing yourself to executing it in that structure.</em></p></blockquote><p><img src="../09-zero-cost-cas-composability-9.svg" alt/></p><h2 id="2.-Plug-and-Play-Inference-on-One-Generic-statespace-Model"><a class="docs-heading-anchor" href="#2.-Plug-and-Play-Inference-on-One-Generic-statespace-Model">2. Plug-and-Play Inference on One Generic <code>statespace</code> Model</a><a id="2.-Plug-and-Play-Inference-on-One-Generic-statespace-Model-1"></a><a class="docs-heading-anchor-permalink" href="#2.-Plug-and-Play-Inference-on-One-Generic-statespace-Model" title="Permalink"></a></h2><p>One generic <code>statespace</code> <code>@model</code> using <a href="../../api/#MeasureTheory.markov_chain"><code>markov_chain</code></a> (<code>MeasureTheory.Symbolic.Scan</code>)
+automatically admits exact sum-product forward filtering for finite states,
+exact Kalman innovation elimination for linear-Gaussian kernels, and differentiable
+joint log-densities for nonlinear Poisson processes:</p><pre><code class="language-julia hljs">statespace = @model (initial, transition, observation, n) begin
+    x ~ markov_chain(initial, transition, n)
+    y ~ For(1:n) do t
+        observation(x[t])
+    end
+    return (; x, y)
+end;
+
+P_mat = [0.88 0.12; 0.18 0.82]
+μ_hmm = [-1.5, 1.5]
+hmm_inst = statespace(Categorical([0.6, 0.4]), i -&gt; Categorical(vec(P_mat[i, :])), i -&gt; Normal(μ_hmm[i], 0.4), 24)
+lg_inst  = statespace(Normal(0.0, 1.0), x -&gt; Normal(0.9 * x, 0.35), x -&gt; Normal(1.1 * x, 0.5), 24)
+nl_inst  = statespace(Normal(0.0, 0.6), x -&gt; Normal(0.8 * sin(x), 0.35), x -&gt; Poisson(exp(0.7 + x)), 24)
+
+hmm_draw = predict(Xoshiro(15), hmm_inst)
+lg_draw  = predict(Xoshiro(16), lg_inst)
+nl_draw  = predict(Xoshiro(17), nl_inst);
+
+(
+    hmm_exact_log_evidence    = round(log_evidence(hmm_inst | (y = hmm_draw.y,)); digits = 3),
+    kalman_exact_log_evidence = round(log_evidence(lg_inst  | (y = lg_draw.y,));  digits = 3),
+    nonlinear_joint_logd      = round(logdensityof(nl_inst  | (y = nl_draw.y,), (x = nl_draw.x,)); digits = 3),
+)</code></pre><pre><code class="nohighlight hljs">(hmm_exact_log_evidence = -21.219, kalman_exact_log_evidence = -34.707, nonlinear_joint_logd = -56.814)</code></pre><p>Visualizing all three state-space regimes generated from the single <code>statespace</code> <code>@model</code>:</p><p><img src="../09-zero-cost-cas-composability-13.svg" alt/></p><h2 id="3.-Replacing-a-Submodel-with-Its-Analytical-Marginal-(collapse)"><a class="docs-heading-anchor" href="#3.-Replacing-a-Submodel-with-Its-Analytical-Marginal-(collapse)">3. Replacing a Submodel with Its Analytical Marginal (<code>collapse</code>)</a><a id="3.-Replacing-a-Submodel-with-Its-Analytical-Marginal-(collapse)-1"></a><a class="docs-heading-anchor-permalink" href="#3.-Replacing-a-Submodel-with-Its-Analytical-Marginal-(collapse)" title="Permalink"></a></h2><p>Calling <a href="../../api/#Tilde.collapse-Tuple{Model, Symbol}"><code>collapse</code></a><code>(group, :θ)</code> eliminates each group&#39;s private latent
+effect analytically into an <span>$O(n)$</span> low-rank <a href="../../api/#MeasureTheory.CompoundNormal"><code>CompoundNormal</code></a> marginal
+while preserving an exact Rao–Blackwellized <code>reconstruct</code> kernel:</p><pre><code class="language-julia hljs">group = @model (μ, τ, σ, n) begin
+    θ ~ Normal(μ, τ)
+    y ~ Normal(θ, σ)^n
+    return y
+end;
+
+population = @model (groupmodel, sizes) begin
+    μ ~ Normal(0.0, 2.0)
+    τ ~ Exponential(1.0)
+    σ ~ Exponential(1.0)
+    groups ~ For(sizes) do n
+        groupmodel(; μ, τ, σ, n)
+    end
+    return groups
+end;
+
+collapsed_group, reconstruct = collapse(group, :θ)
+group_sizes = [4, 12, 32]
+true_θs = [-0.4, 0.7, 1.8]
+observed_groups = [true_θs[g] .+ 0.6 .* randn(Xoshiro(10 + g), s) for (g, s) in enumerate(group_sizes)]
+
+hyper_draw = (μ = 0.75, τ = 0.8, σ = 0.6)
+reconstructed_posteriors = [
+    reconstruct((; hyper_draw..., n = group_sizes[g]), observed_groups[g])
+    for g in 1:3
+]</code></pre><pre><code class="nohighlight hljs">3-element Vector{Normal{(:μ, :σ), Tuple{Float64, Float64}}}:
+ Normal(μ = -0.28336, σ = 0.280899)
+ Normal(μ = 0.958716, σ = 0.169283)
+ Normal(μ = 1.93798, σ = 0.105146)</code></pre><p>Larger sample sizes <span>$n_g$</span> sharpen the Rao–Blackwellized group posteriors while
+smaller groups shrink more strongly toward the hyperparameter mean <span>$\mu = 0.75$</span>:</p><p><img src="../09-zero-cost-cas-composability-17.svg" alt/></p><h2 id="4.-Probabilistic-Circuits-Built-Only-from-Higher-Order-Functions"><a class="docs-heading-anchor" href="#4.-Probabilistic-Circuits-Built-Only-from-Higher-Order-Functions">4. Probabilistic Circuits Built Only from Higher-Order Functions</a><a id="4.-Probabilistic-Circuits-Built-Only-from-Higher-Order-Functions-1"></a><a class="docs-heading-anchor-permalink" href="#4.-Probabilistic-Circuits-Built-Only-from-Higher-Order-Functions" title="Permalink"></a></h2><p>Combining <a href="../../api/#MeasureTheory.mixture"><code>mixture</code></a> and <a href="../../api/#Tilde.independent-Tuple{Any, Any}"><code>independent</code></a> builds decomposable
+probabilistic circuits where <a href="../../api/#Tilde.simplify_circuit-Tuple{Tilde.CircuitProduct}"><code>simplify_circuit</code></a> factors shared components
+<span>$w(\mu_1 \otimes \nu) + (1-w)(\mu_2 \otimes \nu) = (w\mu_1 + (1-w)\mu_2) \otimes \nu$</span>
+and <a href="../../api/#Tilde.marginal-Tuple{Tilde.ModelClosure, Any}"><code>marginal</code></a> extracts <span>$O(1)$</span> coordinate marginals:</p><pre><code class="language-julia hljs">circuit = mixture(
+    [0.35, 0.65],
+    [
+        independent(Normal(0.0, 0.9), Exponential(1.0)),
+        independent(Normal(3.8, 0.9), Exponential(1.0)),
+    ],
+)
+
+simplified = simplify_circuit(circuit)
+x_marginal = marginal(simplified, :x)
+</code></pre><p><img src="../09-zero-cost-cas-composability-19.svg" alt/></p><h2 id="5.-Prequential-MDL-Language-Models-and-Infinite-Stochastic-Objects"><a class="docs-heading-anchor" href="#5.-Prequential-MDL-Language-Models-and-Infinite-Stochastic-Objects">5. Prequential MDL Language Models &amp; Infinite Stochastic Objects</a><a id="5.-Prequential-MDL-Language-Models-and-Infinite-Stochastic-Objects-1"></a><a class="docs-heading-anchor-permalink" href="#5.-Prequential-MDL-Language-Models-and-Infinite-Stochastic-Objects" title="Permalink"></a></h2><p>Sequential <code>foldl</code> + <a href="../../api/#Tilde.bayesian_update-Tuple{AbstractMeasure, Any, Any}"><code>bayesian_update</code></a><code>(Categorical; normalize = false)</code>
+accumulates the exact prequential MDL codelength <span>$-\sum_t \log p(x_t \mid x_{&lt;t})$</span>
+matching batch Dirichlet–Multinomial integration identically, while
+<a href="../../api/#MeasureTheory.project_finite"><code>project_finite</code></a> reduces an <span>$\infty$</span>-dimensional <a href="../../api/#MeasureTheory.InfiniteIID"><code>InfiniteIID</code></a><code>(Beta(2, 2))</code>
+environment queried at <code>[1, 37, 1, 1_000_000_000, 37]</code> to its <strong>three</strong> active coins:</p><pre><code class="language-julia hljs">α0 = [1.0, 1.0, 1.0]
+corpus = [1, 2, 2, 3, 1, 2, 1, 1, 2, 3, 2, 1, 2, 2, 1, 2]
+step_losses = Float64[]
+let row_counts = [copy(α0) for _ in 1:3]
+    for t in 1:(length(corpus) - 1)
+        c, nxt = corpus[t], corpus[t + 1]
+        push!(step_losses, -log(row_counts[c][nxt] / sum(row_counts[c])))
+        row_counts[c][nxt] += 1.0
+    end
+end
+prequential_total = sum(step_losses)
+
+sparse_indices = [1, 37, 1, 1_000_000_000, 37]
+observed_flips = [true, false, true, true, false]
+proj = project_finite(InfiniteIID(Beta(2.0, 2.0)), sparse_indices)
+
+slot_posteriors = [
+    normalize_and_mass(
+        foldl(
+            bayesian_update(Bernoulli; normalize = false),
+            Bool[observed_flips[t] for t in eachindex(sparse_indices) if proj.slot_map[t] == slot];
+            init = Beta(2.0, 2.0),
+        ),
+    )[1]
+    for slot in eachindex(proj.distinct_indices)
+]
+
+(prequential_codelength_nats = round(prequential_total; digits = 4), active_coins = proj.distinct_indices, slot_posteriors)</code></pre><pre><code class="nohighlight hljs">(prequential_codelength_nats = 16.5395, active_coins = [1, 37, 1000000000], slot_posteriors = Beta{(:α, :β), Tuple{Float64, Float64}}[Beta(α = 4.0, β = 2.0), Beta(α = 2.0, β = 4.0), Beta(α = 3.0, β = 2.0)])</code></pre><p>Visualizing the step-by-step prequential codelength convergence alongside the
+exact posteriors of the three active coins projected out of the <span>$\infty$</span>-coin environment:</p><p><img src="../09-zero-cost-cas-composability-23.svg" alt/></p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../08-model-transformations/">« Model Transformations as Functions</a><a class="docs-footer-nextpage" href="../01-programs-as-measures/">Programs as Measure Algebra »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Thursday 31 December 2026 02:46">Thursday 31 December 2026</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
