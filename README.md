@@ -4,7 +4,7 @@
 [![Build Status](https://github.com/cscherrer/Tilde.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/cscherrer/Tilde.jl/actions/workflows/CI.yml?query=branch%3Amain)
 [![Coverage](https://codecov.io/gh/cscherrer/Tilde.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/cscherrer/Tilde.jl)
 
-Tilde is a probabilistic programming language in Julia. A Tilde model is a measure, so you can sample it, condition it, take its marginals, or use it inside another model. Tilde finds exact answers where it can, and compiles log densities to fast Julia code.
+Tilde is a probabilistic programming language in Julia. Models are first-class values: you can sample them, condition them, take their marginals, or pass them to other models. Tilde finds exact answers where it can, and compiles log densities with e-graphs, using [Metatheory.jl](https://github.com/JuliaSymbolics/Metatheory.jl).
 
 It builds on [MeasureTheory.jl](https://github.com/JuliaMath/MeasureTheory.jl) and [MeasureBase.jl](https://github.com/JuliaMath/MeasureBase.jl), and is the successor to [Soss.jl](https://github.com/cscherrer/Soss.jl). It is under active development, and the API may change.
 
