@@ -1471,7 +1471,7 @@ function explain_logdensity(cm::AbstractConditionalModel; kwargs...)
     end
 
     plan = staged_plan(cld)::MTS.StagedPlan
-    s1 = MeasureTheory.SymbolicCodegen.prepared_bindings(plan)
+    s1 = MTS.prepared_bindings(plan)
 
     has_loop_in_eval = _expr_has_reduction(plan.eval_expr)
     return (;
