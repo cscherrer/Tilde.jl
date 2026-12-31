@@ -104,7 +104,7 @@ MeasureTheory.as(cld::CompiledLogDensity) = as(cld.cm)
 
 function Base.show(io::IO, cld::CompiledLogDensity)
     plan = cld.workspace.plan
-    precomputed = length(MTCodegen.prepared_bindings(plan))
+    precomputed = length(MTS.prepared_bindings(plan))
     loops = count(s -> s.stage == MTS.STAGE_EVAL, plan.schedules)
     print(io, "CompiledLogDensity(precomputed = ", precomputed, ", loops = ", loops, ")")
 end
@@ -302,12 +302,21 @@ function compile_logdensity(
     lat_vars = Dict{Symbol,MTS.Variable}()
     lat_path_of = Dict{Symbol,SitePath}()
 
+    tv = try
+        MeasureBase.testvalue(cm)
+    catch
+        nothing
+    end
+
     for p in sem.site_order
         st_sym = _stage_sym_of(sem, p)
         st_sym === nothing && return _fallback(cm, "the site `$p` has no symbolic variable")
         push!(stage_syms, st_sym)
         sv_obs = _extract_path_val(obs, p)
         if sv_obs !== nothing
+            if something(sv_obs) isa NamedTuple && tv isa NamedTuple && _extract_path_val(tv, p) !== nothing
+                return _fallback(cm, "the submodel at `$p` wasn't inlined and is only partly observed")
+            end
             ov = MTS.variable(st_sym)
             obs_paths[p] = ov
             obs_stage_vars[st_sym] = ov
