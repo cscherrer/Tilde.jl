@@ -91,6 +91,8 @@ differentiate_functions
 
 ```@docs
 compile_logdensity
+is_staged
+fallback_reason
 recondition
 explain_logdensity
 symbolic_logdensity_rel

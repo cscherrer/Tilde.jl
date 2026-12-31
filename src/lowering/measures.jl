@@ -56,9 +56,15 @@ function _symbolic_model_call_measure(
 end
 
 # What a traced function returned, as a symbolic measure. It's `nothing` if that would hide some of
-# the symbols, and then the call has to stay a call.
+# the symbols (or if MeasureTheory doesn't have a symbolic form for the measure), and then the call
+# has to stay a call.
 function _traced_measure(res)
-    sym = MTS.tosym(res)
+    sym = try
+        MTS.tosym(res)
+    catch e
+        e isa ArgumentError && return nothing
+        rethrow()
+    end
     return _hides_symbols(sym) ? nothing : sym
 end
 
