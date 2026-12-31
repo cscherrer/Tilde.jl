@@ -50,6 +50,7 @@ RuntimeGeneratedFunctions = "0.5.27"
 SampleChainsDynamicHMC = "0.3"
 StableRNGs = "1"
 Static = "1"
+Supposition = "0.3"
 TermInterface = "2"
 Test = "1"
 TransformVariables = "0.8"
@@ -65,8 +66,9 @@ InteractiveUtils = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
 Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 StableRNGs = "860ef19b-820b-49d6-a774-d7a799459cd3"
+Supposition = "5a0628fe-1738-4658-9b6d-0b7605a9755b"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 ZigZagBoomerang = "36347407-b186-4a6a-8c98-4f4567861712"
 
 [targets]
-test = ["Aqua", "Distributions", "Documenter", "ForwardDiff", "InteractiveUtils", "Pkg", "Random", "StableRNGs", "Test", "ZigZagBoomerang"]
+test = ["Aqua", "Distributions", "Documenter", "ForwardDiff", "InteractiveUtils", "Pkg", "Random", "StableRNGs", "Supposition", "Test", "ZigZagBoomerang"]
