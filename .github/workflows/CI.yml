@@ -5,6 +5,9 @@ on:
       - main
     tags: '*'
   pull_request:
+  # Tilde follows the `cas` branch of MeasureTheory, which can change without a push here.
+  schedule:
+    - cron: '17 6 * * *'
 concurrency:
   # Skip intermediate builds: always.
   # Cancel intermediate builds: only if it is a pull request build.
