@@ -2,7 +2,7 @@
 # `MeasureTheory.Symbolic` mathematical maps and point expressions.
 
 const _PURE_FOLDABLE_FNS = Set{Any}([
-    (+), (-), (*), (/), (^),
+    (+), (-), (*), (/), (^), Base.literal_pow,
     exp, log, sqrt, inv, abs, abs2,
     Base.length, Base.size, Base.eachindex, Base.axes, Base.first, Base.last,
     Base.OneTo, Colon(),
@@ -11,6 +11,7 @@ const _PURE_FOLDABLE_FNS = Set{Any}([
 # World-age-safe symbol table for `@generated` staging without `invokelatest`
 const _KNOWN_STAGE_GLOBALS = Dict{Symbol,Any}(
     :+ => (+), :- => (-), :* => (*), :/ => (/), :^ => (^),
+    :literal_pow => Base.literal_pow, :Val => Base.Val,
     :exp => exp, :log => log, :sqrt => sqrt, :inv => inv, :abs => abs, :abs2 => abs2,
     :length => Base.length, :size => Base.size, :eachindex => Base.eachindex,
     :axes => Base.axes, :first => Base.first, :last => Base.last,
@@ -19,6 +20,7 @@ const _KNOWN_STAGE_GLOBALS = Dict{Symbol,Any}(
     :tuple => Core.tuple, :apply_type => Core.apply_type, :NamedTuple => Core.NamedTuple,
     :typeassert => Core.typeassert,
     :zeros => Base.zeros, :ones => Base.ones, :view => Base.view, :sum => Base.sum,
+    :broadcast => Base.broadcast, :broadcasted => Base.Broadcast.broadcasted, :materialize => Base.Broadcast.materialize,
     :dot => MeasureTheory.LinearAlgebra.dot,
     :logistic => MeasureTheory.LogExpFunctions.logistic,
     :log1pexp => MeasureTheory.LogExpFunctions.log1pexp,
@@ -52,6 +54,11 @@ function _canonicalize_index_domain(dom)
         arr = dom.args[1]
         len_ex = _symbolic_array_length(arr)
         return len_ex isa Integer ? (1:len_ex) : MTS.SymCall(Colon(), Any[1, len_ex])
+    elseif dom isa MTS.SymCall && dom.op === Base.axes && length(dom.args) == 2 && dom.args[2] isa Integer
+        d = Int(dom.args[2])
+        arr = dom.args[1]
+        return arr isa AbstractArray ? (1:size(arr, d)) :
+               MTS.SymCall(Colon(), Any[1, MTS.SymCall(Base.size, Any[arr, d])])
     elseif dom isa MTS.SymCall && dom.op === Colon() && length(dom.args) == 2
         a1 = dom.args[1]
         a2 = dom.args[2]
@@ -69,12 +76,31 @@ end
 function _symbolic_array_length(arr)
     if arr isa AbstractArray
         return length(arr)
+    elseif arr isa MTS.Tabulate && !isempty(arr.domains)
+        return MTS.domain_length_expr(arr.domains[1])
     elseif arr isa MTS.SymCall && (arr.op === Base.zeros || arr.op === Base.ones) && !isempty(arr.args)
         # `zeros(n)` or `zeros(Float64, n)`
         if length(arr.args) == 1
             return arr.args[1]
         elseif length(arr.args) == 2 && arr.args[1] isa Type
             return arr.args[2]
+        end
+    elseif arr isa MTS.SymCall && arr.op === (*) && length(arr.args) == 2
+        # Matrix-vector `X * β` has length `size(X, 1)`
+        A = arr.args[1]
+        return A isa AbstractMatrix ? size(A, 1) : MTS.SymCall(Base.size, Any[A, 1])
+    elseif arr isa MTS.SymCall && arr.op === Base.Broadcast.materialize && length(arr.args) == 1
+        return _symbolic_array_length(arr.args[1])
+    elseif arr isa MTS.SymCall && (arr.op === Base.Broadcast.broadcasted || arr.op === Base.broadcast) && length(arr.args) >= 2
+        # Pick the first non-number broadcast argument (preferring matrix*vec, Tabulate, or array)
+        for ba in @view arr.args[2:end]
+            if ba isa AbstractArray || ba isa MTS.Tabulate ||
+               (ba isa MTS.SymCall && (ba.op === (*) || ba.op === Base.Broadcast.broadcasted || ba.op === Base.Broadcast.materialize || ba.op === Base.broadcast))
+                return _symbolic_array_length(ba)
+            end
+        end
+        for ba in @view arr.args[2:end]
+            !(ba isa Number) && return _symbolic_array_length(ba)
         end
     end
     return MTS.SymCall(Base.length, Any[arr])
@@ -110,8 +136,16 @@ function lower_l1_expr(ex::L1Expr, ctx::LoweringContext)
             haskey(_KNOWN_STAGE_GLOBALS, gref.name) && return _KNOWN_STAGE_GLOBALS[gref.name]
             return gref
         end
-        if isdefined(gref.mod, gref.name) && Base.isconst(gref.mod, gref.name)
-            return Base.invokelatest(getglobal, gref.mod, gref.name)
+        if isdefined(gref.mod, gref.name)
+            val = try
+                getfield(gref.mod, gref.name)
+            catch
+                return MTS.variable(gref.name)
+            end
+            if Base.isconst(gref.mod, gref.name) ||
+               val isa AbstractModel || val isa AbstractMeasure || val isa Function || val isa Type
+                return val
+            end
         end
         return MTS.variable(gref.name)
     elseif ex isa L1Tuple
@@ -159,30 +193,59 @@ function lower_l1_expr(ex::L1Expr, ctx::LoweringContext)
 
         fn_val = lower_l1_expr(ex.fn, ctx)
         args_val = Any[lower_l1_expr(a, ctx) for a in ex.args]
-        return _apply_symbolic_call(fn_val, Pair{Symbol,Any}[], args_val)
+        return _apply_symbolic_call(fn_val, Pair{Symbol,Any}[], args_val; in_generated = ctx.in_generated)
     elseif ex isa L1KwCall
         fn_val = lower_l1_expr(ex.fn, ctx)
         kws_val = Pair{Symbol,Any}[k => lower_l1_expr(v, ctx) for (k, v) in ex.kwargs]
         args_val = Any[lower_l1_expr(a, ctx) for a in ex.args]
-        return _apply_symbolic_call(fn_val, kws_val, args_val)
+        return _apply_symbolic_call(fn_val, kws_val, args_val; in_generated = ctx.in_generated)
     end
     error("Unhandled L1Expr $(typeof(ex)) in lower_l1_expr")
 end
 
-function _apply_symbolic_call(fn_val, kws_val::Vector{Pair{Symbol,Any}}, args_val::Vector{Any})
+function _extract_val_param(v)
+    v isa Val && return typeof(v).parameters[1]
+    (v isa DataType && v <: Val && !isempty(v.parameters)) && return v.parameters[1]
+    return nothing
+end
+
+function _apply_symbolic_call(
+    fn_val,
+    kws_val::Vector{Pair{Symbol,Any}},
+    args_val::Vector{Any};
+    in_generated::Bool = false,
+)
+    if fn_val isa Model
+        sm = _symbolic_model_call_measure(fn_val, kws_val, args_val; in_generated)
+        sm !== nothing && return sm
+    end
     if (fn_val isa Type && fn_val <: AbstractMeasure) ||
        fn_val === MeasureBase.Lebesgue || fn_val === MeasureBase.Counting ||
-       fn_val === MeasureBase.Dirac || fn_val === MeasureBase.weightedmeasure
-        return _construct_sym_measure(fn_val, kws_val, args_val)
+       fn_val === MeasureBase.Dirac || fn_val === MeasureBase.weightedmeasure ||
+       fn_val === MeasureBase.superpose
+        return _construct_sym_measure(fn_val, kws_val, args_val; in_generated)
     end
 
     if isempty(kws_val)
-        if fn_val === Base.getindex && length(args_val) >= 2
+        if fn_val === Core.apply_type && !isempty(args_val) && !any(a -> a isa MTS.SymTerm, args_val)
+            return Core.apply_type(args_val...)
+        elseif fn_val isa DataType && fn_val <: Val && isempty(args_val) && !isempty(fn_val.parameters)
+            return fn_val()
+        elseif fn_val === Base.literal_pow && length(args_val) == 3
+            p = _extract_val_param(args_val[3])
+            if p !== nothing
+                return _apply_symbolic_call(args_val[1], Pair{Symbol,Any}[], Any[args_val[2], p]; in_generated)
+            end
+        elseif fn_val === Base.getindex && length(args_val) >= 2
             any(a -> a isa MTS.SymTerm, args_val) &&
                 return MTS.GetIndex(args_val[1], args_val[2:end])
             return getindex(args_val...)
         elseif (fn_val === Base.getproperty || fn_val === Core.getfield) &&
                length(args_val) == 2 && args_val[2] isa Symbol
+            if args_val[1] isa MTS.NamedTupleTerm
+                pos = findfirst(==(args_val[2]), (args_val[1]::MTS.NamedTupleTerm).names)
+                pos !== nothing && return (args_val[1]::MTS.NamedTupleTerm).vals[pos]
+            end
             args_val[1] isa MTS.SymTerm && return MTS.GetField(args_val[1], args_val[2])
             return getproperty(args_val[1], args_val[2])
         elseif fn_val === Base.tuple || fn_val === Core.tuple
@@ -204,6 +267,10 @@ function _apply_symbolic_call(fn_val, kws_val::Vector{Pair{Symbol,Any}}, args_va
                all(a -> a isa MTS.SymTerm || a isa Number, args_val) &&
                fn_val in ((+), (-), (*), (/), (^))
             return fn_val(args_val[1], args_val[2])
+        elseif length(args_val) >= 3 && any(a -> a isa MTS.SymTerm, args_val) &&
+               all(a -> a isa MTS.SymTerm || a isa Number, args_val) &&
+               fn_val in ((+), (*))
+            return foldl(fn_val, args_val)
         end
         return MTS.SymCall(fn_val, args_val)
     else

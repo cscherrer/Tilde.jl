@@ -53,7 +53,7 @@ function Base.convert(::Type{Expr}, m::Model)
     striplines(q).args[1]
 end
 
-Base.show(io::IO, m::Model) = println(io, convert(Expr, m))
+Base.show(io::IO, m::Model) = print(io, convert(Expr, m))
 
 type2model(::Type{Model{A,Tag,Id}}) where {A,Tag,Id} = Model{A,Tag,Id}()
 

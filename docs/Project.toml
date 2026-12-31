@@ -1,4 +1,5 @@
 [deps]
+CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 InteractiveUtils = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
@@ -14,10 +15,11 @@ Tilde = "73a6ac3c-4b34-4cca-a813-308f7589d80d"
 ZigZagBoomerang = "36347407-b186-4a6a-8c98-4f4567861712"
 
 [sources]
-MeasureTheory = {url = "https://github.com/JuliaMath/MeasureTheory.jl", rev = "cas"}
+MeasureTheory = {rev = "cas", url = "https://github.com/JuliaMath/MeasureTheory.jl"}
 Tilde = {path = ".."}
 
 [compat]
+CairoMakie = "0.15"
 Documenter = "1"
 ForwardDiff = "1"
 Literate = "2"

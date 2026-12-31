@@ -17,6 +17,26 @@ Most probabilistic programming systems treat a model exclusively as a black-box 
 - **Trace semantics vs return-value semantics are cleanly separated.** Querying `return_measure(mc)` can analytically collapse intermediate latent variables (`x ~ Normal(m, s); y ~ Normal(x, t); return y` $\to \mathcal{N}(m, s^2 + t^2)$), while `rand(mc)` and trace-retaining `ExecutionContext`s preserve the full joint trace `(x, y)`.
 - **Zero-allocation staged machine code.** For imperative models, hierarchical submodels, and continuous-time Piecewise-Deterministic Markov Processes (`ZigZagBoomerang.jl`), Tilde compiles closure-free, `0`-byte Julia code matching hand-written likelihoods and directional/coordinate derivatives.
 
+## Standard Walkthroughs
+
+Complete start-to-finish Bayesian analyses — prior predictive checks, conditioning (`|`), posterior sampling (`sample`), posterior predictive criticism (`predictive`), and decision/forecast visualization:
+
+1. **[Linear & Robust Regression](tutorials/walkthrough-01-linear-and-robust-regression.md)** — Prior predictive checks, posterior credible ribbons, catching outliers with `y_rep` checks, and upgrading to heavy-tailed `StudentT` regression in one line.
+2. **[Bayesian Logistic Regression](tutorials/walkthrough-02-logistic-regression.md)** — Fitting the 1986 Challenger O-ring thermal-distress dataset with overflow-safe `Bernoulli(logitp = ...)`, propagating uncertainty to the $31^\circ\text{F}$ launch forecast, and checking calibration.
+3. **[Eight Schools Partial Pooling](tutorials/walkthrough-03-eight-schools.md)** — Comparing no pooling, complete pooling, and non-centered hierarchical partial pooling on Rubin's Eight Schools benchmark, with native vector parameters and shrinkage profiles.
+4. **[Discrete Change-Point Detection](tutorials/walkthrough-04-changepoint-detection.md)** — Inferring the ~1890 UK coal-mining safety regime shift directly with a discrete `Categorical` switchpoint and continuous `Exponential` rates — no manual marginalization required.
+
+## Closure Under Composition
+
+> *The result of manipulating a model is itself a model, or more generally a measure, which can participate in all the same operations as the original.*
+
+Start with **[Closure Under Composition](composability.md)** for the full mapping between ordinary programming idioms and their probabilistic counterparts, then dive into the executed composability tutorials:
+
+1. **[Models as Building Blocks](tutorials/06-models-as-building-blocks.md)** — Higher-order `observe` (including recursive self-application and symbolic Gaussian collapse), curried distribution decorators (`contaminate`, `round_to`, `censor` vs `truncated`, `missing_at_random`), `errors_in_variables`, and `parameterize` with `Dirac` collapse.
+2. **[Models Returning Functions & Measures](tutorials/07-random-functions-and-measures.md)** — Distributions over functions (`random_line`, `random_quadratic`, `random_fourier_series`), exact function-space posteriors (`marginal(post, :f)`), algebraic random-function combinators (`add_functions`, `multiply_functions`, `differentiate_functions`), models returning distributions (`random_coin`), `shared` vs `fresh` scope (`BetaBinomial` vs `Binomial`), and multilevel `exchangeable`.
+3. **[Model Transformations as Functions](tutorials/08-model-transformations.md)** — Refactoring & `y_rep` replication via multiple-dispatch `prior` and `predictive`, type-stable sequential Bayesian updating as `foldl` and `accumulate` (`normalize_and_mass`), posterior-to-inventory decision optimization, Bayesian channel `invert` (`(KL)†_μ = L†_{μK} K†_μ`), and causal `intervene` vs `condition`.
+4. **[Zero-Cost CAS Abstractions](tutorials/09-zero-cost-cas-composability.md)** — Five-layer modular linear regression compiled via `MeasureTheory.Symbolic` into a `0`-byte $O(1)$ sufficient-statistic evaluator (`explain_logdensity`), plug-and-play `statespace` inference, submodel marginalization (`collapse`), probabilistic circuits (`simplify_circuit`), composable language models & prequential MDL, and finite queries against `InfiniteIID` at index $10^9$.
+
 ## Showcase Tutorials
 
 1. **[Programs as Measure Algebra](tutorials/01-programs-as-measures.md)** — Unifying `For` and imperative `for` loops into `IndexedProduct`, mass-preserving projection with improper measures, and diagonal sharing `(x, x)` vs product independence `μ ⊗ μ`.

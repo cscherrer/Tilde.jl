@@ -37,7 +37,9 @@ function _fallback_logdensity_rel(
 )
     sem_μ = model_semantics(μ)
     sem_ν = model_semantics(ν)
-    if !sem_μ.has_residual && !sem_ν.has_residual
+    if !sem_μ.has_residual && !sem_ν.has_residual &&
+       all(p -> length(p.segments) == 1, sem_μ.site_order) &&
+       all(p -> length(p.segments) == 1, sem_ν.site_order)
         pt_var = MTS.variable(:tr)
         rel_sym = symbolic_logdensity_rel(μ, ν, pt_var)
         return MTS.materialize(rel_sym, Dict{MTS.Variable,Any}(pt_var => x))
@@ -78,7 +80,9 @@ end
     sem_μ = lower_model_semantics(ir_μ; in_generated = true)
     sem_ν = lower_model_semantics(ir_ν; in_generated = true)
 
-    if !sem_μ.has_residual && !sem_ν.has_residual
+    if !sem_μ.has_residual && !sem_ν.has_residual &&
+       all(p -> length(p.segments) == 1, sem_μ.site_order) &&
+       all(p -> length(p.segments) == 1, sem_ν.site_order)
         var_exprs = Dict{MTS.Variable,Any}()
         args_μ_names = fieldnames(argvalstype(T_μ))
         for (k, v) in sem_μ.arg_vars

@@ -5,7 +5,12 @@ using Random
 using Reexport: @reexport
 
 @reexport using MeasureTheory
+using MeasureTheory: insert, delete # Accessors exports these names too
+import MeasureTheory:
+    Categorical, contaminate, zero_inflate, censor, truncated, missing_at_random, mixture, markov_chain, normalize_and_mass
 using MeasureBase: productmeasure
+using LinearAlgebra: normalize
+export normalize
 
 import DensityInterface: logdensityof
 import DensityInterface: densityof
@@ -29,7 +34,8 @@ import RuntimeGeneratedFunctions
 
 using Static
 
-using TransformVariables: asℝ, as𝕀, asℝ₊
+using TransformVariables: asℝ, as𝕀, asℝ₊, transform
+export transform
 import TransformVariables as TV
 
 # using SimplePosets: SimplePoset
@@ -99,7 +105,6 @@ include("ir/level1.jl")
 include("core/models/closure.jl")
 include("maybeobserved.jl")
 include("core/models/posterior.jl")
-include("distributions/iid.jl")
 
 include("primitives/rand.jl")
 include("primitives/logdensity.jl")
@@ -122,9 +127,15 @@ include("lowering/measures.jl")
 include("lowering/loops.jl")
 include("lowering/observations.jl")
 include("lowering/integrate.jl")
+include("lowering/staged_logdensity.jl")
 include("primitives/logdensity_rel.jl")
 
 include("transforms/utils.jl")
+
+include("composability/pushforward.jl")
+include("composability/decorators.jl")
+include("composability/combinators.jl")
+include("composability/transforms.jl")
 
 Base.copy(m::AbstractModel) = m
 Base.copy(cl::ModelClosure) = model(cl)(rmap(_copy_arg, argvals(cl)))

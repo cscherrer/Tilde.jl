@@ -385,7 +385,11 @@ end
 
 function _resolve_macro_time_callee(fn::L1Expr)::L1Expr
     if fn isa L1Global && isdefined(fn.ref.mod, fn.ref.name) && Base.isconst(fn.ref.mod, fn.ref.name)
-        val = Base.invokelatest(getglobal, fn.ref.mod, fn.ref.name)
+        val = try
+            getfield(fn.ref.mod, fn.ref.name)
+        catch
+            nothing
+        end
         val isa Model && return L1Lit(val)
     elseif fn isa L1Call && length(fn.args) == 2 &&
            fn.fn isa L1Global && fn.fn.ref == GlobalRef(Base, :getproperty) &&
@@ -393,9 +397,17 @@ function _resolve_macro_time_callee(fn::L1Expr)::L1Expr
         gref = (fn.args[1]::L1Global).ref
         prop = (fn.args[2]::L1Lit).val::Symbol
         if isdefined(gref.mod, gref.name) && Base.isconst(gref.mod, gref.name)
-            submod = Base.invokelatest(getglobal, gref.mod, gref.name)
+            submod = try
+                getfield(gref.mod, gref.name)
+            catch
+                nothing
+            end
             if submod isa Module && isdefined(submod, prop) && Base.isconst(submod, prop)
-                val = Base.invokelatest(getglobal, submod, prop)
+                val = try
+                    getfield(submod, prop)
+                catch
+                    nothing
+                end
                 val isa Model && return L1Lit(val)
             end
         end
@@ -408,7 +420,7 @@ function _is_known_leaf_callee(fn::L1Expr)::Bool
     gref = fn.ref
     if isdefined(gref.mod, gref.name)
         val = try
-            Base.invokelatest(getglobal, gref.mod, gref.name)
+            getfield(gref.mod, gref.name)
         catch
             return false
         end
@@ -515,6 +527,24 @@ function _append_jstmts!(stmts::Vector{L1Stmt}, node::JNode, bctx::_L1BuildCtx)
             end
             if cs[i + 1].head === :(=) && length(cs[i + 1].children) == 2 &&
                is_binding(cs[i + 1].children[1])
+                sm_kw = match_site_assign(cs[i + 1])
+                if sm_kw !== nothing
+                    target_id, kind, sym, optic_arg, d_node = sm_kw
+                    kwm_site = match_kwcall_pair(c, d_node, bctx.bindings)
+                    if kwm_site !== nothing && !_binding_is_read(c.children[1].val::BindingId, @view cs[(i + 2):end])
+                        op = if kind === :plain
+                            L1IdentityOptic()
+                        elseif kind === :optic
+                            _extract_l1_optic(target_id, optic_arg::JNode, bctx)
+                        else
+                            L1DynamicOptic(_jnode_to_l1_expr(optic_arg::JNode, bctx))
+                        end
+                        meas_ex = _promote_to_l1_measure(_build_l1_kwcall(kwm_site, bctx))
+                        push!(stmts, L1Site(SitePath(sym), target_id, op, meas_ex, cs[i + 1].src))
+                        i += 2
+                        continue
+                    end
+                end
                 kwm2 = match_kwcall_pair(c, cs[i + 1].children[2], bctx.bindings)
                 if kwm2 !== nothing && !_binding_is_read(c.children[1].val::BindingId, @view cs[(i + 2):end])
                     lhs_id = cs[i + 1].children[1].val::BindingId

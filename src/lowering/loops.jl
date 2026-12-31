@@ -98,17 +98,97 @@ function _is_range_starting_at_2(dom)
     return false
 end
 
+# Recognize a pure site-free deterministic additive accumulation loop:
+# `for j in J; <pure local temps>; acc = acc ± term(j); end`
+# where `acc` is an already-initialized local binding not belong to `outer_protected`
+# and `acc` is not read inside `term(j)`!
+function _try_lower_pure_sum_for!(
+    s::L1For,
+    ctx::LoweringContext,
+    outer_protected::Set{BindingId} = Set{BindingId}(),
+)::Bool
+    local_temps = Set{BindingId}()
+    acc_id = nothing
+    acc_sign = 0
+    term_ex = nothing
+
+    for st in s.body.stmts
+        if st isa L1Inbounds || st isa L1TypeDecl
+            continue
+        elseif st isa L1Assign
+            if !(st.lhs in local_temps) && haskey(ctx.env, st.lhs) && !(st.lhs in outer_protected)
+                # Candidate accumulator update `acc = acc + term` or `acc = term + acc` or `acc = acc - term`
+                acc_id === nothing || return false
+                st.rhs isa L1Call && length(st.rhs.args) == 2 || return false
+                op_nm = _global_callee_name(st.rhs.fn)
+                a1, a2 = st.rhs.args[1], st.rhs.args[2]
+                if op_nm === :+ && a1 == L1Var(st.lhs)
+                    acc_id, acc_sign, term_ex = st.lhs, 1, a2
+                elseif op_nm === :+ && a2 == L1Var(st.lhs)
+                    acc_id, acc_sign, term_ex = st.lhs, 1, a1
+                elseif op_nm === :- && a1 == L1Var(st.lhs)
+                    acc_id, acc_sign, term_ex = st.lhs, -1, a2
+                else
+                    return false
+                end
+            elseif !haskey(ctx.env, st.lhs)
+                acc_id === nothing || return false
+                push!(local_temps, st.lhs)
+            else
+                return false
+            end
+        else
+            return false
+        end
+    end
+    acc_id === nothing && return false
+
+    # Ensure `acc_id` is never read in any local temp or inside `term_ex`!
+    term_reads = Set{BindingId}()
+    for st in s.body.stmts
+        if st isa L1Assign && st.lhs in local_temps
+            _collect_free_bindings_expr!(term_reads, st.rhs)
+        end
+    end
+    _collect_free_bindings_expr!(term_reads, term_ex::L1Expr)
+    (acc_id in term_reads) && return false
+
+    sym_dom = _canonicalize_index_domain(lower_l1_expr(s.domain, ctx))
+    j_var = MTS.variable(_clean_binding_name(ctx.bindings, s.ivar))
+    sub_env = copy(ctx.env)
+    sub_env[s.ivar] = j_var
+    sub_ctx = _child_lowering_ctx(ctx, sub_env)
+    for st in s.body.stmts
+        if st isa L1Assign && st.lhs in local_temps
+            sub_ctx.env[st.lhs] = lower_l1_expr(st.rhs, sub_ctx)
+        end
+    end
+    sym_term = lower_l1_expr(term_ex::L1Expr, sub_ctx)
+    sum_node = MTS.Sum(sym_dom, MTS.Lambda(j_var, sym_term))
+    ctx.env[acc_id] = acc_sign == 1 ? (ctx.env[acc_id] + sum_node) : (ctx.env[acc_id] - sum_node)
+    return true
+end
+
 function _try_lower_for_stmt!(s::L1For, ctx::LoweringContext)::Bool
-    # Inspect loop body: allow only pure local `L1Assign`s, `L1Inbounds`, `L1TypeDecl`, and `L1Site`s.
+    # First check if `s` itself is a pure site-free additive accumulation loop!
+    _try_lower_pure_sum_for!(s, ctx) && return true
+
+    # Inspect loop body: allow pure local `L1Assign`s, pure inner accumulation `L1For`s, `L1Inbounds`, `L1TypeDecl`, and `L1Site`s.
+    outer_protected = Set{BindingId}(keys(ctx.env))
     local_assigns = L1Assign[]
+    inner_fors = L1For[]
     loop_sites = L1Site[]
+    local_defined = Set{BindingId}()
     for st in s.body.stmts
         if st isa L1Inbounds || st isa L1TypeDecl
             continue
         elseif st isa L1Assign
             # Must not mutate/rebind an already-bound outer variable!
-            haskey(ctx.env, st.lhs) && return false
+            (st.lhs in outer_protected) && return false
+            push!(local_defined, st.lhs)
             push!(local_assigns, st)
+        elseif st isa L1For
+            push!(inner_fors, st)
         elseif st isa L1Site
             push!(loop_sites, st)
         else
@@ -120,7 +200,7 @@ function _try_lower_for_stmt!(s::L1For, ctx::LoweringContext)::Bool
     # Pattern A (Autoregressive `Scan`): preceded by `y[1] ~ init_dist`, followed by
     # `for i in 2:n; y[i] ~ f(i, y[i - 1]); end`
     pend = ctx.pending_init_site[]
-    if pend !== nothing && length(loop_sites) == 1
+    if pend !== nothing && length(loop_sites) == 1 && isempty(inner_fors)
         st_only = loop_sites[1]
         sym_dom = _canonicalize_index_domain(lower_l1_expr(s.domain, ctx))
         if st_only.target == pend.target &&
@@ -132,7 +212,7 @@ function _try_lower_for_stmt!(s::L1For, ctx::LoweringContext)::Bool
            _all_array_reads_are_prev_index(st_only.measure, pend.target, s.ivar)
             ctx.pending_init_site[] = nothing
             i_var = MTS.variable(_clean_binding_name(ctx.bindings, s.ivar))
-            prev_var = MTS.variable(Symbol(pend.sym, :_prev))
+            prev_var = MTS.variable(Symbol(pend.path.segments[end], :_prev))
             prev_bid = BindingId(-999_001)
 
             sub_env = copy(ctx.env)
@@ -148,9 +228,10 @@ function _try_lower_for_stmt!(s::L1For, ctx::LoweringContext)::Bool
                     rewritten_m = _subst_prev_index_read(st.measure, pend.target, s.ivar, prev_bid)
                     step_sym = lower_l1_measure(rewritten_m, sub_ctx)
                     scan_term = MTS.Scan(pend.init, MTS.Lambda((i_var, prev_var), step_sym), sym_dom)
-                    push!(ctx.stages, pend.sym => scan_term)
+                    stage_sym = _alloc_stage_sym!(ctx.used_stage_syms, pend.path)
+                    push!(ctx.stages, stage_sym => scan_term)
                     push!(ctx.site_order, st.path)
-                    proj = _trace_field_expr(ctx.trace_var, st.path)
+                    proj = MTS.symfield(ctx.trace_var, stage_sym)
                     ctx.site_maps[st.path] = MTS.Lambda(ctx.trace_var, proj)
                     ctx.env[pend.target] = proj
                 end
@@ -176,7 +257,6 @@ function _try_lower_for_stmt!(s::L1For, ctx::LoweringContext)::Bool
         st.target in explicit_reads && return false
         st.target in seen_targets && return false
         st.path in ctx.site_order && return false
-        length(st.path.segments) == 1 || return false
         push!(seen_targets, st.target)
     end
 
@@ -185,20 +265,33 @@ function _try_lower_for_stmt!(s::L1For, ctx::LoweringContext)::Bool
     sub_env = copy(ctx.env)
     sub_env[s.ivar] = i_var
     sub_ctx = _child_lowering_ctx(ctx, sub_env)
+    protected_in_outer = union(outer_protected, Set{BindingId}([s.ivar]))
+
+    new_stages = Pair{SitePath,Any}[]
+    new_targets = Pair{BindingId,SitePath}[]
 
     for st in s.body.stmts
         if st isa L1Assign
             sub_ctx.env[st.lhs] = lower_l1_expr(st.rhs, sub_ctx)
+        elseif st isa L1For
+            _try_lower_pure_sum_for!(st, sub_ctx, protected_in_outer) || return false
         elseif st isa L1Site
             sym_d = lower_l1_measure(st.measure, sub_ctx)
-            site_sym = st.path.segments[1]
             ip = MTS.IndexedProduct(sym_dom, MTS.Lambda(i_var, sym_d))
-            push!(ctx.stages, site_sym => ip)
-            push!(ctx.site_order, st.path)
-            proj = _trace_field_expr(ctx.trace_var, st.path)
-            ctx.site_maps[st.path] = MTS.Lambda(ctx.trace_var, proj)
-            ctx.env[st.target] = proj
+            push!(new_stages, st.path => ip)
+            push!(new_targets, st.target => st.path)
         end
+    end
+
+    for (pth, ip) in new_stages
+        stage_sym = _alloc_stage_sym!(ctx.used_stage_syms, pth)
+        push!(ctx.stages, stage_sym => ip)
+        push!(ctx.site_order, pth)
+        proj = MTS.symfield(ctx.trace_var, stage_sym)
+        ctx.site_maps[pth] = MTS.Lambda(ctx.trace_var, proj)
+    end
+    for (tgt, pth) in new_targets
+        ctx.env[tgt] = ctx.site_maps[pth].body
     end
     return true
 end

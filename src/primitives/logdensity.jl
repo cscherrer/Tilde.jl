@@ -94,3 +94,52 @@ end
     @reset ctx.ℓ += logdensity_def(d, zj)
     (xj, ctx)
 end
+
+# Support evaluating single-site identity-return `ModelClosure` wrappers
+# (e.g. `@model (μ, σ) begin y ~ Normal(μ, σ); return y end`) directly on
+# unwrapped scalar/array variates inside combinators like `For`.
+@inline function _wrap_single_site_val(cm::AbstractConditionalModel, val)
+    cm isa ModelClosure || throw(ArgumentError("Expected a NamedTuple trace for $(model(cm)), got $(typeof(val))"))
+    s = _single_identity_return_site(cm)
+    s === nothing &&
+        throw(ArgumentError("Expected a NamedTuple trace for $(model(cm)), got $(typeof(val))"))
+    return NamedTuple{(s,)}((val,))
+end
+
+@inline function _collapsed_return_measure_or_nothing(cm::AbstractConditionalModel)
+    (cm isa ModelClosure && hasreturn(cm) isa HasReturn) || return nothing
+    rm = try
+        return_measure(cm; collapse = true)
+    catch
+        return nothing
+    end
+    (rm isa AbstractConditionalModel) && return nothing
+    if rm isa MappedMeasure && _finite_weighted_atoms(rm) === nothing
+        return nothing
+    end
+    return rm
+end
+
+@inline function MeasureBase.logdensityof_impl(cm::AbstractConditionalModel, val)
+    if cm isa ModelClosure && _single_identity_return_site(cm) === nothing
+        rm = _collapsed_return_measure_or_nothing(cm)
+        rm !== nothing && return MeasureBase.logdensityof_impl(rm, val)
+    end
+    return MeasureBase.logdensityof_impl(cm, _wrap_single_site_val(cm, val))
+end
+
+@inline function MeasureBase.unsafe_logdensityof(cm::AbstractConditionalModel, val)
+    if cm isa ModelClosure && _single_identity_return_site(cm) === nothing
+        rm = _collapsed_return_measure_or_nothing(cm)
+        rm !== nothing && return MeasureBase.unsafe_logdensityof(rm, val)
+    end
+    return MeasureBase.unsafe_logdensityof(cm, _wrap_single_site_val(cm, val))
+end
+
+@inline function MeasureBase.logdensity_def(cm::AbstractConditionalModel, val)
+    if cm isa ModelClosure && _single_identity_return_site(cm) === nothing
+        rm = _collapsed_return_measure_or_nothing(cm)
+        rm !== nothing && return MeasureBase.logdensity_def(rm, val)
+    end
+    return MeasureBase.logdensity_def(cm, _wrap_single_site_val(cm, val))
+end

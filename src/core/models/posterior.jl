@@ -6,10 +6,14 @@ end
 model(post::ModelPosterior) = model(post.closure)
 
 function Base.show(io::IO, cm::ModelPosterior)
+    if get(io, :compact, false)
+        print(io, "ModelPosterior(args = ", keys(argvals(cm)), ", obs = ", keys(observations(cm)), ")")
+        return
+    end
     println(io, "ModelPosterior given")
     println(io, "    arguments    ", keys(argvals(cm)))
     println(io, "    observations ", keys(observations(cm)))
-    println(io, model(cm))
+    print(io, model(cm))
 end
 
 type2model(::Type{MP}) where {M,MP<:ModelPosterior{M}} = type2model(M)

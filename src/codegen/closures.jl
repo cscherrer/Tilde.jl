@@ -231,22 +231,134 @@ end
 ###############################################################################
 # Display
 
-"""
-    display_body(ex, mod::Module)
+function _is_namedtuple_apply_type(fn)
+    Meta.isexpr(fn, :call, 3) || return nothing
+    ap = fn.args[1]
+    (ap === :apply_type || ap == GlobalRef(Core, :apply_type)) || return nothing
+    nt_ref = fn.args[2]
+    (nt_ref === :NamedTuple || nt_ref == GlobalRef(Core, :NamedTuple) || nt_ref == GlobalRef(Base, :NamedTuple)) ||
+        return nothing
+    ktup = fn.args[3]
+    Meta.isexpr(ktup, :tuple) || return nothing
+    ks = Symbol[]
+    for k in ktup.args
+        if k isa QuoteNode && k.value isa Symbol
+            push!(ks, k.value)
+        elseif k isa Symbol
+            push!(ks, k)
+        else
+            return nothing
+        end
+    end
+    return ks
+end
 
-The model body `ex` from module `mod` as a user would write it: each lifted
-closure is shown as a lambda again, and globals qualified with `mod` lose the
-qualification.
-"""
-function display_body(ex, mod::Module)
-    MacroTools.postwalk(ex) do x
-        x isa GlobalRef && x.mod === mod && return x.name
-        is_lifted_closure(x) || return x
+function _extract_val_exponent(v)
+    if v isa Val && !isempty(typeof(v).parameters)
+        return typeof(v).parameters[1]
+    elseif Meta.isexpr(v, :call, 1) && Meta.isexpr(v.args[1], :call, 3)
+        inner = v.args[1]
+        ap = inner.args[1]
+        vt = inner.args[2]
+        if (ap === :apply_type || ap == GlobalRef(Core, :apply_type)) &&
+           (vt === :Val || vt == GlobalRef(Base, :Val) || vt == Val)
+            return inner.args[3]
+        end
+    elseif Meta.isexpr(v, :call, 1) && Meta.isexpr(v.args[1], :curly, 2) &&
+           (v.args[1].args[1] === :Val || v.args[1].args[1] == Val)
+        return v.args[1].args[2]
+    end
+    return nothing
+end
+
+function _unsugar_display_node(x, mod::Module)
+    if x isa GlobalRef
+        if x.mod === mod || x.mod === Base || x.mod === Core ||
+           x.mod === Tilde || x.mod === MeasureTheory || x.mod === MeasureBase
+            return x.name
+        end
+        return x
+    elseif x isa AbstractModel
+        return convert(Expr, x)
+    elseif x isa AbstractConditionalModel && isempty(observations(x))
+        m_ex = convert(Expr, model(x))
+        av = argvals(x)
+        isempty(av) && return Expr(:call, m_ex)
+        kws = Any[Expr(:kw, k, _unsugar_display_node(v, mod)) for (k, v) in pairs(av)]
+        return Expr(:call, m_ex, kws...)
+    elseif is_lifted_closure(x)
         fexpr = RuntimeGeneratedFunctions.get_expression(x.args[2])
         ncaptures = length(x.args[3].args)
         params = fexpr.args[1].args[(ncaptures + 1):end]
-        return Expr(:->, Expr(:tuple, params...), display_body(fexpr.args[2], mod))
+        b = display_body(fexpr.args[2], mod)
+        if Meta.isexpr(b, :block) && length(b.args) == 1
+            b = b.args[1]
+        end
+        lhs = length(params) == 1 && params[1] isa Symbol ? params[1] : Expr(:tuple, params...)
+        return Expr(:->, lhs, b)
+    elseif Meta.isexpr(x, :->, 2)
+        lhs, rhs = x.args[1], x.args[2]
+        if Meta.isexpr(lhs, :tuple) && length(lhs.args) == 1 && lhs.args[1] isa Symbol
+            lhs = lhs.args[1]
+        end
+        if Meta.isexpr(rhs, :block) && length(rhs.args) == 1
+            rhs = rhs.args[1]
+        end
+        return Expr(:->, lhs, rhs)
+    elseif Meta.isexpr(x, :block)
+        kept = Any[]
+        for st in x.args
+            st isa LineNumberNode && continue
+            Meta.isexpr(st, :local) && continue
+            push!(kept, st)
+        end
+        return Expr(:block, kept...)
+    elseif Meta.isexpr(x, :call) && !isempty(x.args)
+        fn = x.args[1]
+        cargs = @view x.args[2:end]
+        # `(Core.apply_type(Core.NamedTuple, (:a, :b)))((va, vb))` -> `(; a, b)` or `(a = va, b = vb)`
+        if length(cargs) == 1
+            ks = _is_namedtuple_apply_type(fn)
+            if ks !== nothing && Meta.isexpr(cargs[1], :tuple) && length(cargs[1].args) == length(ks)
+                vs = cargs[1].args
+                if !isempty(ks) && all(i -> vs[i] === ks[i], eachindex(ks))
+                    return Expr(:tuple, Expr(:parameters, ks...))
+                else
+                    return Expr(:tuple, Any[Expr(:(=), ks[i], vs[i]) for i in eachindex(ks)]...)
+                end
+            end
+        end
+        if (fn === :vect || fn == GlobalRef(Base, :vect))
+            return Expr(:vect, cargs...)
+        elseif (fn === :tuple || fn == GlobalRef(Core, :tuple) || fn == GlobalRef(Base, :tuple))
+            return Expr(:tuple, cargs...)
+        elseif (fn === :getproperty || fn == GlobalRef(Base, :getproperty)) &&
+               length(cargs) == 2 && cargs[2] isa QuoteNode && cargs[2].value isa Symbol
+            return Expr(:., cargs[1], cargs[2])
+        elseif (fn === :getindex || fn == GlobalRef(Base, :getindex)) && length(cargs) >= 2
+            return Expr(:ref, cargs...)
+        elseif (fn === :literal_pow || fn == GlobalRef(Base, :literal_pow)) && length(cargs) == 3
+            p = _extract_val_exponent(cargs[3])
+            p !== nothing && return Expr(:call, cargs[1], cargs[2], p)
+        elseif (fn === :_l1_if_expr_ || fn == GlobalRef(Tilde, :_l1_if_expr_)) && length(cargs) == 3
+            return Expr(:if, cargs[1], cargs[2], cargs[3])
+        elseif (fn === :_copy_site_arg_val || fn == GlobalRef(Tilde, :_copy_site_arg_val)) && length(cargs) == 1
+            return cargs[1]
+        end
     end
+    return x
+end
+
+"""
+    display_body(ex, mod::Module)
+
+The model body `ex` from module `mod` formatted back into idiomatic surface Julia
+syntax: lifted closures become lambdas, lowered `NamedTuple` / `vect` / `literal_pow` /
+`getproperty` / `getindex` forms are unsugared, implicit `local` declarations are
+elided, and embedded `Model` / `ModelClosure` values render cleanly inline.
+"""
+function display_body(ex, mod::Module)
+    return MacroTools.postwalk(x -> _unsugar_display_node(x, mod), ex)
 end
 
 function is_lifted_closure(x)

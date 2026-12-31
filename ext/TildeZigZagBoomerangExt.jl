@@ -1,7 +1,7 @@
 module TildeZigZagBoomerangExt
 
 using Tilde
-using Tilde: AbstractConditionalModel, TV, as
+using Tilde: AbstractConditionalModel, AbstractCompiledLogDensity, compile_logdensity, TV, as
 using ForwardDiff
 using ForwardDiff: Dual
 using ZigZagBoomerang
@@ -21,14 +21,16 @@ function _viewing(t::TV.TransformTuple)
     TV.as(names isa Tuple{Vararg{Symbol}} ? NamedTuple{names}(inner) : inner)
 end
 
-function Tilde.pdmp_functions(post::AbstractConditionalModel)
-    transform = as(post)
+Tilde.pdmp_functions(post::AbstractConditionalModel) = Tilde.pdmp_functions(compile_logdensity(post))
+
+function Tilde.pdmp_functions(cld::AbstractCompiledLogDensity)
+    transform = as(cld)
     dim = TV.dimension(transform)
     viewing = _viewing(transform)
 
     function ℓ(θ)
         pars, logjac = TV.transform_and_logjac(viewing, θ)
-        logdensityof(post, pars) + logjac
+        cld(pars) + logjac
     end
     neglogp(θ) = -ℓ(θ)
 

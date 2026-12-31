@@ -7,7 +7,7 @@ using Aqua
 using Tilde
 
 # Test groups come from `Pkg.test(test_args = [...])`; no groups runs everything.
-const KNOWN_GROUPS = Set(["storage", "lowering", "ir", "closures", "captures", "primitives", "zzb", "cas", "slices", "core"])
+const KNOWN_GROUPS = Set(["storage", "lowering", "ir", "closures", "captures", "primitives", "zzb", "cas", "slices", "staging", "composability", "properties", "core"])
 const GROUPS = isempty(ARGS) ? nothing : Set(ARGS)
 if GROUPS !== nothing
     unknown = setdiff(GROUPS, KNOWN_GROUPS)
@@ -16,6 +16,11 @@ end
 enabled(g) = GROUPS === nothing || g in GROUPS
 
 Aqua.test_all(Tilde; ambiguities = false)
+
+@testset "Names shared with MeasureTheory mean the same thing" begin
+    differs(n) = isdefined(Tilde, n) && getglobal(Tilde, n) !== getglobal(MeasureTheory, n)
+    @test filter(differs, intersect(names(Tilde), names(MeasureTheory))) == Symbol[]
+end
 
 include("examples-list.jl")
 
@@ -53,6 +58,18 @@ end
 
 if enabled("slices")
     include("vertical_slices.jl")
+end
+
+if enabled("staging")
+    include("staged_sufficient_stats.jl")
+end
+
+if enabled("composability")
+    include("composability.jl")
+end
+
+if enabled("properties")
+    include("properties.jl")
 end
 
 enabled("core") && @testset "Tilde.jl" begin

@@ -140,6 +140,35 @@ using StableRNGs
         @test keys(testvalue(m() | (x = true,))) == (:p,)
     end
 
+    @testset "`as` uses the observed values" begin
+        # The loop doesn't say how to allocate `y`, and needn't, because `y` is observed
+        loop = @model n begin
+            μ ~ Normal()
+            for i in 1:n
+                y[i] ~ Normal(μ, 1.0)
+            end
+        end
+        @test TV.dimension(as(loop(3) | (; y = [0.1, 0.2, 0.3]))) == 1
+
+        # Later sites see the observed `k`, not a draw of it
+        sized = @model begin
+            k ~ Poisson(3.0)
+            x ~ Normal()^k
+        end
+        @test TV.dimension(as(sized() | (; k = 7))) == 7
+
+        # One site of a submodel is observed
+        outer = @model inner begin
+            a ~ inner
+            z ~ Normal()^a.k
+        end
+        inner = @model begin
+            s ~ Exponential(1.0)
+            k ~ Poisson(3.0)
+        end
+        @test TV.dimension(as(outer(inner()) | (; a = (; k = 7)))) == 8
+    end
+
     @testset "basemeasure" begin
         @test basemeasure(m()) isa ProductMeasure
         @test basemeasure(m() | (x = true,)) isa ProductMeasure
@@ -223,4 +252,83 @@ end
           logdensityof(Normal(), 0.2) +
           logdensityof(Normal()^3, pars.a.β) +
           logdensityof(Normal(μ = 0.8), 1.0)
+end
+
+@testset "Arrays the model fills but doesn't allocate" begin
+    # Written with and without `y = zeros(n)`
+    chain = @model n begin
+        ρ ~ Normal()
+        y[1] ~ Normal(ρ, 1.0)
+        for t in 2:n
+            y[t] ~ Normal(ρ * y[t-1], 1.0)
+        end
+    end
+    chain0 = @model n begin
+        ρ ~ Normal()
+        y = zeros(n)
+        y[1] ~ Normal(ρ, 1.0)
+        for t in 2:n
+            y[t] ~ Normal(ρ * y[t-1], 1.0)
+        end
+    end
+    y = [0.1, 0.4, -0.2, 0.3]
+    θ = (; ρ = 0.5)
+    # A range can't be written to
+    for v in (y, view([9.0; y], 2:5), 0.1:0.1:0.4)
+        ℓ = logdensityof(chain0(4), (; θ..., y = collect(v)))
+        @test logdensityof(chain(4), (; θ..., y = v)) ≈ ℓ
+        @test logdensityof(chain(4) | (; y = v), θ) ≈ ℓ
+        @test insupportof(chain(4) | (; y = v), θ)
+    end
+    @test logdensityof(chain(4) | θ, (; y)) ≈ logdensityof(chain0(4), (; θ..., y))
+    @test TV.dimension(as(chain(4) | (; y))) == 1
+    @test basemeasure(chain(4) | (; y)) isa ProductMeasure
+    @test predict(chain(4), (; θ..., y)) == (; θ..., y)
+    @test y == [0.1, 0.4, -0.2, 0.3]
+    @test (@inferred logdensityof(chain(4) | (; y), θ)) isa Float64
+    post = chain(4) | (; y)
+    ld(p, θ) = @allocated logdensityof(p, θ)
+    ld(post, θ)
+    @test ld(post, θ) == 0
+
+    # The kernel is an argument, so it could be a submodel
+    kernel = @model (step, n) begin
+        y[1] ~ Normal()
+        for t in 2:n
+            y[t] ~ step(y[t-1])
+        end
+    end
+    sub = @model μ begin
+        z ~ Normal(μ, 1.0)
+        return z
+    end
+    expected = logdensityof(Normal(), y[1]) + sum(logdensityof(Normal(y[t-1], 1.0), y[t]) for t in 2:4)
+    @test logdensityof(kernel(x -> Normal(x, 1.0), 4), (; y)) ≈ expected
+    @test y == [0.1, 0.4, -0.2, 0.3]
+
+    # Sampling can't know the size
+    err = (@test_throws ArgumentError rand(chain(4))).value
+    @test occursin("`y`", err.msg)
+    @test occursin("zeros", err.msg)
+end
+
+@testset "A latent array used in the loop that fills it" begin
+    pairs = @model n begin
+        σ ~ Exponential()
+        for i in 1:n
+            x[i] ~ Normal(0.0, σ)
+            y[i] ~ Normal(x[i], 1.0)
+        end
+    end
+    x, y = [0.3, -0.1, 0.6], [0.5, 0.2, -0.4]
+    expected = logdensityof(Exponential(), 2.0) + sum(logdensityof.(Ref(Normal(0.0, 2.0)), x)) + sum(logdensityof.(Normal.(x, 1.0), y))
+    post = pairs(3) | (; y)
+    @test logdensityof(post, (; σ = 2.0, x)) ≈ expected
+    @test compile_logdensity(post)((; σ = 2.0, x)) ≈ expected
+    @test logdensityof(pairs(3) | (; x, y), (; σ = 2.0)) ≈ expected
+    @test TV.dimension(as(pairs(3) | (; x, y))) == 1
+    for x_bad in (x[1:2], [x; 1.0])
+        @test_throws ArgumentError logdensityof(post, (; σ = 2.0, x = x_bad))
+        @test_throws ArgumentError logdensityof(pairs(3) | (; x = x_bad, y), (; σ = 2.0))
+    end
 end
