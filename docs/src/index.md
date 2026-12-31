@@ -71,10 +71,10 @@ When there is no exact answer, [`sample`](@ref) draws from the posterior, and
 **For exact results and speed:**
 
 - [Exact answers](tutorials/exact-answers.md): marginals, evidence, and integrating variables out
-- [Fast log densities](tutorials/fast-log-densities.md): ten thousand data points in a few nanoseconds
+- [Fast log densities](tutorials/fast-log-densities.md): a million data points in a few nanoseconds
 - [Importance sampling](tutorials/importance-sampling.md): cancel what two models share
-- [Sparse regression](tutorials/sparse-regression.md): coefficients that are exactly zero
-- [Subsampling](tutorials/subsampling.md): correct posteriors from 500 rows at a time
+- [Finding the variables that matter](tutorials/sparse-regression.md): coefficients that are exactly zero
+- [Sampling without all the data](tutorials/subsampling.md): correct posteriors from 500 rows at a time
 
 [How Tilde works](how-it-works.md) follows a model through the compiler, and the
 [API reference](api.md) lists every function.
