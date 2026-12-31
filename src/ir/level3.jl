@@ -35,6 +35,18 @@ end
 @noinline _throw_wrong_shape(expected, x) =
     throw(ArgumentError("Expected data of size $expected, got size $(size(x))"))
 
+# The array for a site `y[i] ~ …` that the model doesn't allocate, where `data` holds `y`.
+# The program sees the return value `x` if the measure is a submodel, and otherwise the datum.
+@inline _site_buffer(data::AbstractArray, x) = similar(data, typeof(x))
+@inline _site_buffer(data::AbstractArray{T}, ::T) where {T} = copyto!(similar(data), data)
+
+@noinline _throw_unallocated(name) = throw(
+    ArgumentError(
+        "The model fills `$name` one element at a time, but doesn't say how large it is. " *
+        "Allocate it first, for example with `$name = zeros(n)`.",
+    ),
+)
+
 # `for i in 1:n; y[i] ~ …; end` describes all of `y`, so `y` must have exactly `n` elements.
 # A loop that starts later (e.g. `2:n` in a time series) leaves part of `y` to other code.
 @inline _check_loop_shape(x, domain) = nothing
@@ -296,6 +308,10 @@ function _emit_nested_get(root_sym::Symbol, path::SitePath)
     return ex
 end
 
+# The observed or given value of a site
+_emit_data_get(l2::L2Model, path::SitePath) =
+    _emit_nested_get(l2.path_sources[path] === SRC_OBS ? :_obs : :_pars, path)
+
 # Build nested `NamedTuple` constructor expression from `lat_vars::Dict{SitePath, Symbol}`
 # for `RandConfig` and `BasemeasureConfig`.
 function _emit_nested_latent_nt(
@@ -376,6 +392,9 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
         end
         push!(out, :(local $asym = $rhs))
     end
+    for (id, path) in l2.data_targets
+        push!(out, :(local $(sym_map[id]) = $(_emit_data_get(l2, path))))
+    end
 
     # Mode-specific accumulator setup
     is_ld_safe = cfgT <: LogdensityConfig{typeof(logdensityof)}
@@ -388,7 +407,7 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
     is_base = cfgT <: BasemeasureConfig
 
     lat_vars = Dict{SitePath,Symbol}()
-    defined_targets = copy(arg_id_set)
+    defined_targets = union(arg_id_set, keys(l2.data_targets))
 
     if is_ld_safe || is_ld_unsafe
         push!(out, :(local _ℓ = $(isempty(l2.site_paths) ? 0.0 : 0)))
@@ -429,6 +448,25 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
         end
     end
 
+    # `y[i] = x`, where this may be the first use of `y`
+    function emit_target_update!(stmts::Vector{Any}, s::L2Site, x_ex)
+        tsym = sym_map[s.target]
+        if s.target in defined_targets
+            push!(stmts, :($tsym = $(_emit_optic_set(tsym, s.optic, x_ex, sym_map))))
+            return
+        end
+        x_sym = gensym(:_x)
+        push!(stmts, :($x_sym = $x_ex))
+        init_ex = if s.source === SRC_OBS || s.source === SRC_PAR
+            :($_site_buffer($(_emit_data_get(l2, s.path)), $x_sym))
+        else
+            :($_throw_unallocated($(join(s.path.segments, "."))))
+        end
+        push!(stmts, :($tsym = $(_emit_optic_set(init_ex, s.optic, x_sym, sym_map))))
+        push!(defined_targets, s.target)
+        return
+    end
+
     function emit_site!(stmts::Vector{Any}, s::L2Site)
         d_raw = _emit_l1_expr(s.measure, sym_map)
         d_sym = gensym(:_d)
@@ -454,9 +492,7 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
                     push!(stmts, :($tsym = $xj_ex))
                     push!(defined_targets, s.target)
                 else
-                    init_c = s.target in defined_targets ? tsym : :(missing)
-                    push!(stmts, :($tsym = $(_emit_optic_set(init_c, s.optic, xj_ex, sym_map))))
-                    push!(defined_targets, s.target)
+                    emit_target_update!(stmts, s, xj_ex)
                 end
             end
 
@@ -477,8 +513,7 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
                     if s.optic isa L1IdentityOptic
                         push!(stmts, :($tsym = $xj_ex))
                     else
-                        init_c = s.target in defined_targets ? tsym : _emit_nested_get(:_obs, s.path)
-                        push!(stmts, :($tsym = $(_emit_optic_set(init_c, s.optic, xj_ex, sym_map))))
+                        emit_target_update!(stmts, s, xj_ex)
                     end
                     push!(defined_targets, s.target)
                 end
@@ -493,7 +528,7 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
                     base_c = if s.target in defined_targets
                         :(ifelse($lsym isa $_UnsetSite, $tsym, $lsym))
                     else
-                        :(ifelse($lsym isa $_UnsetSite, missing, $lsym))
+                        :($lsym isa $_UnsetSite ? $_throw_unallocated($(join(s.path.segments, "."))) : $lsym)
                     end
                     push!(stmts, :($lsym = $(_emit_optic_set(base_c, s.optic, zj_sym, sym_map))))
                 end
@@ -524,8 +559,7 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
                 if s.optic isa L1IdentityOptic
                     push!(stmts, :($tsym = $xj_sym))
                 else
-                    init_c = s.target in defined_targets ? tsym : :(missing)
-                    push!(stmts, :($tsym = $(_emit_optic_set(init_c, s.optic, xj_sym, sym_map))))
+                    emit_target_update!(stmts, s, xj_sym)
                 end
                 push!(defined_targets, s.target)
             end
@@ -562,8 +596,7 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
                 if s.optic isa L1IdentityOptic
                     push!(stmts, :($tsym = $xj_ex))
                 else
-                    init_c = s.target in defined_targets ? tsym : :(missing)
-                    push!(stmts, :($tsym = $(_emit_optic_set(init_c, s.optic, xj_ex, sym_map))))
+                    emit_target_update!(stmts, s, xj_ex)
                 end
                 push!(defined_targets, s.target)
             end
@@ -588,8 +621,7 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
                 if s.optic isa L1IdentityOptic
                     push!(stmts, :($tsym = $xj_ex))
                 else
-                    init_c = s.target in defined_targets ? tsym : :(missing)
-                    push!(stmts, :($tsym = $(_emit_optic_set(init_c, s.optic, xj_ex, sym_map))))
+                    emit_target_update!(stmts, s, xj_ex)
                 end
                 push!(defined_targets, s.target)
             end
@@ -600,7 +632,7 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
 
     # Check each `y[i] ~ …` that every iteration reaches, where `i` is the loop index and no
     # other site writes to `y`. As for any site, nothing is checked once the density is `-Inf`.
-    function emit_loop_shape_checks!(stmts::Vector{Any}, loop::L2MapLoop, dom_sym::Symbol)
+    function emit_loop_shape_checks!(stmts::Vector{Any}, loop::Union{L2MapLoop,L2UnfoldLoop}, dom_sym::Symbol)
         is_ld_safe || is_ld_unsafe || is_ld_def || return
         for st in loop.body.stmts
             st isa L2Site && site_counts[st.path] == 1 || continue
@@ -667,9 +699,12 @@ function emit_l3(l2::L2Model, @nospecialize(cfgT))::Expr
                 b_loop = Any[]
                 emit_region!(b_loop, s.body)
                 if s.is_for
+                    dom_sym = gensym(:_dom)
+                    push!(stmts, :($dom_sym = $(_emit_l1_expr(s.domain_or_cond, sym_map))))
+                    s.has_exit || emit_loop_shape_checks!(stmts, s, dom_sym)
                     loop_ex = Expr(
                         :for,
-                        Expr(:(=), sym_map[s.ivar::BindingId], _emit_l1_expr(s.domain_or_cond, sym_map)),
+                        Expr(:(=), sym_map[s.ivar::BindingId], dom_sym),
                         Expr(:block, b_loop...),
                     )
                     if s.inbounds

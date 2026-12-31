@@ -107,6 +107,8 @@ struct L2Model
     site_paths::Vector{SitePath}
     path_sources::Dict{SitePath,SiteSource}
     bindings::Dict{BindingId,BindingMeta}
+    # Arrays that are the data themselves (see `_find_data_targets`)
+    data_targets::Dict{BindingId,SitePath}
     body::L2Region
     has_return::Bool
     needs_params_tuple::Bool
@@ -144,6 +146,40 @@ function _known_non_submodel_measure(ex::L1Expr)::Bool
         return _known_non_submodel_measure(ex.result)
     end
     return false
+end
+
+"""
+    _find_data_targets(ir, arg_ids, reassigned, path_sources)
+
+The local arrays that `ir` fills with `y[i] ~ …` but never allocates, where the observations or
+parameters hold `y`. Such a variable can be the data's array: no copy, and nothing to write.
+
+This needs every `y[i]` to be the value of its site, so it excludes measures that may be
+submodels, and arrays that other code writes to.
+"""
+function _find_data_targets(ir::L1Model, arg_ids, reassigned, path_sources)
+    found = Dict{BindingId,SitePath}()
+    excluded = union(arg_ids, reassigned)
+    function visit(blk::L1Block)
+        for s in blk.stmts
+            if s isa L1Site
+                ok = s.optic isa L1IndexOptic &&
+                     path_sources[s.path] in (SRC_OBS, SRC_PAR) &&
+                     _known_non_submodel_measure(s.measure) &&
+                     get!(found, s.target, s.path) == s.path
+                ok || push!(excluded, s.target)
+            elseif s isa L1SetIndex
+                _collect_free_bindings_expr!(excluded, s.arr)
+            elseif s isa L1If
+                visit(s.then_body)
+                visit(s.else_body)
+            elseif s isa L1For || s isa L1While
+                visit(s.body)
+            end
+        end
+    end
+    visit(ir.body)
+    return filter!(p -> !(p.first in excluded), found)
 end
 
 function _config_consumes_params_or_return(@nospecialize(cfgT))::Symbol
@@ -356,6 +392,7 @@ function lower_to_l2(
         arg_sources[aid] = get(path_sources, p, SRC_ARG_DEFAULT)
     end
 
+    data_targets = _find_data_targets(ir, arg_id_set, reassigned_by_plain, path_sources)
     demand = _config_consumes_params_or_return(cfgT)
     needs_params_tuple = (demand === :return_or_params) && !ir.has_return
     readonly_eval = _config_is_readonly_eval(cfgT)
@@ -417,7 +454,7 @@ function lower_to_l2(
     )::Tuple{L2Stmt,Set{BindingId}}
         if s isa L1Site
             src_kind = path_sources[s.path]
-            is_live = s.target in live_after
+            is_live = s.target in live_after && !haskey(data_targets, s.target)
             may_sub = !_known_non_submodel_measure(s.measure)
 
             # Determine if `target` local variable actually needs updating!
@@ -581,7 +618,7 @@ function lower_to_l2(
         error("Tilde internal error: unhandled L1Stmt $(typeof(s))")
     end
 
-    init_defined = Set{BindingId}(ir.args)
+    init_defined = union(Set{BindingId}(ir.args), keys(data_targets))
     body_l2, _ = lower_block(ir.body, init_defined, live_at_exit)
 
     return L2Model(
@@ -593,6 +630,7 @@ function lower_to_l2(
         site_paths,
         path_sources,
         copy(ir.bindings),
+        data_targets,
         body_l2,
         ir.has_return,
         needs_params_tuple,

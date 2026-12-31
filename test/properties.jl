@@ -127,6 +127,22 @@ const ar1 = @model n begin
         y[t] ~ Normal(ρ * y[t-1], σ)
     end
 end
+# The same, without allocating `y`
+const ar1_bare = @model n begin
+    ρ ~ Uniform(-1.0, 1.0)
+    σ ~ Exponential(1.0)
+    y[1] ~ Normal(0.0, σ)
+    for t in 2:n
+        y[t] ~ Normal(ρ * y[t-1], σ)
+    end
+end
+const latent_pairs = @model n begin
+    σ ~ Exponential(1.0)
+    for i in 1:n
+        x[i] ~ Normal(0.0, σ)
+        y[i] ~ Normal(x[i], 1.0)
+    end
+end
 const beta_binomial = @model (a, b, n) begin
     p ~ Beta(a, b)
     k ~ Binomial(n, p)
@@ -176,6 +192,9 @@ normal_reference(μ, σ, y) =
             check("a scale outside the support is -Inf", location, scale, data) do μ, σ, y
                 logdensityof(m(length(y)) | (; y), (; μ, σ = -σ)) == -Inf
             end
+        end
+        check("allocating an array makes no difference", between(-0.99, 0.99), scale, vectors(location, 1, 12)) do ρ, σ, y
+            logdensityof(ar1(length(y)), (; ρ, σ, y)) == logdensityof(ar1_bare(length(y)), (; ρ, σ, y))
         end
         check("any floats at all: -Inf outside the support, never NaN, never an error",
             any_real, any_real, any_real, Data.Booleans()) do p, σ, x, k
@@ -240,7 +259,10 @@ normal_reference(μ, σ, y) =
             agrees(grouped((G = 4, group = group)) | (; y = randn(Xoshiro(s), length(group))), (; θ, σ))
         end
         check("AR(1)", between(-0.99, 0.99), scale, vectors(location, 1, 12)) do ρ, σ, y
-            agrees(ar1(length(y)) | (; y), (; ρ, σ))
+            agrees(ar1(length(y)) | (; y), (; ρ, σ)) && agrees(ar1_bare(length(y)) | (; y), (; ρ, σ))
+        end
+        check("a latent value for each datum", scale, vectors(Data.Vectors(location; min_size = 5, max_size = 5), 2)) do σ, xy
+            agrees(latent_pairs(5) | (; y = xy[2]), (; σ, x = xy[1]))
         end
     end
 
