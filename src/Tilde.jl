@@ -136,6 +136,7 @@ include("composability/pushforward.jl")
 include("composability/decorators.jl")
 include("composability/combinators.jl")
 include("composability/transforms.jl")
+include("composability/subsample.jl")
 
 Base.copy(m::AbstractModel) = m
 Base.copy(cl::ModelClosure) = model(cl)(rmap(_copy_arg, argvals(cl)))
