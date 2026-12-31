@@ -140,6 +140,35 @@ using StableRNGs
         @test keys(testvalue(m() | (x = true,))) == (:p,)
     end
 
+    @testset "`as` uses the observed values" begin
+        # The loop doesn't say how to allocate `y`, and needn't, because `y` is observed
+        loop = @model n begin
+            μ ~ Normal()
+            for i in 1:n
+                y[i] ~ Normal(μ, 1.0)
+            end
+        end
+        @test TV.dimension(as(loop(3) | (; y = [0.1, 0.2, 0.3]))) == 1
+
+        # Later sites see the observed `k`, not a draw of it
+        sized = @model begin
+            k ~ Poisson(3.0)
+            x ~ Normal()^k
+        end
+        @test TV.dimension(as(sized() | (; k = 7))) == 7
+
+        # One site of a submodel is observed
+        outer = @model inner begin
+            a ~ inner
+            z ~ Normal()^a.k
+        end
+        inner = @model begin
+            s ~ Exponential(1.0)
+            k ~ Poisson(3.0)
+        end
+        @test TV.dimension(as(outer(inner()) | (; a = (; k = 7)))) == 8
+    end
+
     @testset "basemeasure" begin
         @test basemeasure(m()) isa ProductMeasure
         @test basemeasure(m() | (x = true,)) isa ProductMeasure

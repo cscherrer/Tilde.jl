@@ -107,10 +107,19 @@ function measures(m::ModelClosure)
     measures(m, testvalue(m))
 end
 
-# The observed variables need values too, so use the closure
+# The observed variables need values too
 function measures(m::ModelPosterior)
     m = copy(m)
-    measures(m, testvalue(m.closure))
+    measures(m, _with_observations(testvalue(m), observations(m)))
+end
+
+# Like `merge`, but if only some sites of a submodel are observed, keep the others
+_with_observations(_, obs) = obs
+function _with_observations(latents::NamedTuple, obs::NamedTuple{N}) where {N}
+    merged = map(N, values(obs)) do name, o
+        haskey(latents, name) ? _with_observations(latents[name], o) : o
+    end
+    merge(latents, NamedTuple{N}(merged))
 end
 
 # Base.:|(m::AbstractMeasure, x) = Dirac(x)
