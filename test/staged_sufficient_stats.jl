@@ -285,8 +285,8 @@ end
         # loops over the `P = 4` coefficients only.
         @test any(v -> v isa MeasureTheory.SymbolicCodegen.LeastSquares, Tilde.staged_summaries(cld1))
         @test !holds_data(cld1, N)
-        @test staged_runner(cld1).computations[1] == 1
-        @test staged_runner(cld1).computations[2] == 1
+        @test MTS.preparation_counts(staged_runner(cld1))[1] == 1
+        @test MTS.preparation_counts(staged_runner(cld1))[2] == 1
 
         θ = (β = [0.9, -0.6, 0.4, 1.4], σ = 0.5)
         @test cld1(θ) ≈ logdensityof(post1, θ) rtol = 1e-12
@@ -296,15 +296,15 @@ end
         # Re-conditioning on new `y2` reuses `qr(X)`: the first stage was computed once
         y2 = copy(y1) .- 0.75
         cld2 = recondition(cld1, (; y = y2))
-        @test staged_runner(cld2).computations[1] == 1
-        @test staged_runner(cld2).computations[2] == 2
+        @test MTS.preparation_counts(staged_runner(cld2))[1] == 1
+        @test MTS.preparation_counts(staged_runner(cld2))[2] == 2
         @test cld2(θ) ≈ logdensityof(m_reg(X_mat) | (; y = y2), θ) rtol = 1e-12
 
         # In-place mutation of `y2` detected by content fingerprint on `recondition`!
         y2[1] += 25.0
         cld3 = recondition(cld2, (; y = y2))
-        @test staged_runner(cld3).computations[1] == 1
-        @test staged_runner(cld3).computations[2] == 3
+        @test MTS.preparation_counts(staged_runner(cld3))[1] == 1
+        @test MTS.preparation_counts(staged_runner(cld3))[2] == 3
         @test cld3(θ) ≈ logdensityof(m_reg(X_mat) | (; y = y2), θ) rtol = 1e-12
     end
 
