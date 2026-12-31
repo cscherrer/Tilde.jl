@@ -2,40 +2,45 @@ using Tilde
 using MeasureTheory
 using Documenter
 import Literate
+# Load these here so that precompiling them doesn't print anything into a page
+import CairoMakie, ForwardDiff, ZigZagBoomerang
 
-const DOCS_DIR = @__DIR__
-const LITERATE_DIR = joinpath(DOCS_DIR, "literate")
-const TUTORIALS_OUT = joinpath(DOCS_DIR, "src", "tutorials")
+const LITERATE_DIR = joinpath(@__DIR__, "literate")
+const TUTORIALS_OUT = joinpath(@__DIR__, "src", "tutorials")
+
+const EXAMPLES = [
+    "Robust regression" => "robust-regression",
+    "Logistic regression" => "logistic-regression",
+    "Eight schools" => "eight-schools",
+    "Change points" => "change-points",
+]
+
+const COMPOSING = [
+    "Models inside models" => "models-inside-models",
+    "Measurement models" => "measurement-models",
+    "Random functions" => "random-functions",
+    "Changing a model" => "changing-a-model",
+    "Sequences and time" => "sequences-and-time",
+]
+
+const EXACT_AND_FAST = [
+    "Exact answers" => "exact-answers",
+    "Fast log densities" => "fast-log-densities",
+    "Importance sampling" => "importance-sampling",
+    "Finding the variables that matter" => "sparse-regression",
+    "Sampling without all the data" => "subsampling",
+]
+
+const START = ["Getting started" => "getting-started", "Writing models" => "writing-models"]
 
 rm(TUTORIALS_OUT; recursive = true, force = true)
 mkpath(TUTORIALS_OUT)
-
-const STANDARD_WALKTHROUGHS = [
-    "Linear & Robust Regression" => "walkthrough-01-linear-and-robust-regression",
-    "Bayesian Logistic Regression" => "walkthrough-02-logistic-regression",
-    "Eight Schools Partial Pooling" => "walkthrough-03-eight-schools",
-    "Discrete Change-Point Detection" => "walkthrough-04-changepoint-detection",
-]
-
-const COMPOSABILITY_TUTORIALS = [
-    "Models as Building Blocks" => "06-models-as-building-blocks",
-    "Models Returning Functions & Measures" => "07-random-functions-and-measures",
-    "Model Transformations as Functions" => "08-model-transformations",
-    "Zero-Cost CAS Abstractions" => "09-zero-cost-cas-composability",
-]
-
-const TUTORIALS = [
-    "Programs as Measure Algebra" => "01-programs-as-measures",
-    "Exact Conditioning & Collapse" => "02-exact-conditioning-and-collapse",
-    "Importance Sampling via Radon–Nikodym" => "03-importance-sampling-logd",
-    "Sticky & Sparse Graphical PDMPs" => "04-sticky-and-sparse-pdmp",
-    "Plain Julia Without Compromise" => "05-zero-overhead-julia",
-]
-
-for (_, slug) in vcat(STANDARD_WALKTHROUGHS, COMPOSABILITY_TUTORIALS, TUTORIALS)
+for (_, slug) in [START; EXAMPLES; COMPOSING; EXACT_AND_FAST]
     input = joinpath(LITERATE_DIR, "$slug.jl")
     Literate.markdown(input, TUTORIALS_OUT; execute = true, documenter = true, credit = false)
 end
+
+tutorials(list) = [title => "tutorials/$slug.md" for (title, slug) in list]
 
 DocMeta.setdocmeta!(
     Tilde,
@@ -52,23 +57,15 @@ DocMeta.setdocmeta!(
 makedocs(;
     modules = [Tilde, MeasureTheory],
     remotes = Dict(pkgdir(MeasureTheory) => (Remotes.GitHub("JuliaMath", "MeasureTheory.jl"), "cas")),
-    format = Documenter.HTML(;
-        prettyurls = get(ENV, "CI", nothing) == "true",
-        assets = ["assets/mermaid.js"],
-    ),
+    format = Documenter.HTML(; prettyurls = get(ENV, "CI", nothing) == "true"),
     pages = [
         "Home" => "index.md",
-        "Getting Started" => "getting-started.md",
-        "Standard Walkthroughs" => [
-            title => "tutorials/$slug.md" for (title, slug) in STANDARD_WALKTHROUGHS
-        ],
-        "Closure Under Composition" => [
-            "Conceptual Overview" => "composability.md",
-            [title => "tutorials/$slug.md" for (title, slug) in COMPOSABILITY_TUTORIALS]...,
-        ],
-        "Showcase Tutorials" => [title => "tutorials/$slug.md" for (title, slug) in TUTORIALS],
-        "Compiler & Measure IR" => "compiler-ir.md",
-        "API Reference" => "api.md",
+        tutorials(START)...,
+        "Examples" => tutorials(EXAMPLES),
+        "Composing models" => ["Overview" => "composing.md", tutorials(COMPOSING)...],
+        "Exact and fast" => tutorials(EXACT_AND_FAST),
+        "How Tilde works" => "how-it-works.md",
+        "API reference" => "api.md",
     ],
     repo = Remotes.GitHub("cscherrer", "Tilde.jl"),
     sitename = "Tilde.jl",
