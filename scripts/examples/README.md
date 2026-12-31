@@ -1,6 +1,6 @@
 # Tilde examples
 
-Self-contained runnable examples exercising Tilde with MeasureTheory 0.20,
+Self-contained runnable examples exercising Tilde with MeasureTheory 0.21,
 Pathfinder, and ZigZagBoomerang on Julia 1.14. Each file defines a function and
 calls it at the bottom so it can be `include`d interactively from the REPL.
 

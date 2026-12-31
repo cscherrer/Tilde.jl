@@ -49,6 +49,9 @@ DocMeta.setdocmeta!(
     recursive = true,
 )
 
+# The API reference includes docstrings from MeasureTheory, and some have doctests.
+DocMeta.setdocmeta!(MeasureTheory, :DocTestSetup, :(using MeasureTheory); recursive = true)
+
 makedocs(;
     modules = [Tilde, MeasureTheory],
     remotes = Dict(pkgdir(MeasureTheory) => (Remotes.GitHub("JuliaMath", "MeasureTheory.jl"), "cas")),
