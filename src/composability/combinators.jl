@@ -21,12 +21,15 @@ end
 # 1. Higher-order measurement & errors-in-variables models
 
 """
-    observe
+    observe(prior = d, sensor = f)
 
-Higher-order observation `@model (prior, sensor)` that draws `x ~ prior`,
-passes `x` through stochastic kernel `y ~ sensor(x)`, and returns `y`.
-Because `observe` returns a first-class measure (`ModelClosure`), it can be
-applied to distributions, mixtures, models, or recursively to itself.
+Draw `x` from `prior`, and return a measurement `y ~ sensor(x)`. The result is a distribution like any
+other, so it can be the prior of another `observe`.
+
+```jldoctest
+julia> return_measure(observe(prior = Normal(0, 3), sensor = x -> Normal(x, 4)))
+Normal(μ = 0.0, σ = 5.0)
+```
 """
 const observe = @model (prior, sensor) begin
     x ~ prior
@@ -35,11 +38,10 @@ const observe = @model (prior, sensor) begin
 end
 
 """
-    errors_in_variables
+    errors_in_variables(xprior, measurement, response)
 
-Generic errors-in-variables combinator `@model (xprior, measurement, response)`
-separating predictor population structure (`x ~ xprior`), noisy predictor
-measurement (`xobs ~ measurement(x)`), and the response mechanism (`y ~ response(x)`).
+A regression where the inputs are also measured with error. The true inputs are `x ~ xprior`, you see
+`xobs ~ measurement(x)`, and the outputs are `y ~ response(x)`.
 """
 const errors_in_variables = @model (xprior, measurement, response) begin
     x ~ xprior
@@ -90,10 +92,9 @@ end
 """
     parameterize(m::Model, prior) -> Model
 
-Lift a subset (or all) of `m`'s arguments into stochastic parameters drawn from
-`prior` (a `NamedTuple`-valued measure, `ModelClosure`, 0-argument `Model`, or
-`Dirac((; ...))`), returning a new first-class `Model` over the remaining arguments
-that preserves all of `m`'s stochastic site names and return structure.
+Give some of the arguments of `m` a prior. `prior` is a model or distribution that returns a
+`NamedTuple`, and its names say which arguments to replace. The result is a model of the arguments
+that are left.
 """
 function parameterize(m::Model, prior)
     prior_m = _coerce_measure(prior)
@@ -201,31 +202,31 @@ end
 """
     add_functions(F, G)
 
-Pointwise sum `(f + g)(x) = f(x) + g(x)` of two independent random-function
-models or measures `F` and `G` (distinct from `F + G`, which denotes measure
-superposition rather than pushforward pointwise addition).
+The distribution of `x -> f(x) + g(x)`, where `f` and `g` are independent draws from the random
+functions `F` and `G`. This isn't the same as `F + G`, which adds the two measures.
 """
 add_functions(F, G) = _ADD_FUNCTIONS_MODEL(_coerce_measure(F), _coerce_measure(G))
 
 """
     multiply_functions(F, G)
 
-Pointwise product `(f * g)(x) = f(x) * g(x)` of two independent random-function
-models or measures `F` and `G`.
+The distribution of `x -> f(x) * g(x)`, where `f` and `g` are independent draws from the random
+functions `F` and `G`.
 """
 multiply_functions(F, G) = _MULTIPLY_FUNCTIONS_MODEL(_coerce_measure(F), _coerce_measure(G))
 
 """
     compose_functions(F, G)
 
-Function composition `(f ∘ g)(x) = f(g(x))` of two random-function models or measures.
+The distribution of `x -> f(g(x))`, where `f` and `g` are independent draws from the random functions
+`F` and `G`.
 """
 compose_functions(F, G) = _COMPOSE_FUNCTIONS_MODEL(_coerce_measure(F), _coerce_measure(G))
 
 """
     shift_functions(F, offset)
 
-Horizontal shift `x -> f(x - offset)` of a random-function model or measure `F`.
+Move the random function `F` sideways: `x -> f(x - offset)`.
 """
 shift_functions(F, offset) = _SHIFT_FUNCTIONS_MODEL(_coerce_measure(F), offset)
 shift_functions(offset::Real) = F -> shift_functions(F, offset)
@@ -233,7 +234,7 @@ shift_functions(offset::Real) = F -> shift_functions(F, offset)
 """
     scale_functions(F, c)
 
-Vertical scale `x -> c * f(x)` of a random-function model or measure `F`.
+Multiply the random function `F` by a constant: `x -> c * f(x)`.
 """
 scale_functions(F, c) = _SCALE_FUNCTIONS_MODEL(_coerce_measure(F), c)
 scale_functions(c::Real) = F -> scale_functions(F, c)
@@ -249,11 +250,10 @@ const _DIFF_FUNCTIONS_MODEL = @model (F, diff_op) begin
 end
 
 """
-    differentiate_functions(F; diff_op = _default_derivative)
+    differentiate_functions(F; diff_op)
 
-Transform a distribution over differentiable functions `F` into the distribution
-over their derivatives `x -> f'(x)` (pass `diff_op = ForwardDiff.derivative` for
-exact automatic differentiation).
+The distribution of the derivative `f'`, where `f` is a draw from the random function `F`. For
+automatic differentiation, use `diff_op = ForwardDiff.derivative`.
 """
 differentiate_functions(F; diff_op = _default_derivative) =
     _DIFF_FUNCTIONS_MODEL(_coerce_measure(F), diff_op)
@@ -270,9 +270,8 @@ end
 """
     exchangeable(population, n)
 
-Draw a random probability measure `μ ~ population` and generate `n` conditionally
-i.i.d. draws `x ~ μ^n` (a De Finetti exchangeable sequence). Repeated application
-yields arbitrarily deep multilevel hierarchical models without specialized syntax.
+Draw a distribution `μ ~ population`, and then draw `n` values from it: `x ~ μ^n`. Because they share
+`μ`, the values tell you about each other.
 """
 exchangeable(population, n::Integer) = _EXCHANGEABLE_MODEL(_coerce_measure(population), n)
 
@@ -456,10 +455,13 @@ end
 """
     independent(left, right)
 
-Construct a decomposable independent product `(; x = left, y = right)` of two
-measures or probabilistic circuits, supporting generative sampling, factorized
-`logdensityof`, `basemeasure`, `as`, decomposable [`marginal`](@ref), and
-distributive factorization via [`simplify_circuit`](@ref).
+Two independent variables together, as `(; x = left, y = right)`. With [`mixture`](@ref), you can build
+trees of these, which are called probabilistic circuits.
+
+```jldoctest
+julia> marginal(independent(Beta(2, 2), Normal(0, 1)), :x)
+Beta(α = 2, β = 2)
+```
 """
 independent(left, right) =
     CircuitProduct(_eval_component_measure(_coerce_measure(left)), _eval_component_measure(_coerce_measure(right)))
@@ -523,11 +525,8 @@ end
 """
     simplify_circuit(m)
 
-Apply measure-algebraic distributive factorization to probabilistic circuits built
-from [`mixture`](@ref) and [`independent`](@ref):
-- `∑_k w_k (μ_k ⊗ ν)  ==>  (∑_k w_k μ_k) ⊗ ν` (common right factor),
-- `∑_k w_k (μ ⊗ ν_k)  ==>  μ ⊗ (∑_k w_k ν_k)` (common left factor),
-- single-component mixture `mixture([1.0], [c]) ==> c`, and recursive bottom-up simplification.
+Factor out the parts that the branches of a [`mixture`](@ref) have in common. If every branch is
+`independent(μₖ, ν)` with the same `ν`, the result is `independent(mixture of μₖ, ν)`.
 """
 function simplify_circuit(m::CircuitProduct)
     return CircuitProduct(simplify_circuit(m.left), simplify_circuit(m.right))

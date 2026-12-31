@@ -224,7 +224,7 @@ function _try_invoke_bound_callable(fn, args::Vector{Any}; in_generated::Bool = 
             if res isa ModelClosure
                 return _collapse_multi_stage_return(return_measure_sym(res))
             elseif res isa AbstractMeasure || res isa MTS.SymTerm
-                return MTS.tosym(res)
+                return _traced_measure(res)
             end
         catch
         end
@@ -407,11 +407,10 @@ function return_measure_sym(mc::ModelClosure; in_generated::Bool = false)
 end
 
 """
-    symbolic_logdensity_rel(μ::AbstractConditionalModel, ν::AbstractConditionalModel, pt = MTS.variable(:tr))
+    symbolic_logdensity_rel(μ, ν, pt = MTS.variable(:tr))
 
-Construct and symbolically simplify the relative log-density (`LogDensityRel`) of
-Tilde model/posterior `μ` with respect to `ν` at trace point `pt`, canceling shared
-priors and shared hierarchical prefixes via `MeasureTheory.Symbolic.densityplan`.
+The log density of one model relative to another, as an expression. Anything that the two models share
+cancels, so you can use this to check what `logdensity_rel` has to compute.
 """
 function symbolic_logdensity_rel(
     μ::AbstractConditionalModel,

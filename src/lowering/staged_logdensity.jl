@@ -75,9 +75,10 @@ end
 """
     CompiledLogDensity
 
-The result of [`compile_logdensity`](@ref) for a model it could stage: a function of a
-`NamedTuple` of parameters. Whatever depends only on the data was computed ahead of time by a
-`MeasureTheory.Symbolic.StagedRunner`. Use [`recondition`](@ref) when the data changes.
+The result of [`compile_logdensity`](@ref). It's a function of a `NamedTuple` of parameters.
+
+When it prints, `precomputed` is the number of values that it computed from the data ahead of time, and
+`loops` is the number of loops over the data that it still needs for each evaluation.
 """
 struct CompiledLogDensity{B<:MTS.BoundStagedCallable,F,CM<:AbstractConditionalModel} <:
        AbstractCompiledLogDensity
@@ -102,7 +103,10 @@ staged_summaries(cld::CompiledLogDensity) = map(last, MTS.prepared_values(cld.bo
 MeasureTheory.as(cld::CompiledLogDensity) = as(cld.cm)
 
 function Base.show(io::IO, cld::CompiledLogDensity)
-    print(io, "CompiledLogDensity(", cld.workspace.plan, ")")
+    plan = cld.workspace.plan
+    precomputed = length(MTCodegen.prepared_bindings(plan))
+    loops = count(s -> s.stage == MTS.STAGE_EVAL, plan.schedules)
+    print(io, "CompiledLogDensity(precomputed = ", precomputed, ", loops = ", loops, ")")
 end
 
 function _infer_dim_hint!(dims::Dict{MTS.Variable,Any}, v::MTS.Variable, val)
@@ -221,25 +225,30 @@ function _warn_removed_keywords(; stabilize, unroll_threshold)
 end
 
 """
-    compile_logdensity(
-        cm::AbstractConditionalModel;
-        workload::MTS.Workload = MTS.Workload(),
-        optimize::Bool = true,
-        group_covariates::Bool = false,
-    ) -> AbstractCompiledLogDensity
+    compile_logdensity(post; group_covariates = false)
 
-Compile the log-density of `cm` (`ModelPosterior` `m(args) | obs` or unconditioned
-`ModelClosure` `m(args)`) into a function of a `NamedTuple` of parameters. Whatever depends
-only on the model's arguments and the data is computed once, ahead of time, by
-`MeasureTheory.Symbolic`.
+Compile the log density of a model into a fast function of its parameters. Anything that depends only
+on the data is computed once, ahead of time. For a linear regression that's everything, so the time for
+each evaluation doesn't depend on the amount of data.
 
-The result is a [`CompiledLogDensity`](@ref) if the model can be staged, and a
-[`FallbackCompiledLogDensity`](@ref) that evaluates the model directly otherwise. Check with
-[`is_staged`](@ref), and see why with [`fallback_reason`](@ref). Data for which the
-log-density is an error, such as an array of the wrong length, is an error here already.
+Use [`recondition`](@ref) when the data changes, [`explain_logdensity`](@ref) to see what the compiler
+did, and [`is_staged`](@ref) and [`fallback_reason`](@ref) to check whether staging succeeded.
 
-`group_covariates = true` also groups rows that have the same inputs. The keywords
-`stabilize` and `unroll_threshold` are deprecated and have no effect.
+`group_covariates = true` also groups rows that have the same inputs.
+
+```jldoctest
+julia> m = @model n begin
+           μ ~ Normal(0, 1)
+           y ~ Normal(μ, 1)^n
+       end;
+
+julia> post = m(3) | (y = [1.0, 2.0, 3.0],);
+
+julia> ℓ = compile_logdensity(post);
+
+julia> ℓ((μ = 1.5,)) ≈ logdensityof(post, (μ = 1.5,))
+true
+```
 """
 function compile_logdensity(
     cm::AbstractConditionalModel;
@@ -371,15 +380,12 @@ function recondition(ws::StagedLogDensityWorkspace, cm::AbstractConditionalModel
 end
 
 """
-    recondition(cld::CompiledLogDensity, new_cm::AbstractConditionalModel) -> CompiledLogDensity
-    recondition(cld::CompiledLogDensity, new_obs::NamedTuple) -> CompiledLogDensity
+    recondition(ℓ, post)
+    recondition(ℓ, data::NamedTuple)
 
-Refresh `cld` for updated observations `new_obs` or a re-conditioned model `new_cm`,
-without compiling anything. Summaries whose inputs haven't changed (e.g. `qr(X)` of the
-model's arguments) are reused; the runner fingerprints the inputs to tell.
-
-The result uses the data arrays without copying them. After changing one in place, call
-`recondition` again.
+Update a compiled log density for new data. This doesn't compile anything, and it reuses the work that
+depended only on the model's arguments. After changing an input array in place, call `recondition`
+again.
 """
 recondition(cld::CompiledLogDensity, new_cm::AbstractConditionalModel) =
     recondition(cld.workspace, new_cm)

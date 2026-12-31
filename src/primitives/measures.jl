@@ -114,12 +114,26 @@ function measures(m::ModelPosterior)
 end
 
 # Like `merge`, but if only some sites of a submodel are observed, keep the others
-_with_observations(_, obs) = obs
-function _with_observations(latents::NamedTuple, obs::NamedTuple{N}) where {N}
-    merged = map(N, values(obs)) do name, o
-        haskey(latents, name) ? _with_observations(latents[name], o) : o
+@inline _with_observations(_, obs) = obs
+@generated function _with_observations(latents::NamedTuple{L}, obs::NamedTuple{N}) where {L,N}
+    merged = [n in L ? :(_with_observations(latents.$n, obs.$n)) : :(obs.$n) for n in N]
+    return :(merge(latents, NamedTuple{$N}(($(merged...),))))
+end
+
+# The entries of `nt` with no observed value. What's left of a submodel may be empty, and then it's
+# left out too.
+_drop_observed(nt::NamedTuple, ::NamedTuple{()}) = nt
+function _drop_observed(nt::NamedTuple, obs::NamedTuple)
+    kept = Pair{Symbol,Any}[]
+    for (k, v) in pairs(nt)
+        if !haskey(obs, k)
+            push!(kept, k => v)
+        elseif v isa NamedTuple && obs[k] isa NamedTuple
+            rest = _drop_observed(v, obs[k])
+            isempty(rest) || push!(kept, k => rest)
+        end
     end
-    merge(latents, NamedTuple{N}(merged))
+    return (; kept...)
 end
 
 # Base.:|(m::AbstractMeasure, x) = Dirac(x)

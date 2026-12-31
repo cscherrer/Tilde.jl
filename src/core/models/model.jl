@@ -53,7 +53,12 @@ function Base.convert(::Type{Expr}, m::Model)
     striplines(q).args[1]
 end
 
-Base.show(io::IO, m::Model) = print(io, convert(Expr, m))
+function Base.show(io::IO, m::Model)
+    args = m.args
+    print(io, "@model ")
+    isempty(args) || print(io, length(args) == 1 ? only(args) : Expr(:tuple, args...), " ")
+    print(io, display_body(m.body, getmodule(m)))
+end
 
 type2model(::Type{Model{A,Tag,Id}}) where {A,Tag,Id} = Model{A,Tag,Id}()
 
@@ -78,6 +83,31 @@ function expand_model(
     return Model(mod, args, lifted_expr, ir)
 end
 
+"""
+    @model args begin
+        ...
+    end
+
+Define a model. The body is ordinary Julia code, except that `x ~ d` says that `x` comes from the
+distribution `d`. `args` can be one name, a tuple of names like `(x, n)`, or left out.
+
+Call the model with its arguments, and use `|` to say what you observed. What the model returns is up to
+you. Without a `return`, it returns all of its variables.
+
+```jldoctest
+julia> coin = @model n begin
+           p ~ Beta(2, 2)
+           heads ~ Binomial(n, p)
+       end;
+
+julia> post = coin(10) | (heads = 7,);
+
+julia> marginal(post, :p)
+Beta(α = 9, β = 5)
+```
+
+See also [`sample`](@ref), [`marginal`](@ref), and [`predictive`](@ref).
+"""
 macro model(vs::Expr, expr::Expr)
     @assert vs.head == :tuple
     @assert expr.head == :block

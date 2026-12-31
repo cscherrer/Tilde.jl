@@ -296,9 +296,19 @@ end
     round_to(μ, resolution)
     round_to(resolution)
 
-Push measure or model `μ` forward through grid rounding `x -> round(x / resolution) * resolution`
-(preserving `Int` draws when `resolution == 1` is an integer), supporting exact
-`rand`, `insupportof`, and interval-integrated `logdensityof` over `CountingBase()`.
+The distribution of a draw from `μ` after it's rounded to the nearest multiple of `resolution`. The
+probability of each value is the total probability of everything that rounds to it. The second form
+returns a function of `μ`.
+
+```jldoctest
+julia> scale = round_to(Normal(0.0, 1.0), 0.5);
+
+julia> logdensityof(scale, 0.5)
+-1.744877856955915
+
+julia> logdensityof(scale, 0.3)
+-Inf
+```
 """
 function round_to(μ::AbstractMeasure, resolution::Real)
     resolution > 0 || throw(ArgumentError("round_to resolution must be positive, got $resolution"))
@@ -320,9 +330,12 @@ end
     add_noise(μ, noise)
     add_noise(noise)
 
-Convolve measure or model `μ` additively with independent noise `noise`
-(`x ~ μ; ε ~ noise; return x + ε`). When `μ` and `noise` admit symbolic convolution
-(e.g. Gaussians or `Dirac`), `return_measure` and `logdensityof` collapse analytically.
+The distribution of `x + ε`, where `x ~ μ` and `ε ~ noise`. The second form returns a function of `μ`.
+
+```jldoctest
+julia> return_measure(add_noise(Normal(0, 3), Normal(0, 4)))
+Normal(μ = 0.0, σ = 5.0)
+```
 """
 add_noise(μ, noise) = _ADD_NOISE_MODEL(_coerce_measure(μ), _coerce_measure(noise))
 add_noise(noise) = μ -> add_noise(μ, noise)
@@ -409,9 +422,8 @@ end
     quantize(μ, edges)
     quantize(edges)
 
-Quantize scalar draws from `μ` against sorted bin boundaries `edges`, mapping interior
-values to bin midpoints `0.5 * (edges[k] + edges[k + 1])` and clamping outside values
-to `[first(edges), last(edges)]`, with exact `rand`, `insupportof`, and `logdensityof`.
+Put draws from `μ` into bins. A value between two edges becomes the midpoint of its bin, and a value
+outside becomes the nearest edge. The second form returns a function of `μ`.
 """
 function quantize(μ::AbstractMeasure, edges::AbstractVector{<:Real})
     length(edges) >= 2 || throw(ArgumentError("quantize requires at least 2 bin edges"))
