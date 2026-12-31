@@ -4,6 +4,17 @@ CurrentModule = Tilde
 
 # Getting Started
 
+## Installation
+
+Tilde needs Julia 1.14, which is a release candidate for now. With [juliaup](https://github.com/JuliaLang/juliaup), run `juliaup add rc`, start `julia +rc`, and install Tilde from GitHub:
+
+```julia
+using Pkg
+Pkg.add(url = "https://github.com/cscherrer/Tilde.jl")
+```
+
+`Pkg.add("Tilde")` installs the 2022 release, which is very different and doesn't load on Julia 1.14.
+
 ## Defining and Evaluating Models
 
 A Tilde `@model` defines a parameterized family of measures. Applying a `Model` to arguments constructs a `ModelClosure` (itself a `MeasureBase.AbstractMeasure`), and conditioning with `|` constructs a `ModelPosterior`:
