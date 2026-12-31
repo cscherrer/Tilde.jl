@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Models Returning Functions &amp; Measures · Tilde.jl</title><meta name="title" content="Models Returning Functions &amp; Measures · Tilde.jl"/><meta property="og:title" content="Models Returning Functions &amp; Measures · Tilde.jl"/><meta property="twitter:title" content="Models Returning Functions &amp; Measures · Tilde.jl"/><meta name="description" content="Documentation for Tilde.jl."/><meta property="og:description" content="Documentation for Tilde.jl."/><meta property="twitter:description" content="Documentation for Tilde.jl."/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script><script src="../../assets/mermaid.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Tilde.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><a class="tocitem" href="../../getting-started/">Getting Started</a></li><li><span class="tocitem">Standard Walkthroughs</span><ul><li><a class="tocitem" href="../walkthrough-01-linear-and-robust-regression/">Linear &amp; Robust Regression</a></li><li><a class="tocitem" href="../walkthrough-02-logistic-regression/">Bayesian Logistic Regression</a></li><li><a class="tocitem" href="../walkthrough-03-eight-schools/">Eight Schools Partial Pooling</a></li><li><a class="tocitem" href="../walkthrough-04-changepoint-detection/">Discrete Change-Point Detection</a></li></ul></li><li><span class="tocitem">Closure Under Composition</span><ul><li><a class="tocitem" href="../../composability/">Conceptual Overview</a></li><li><a class="tocitem" href="../06-models-as-building-blocks/">Models as Building Blocks</a></li><li class="is-active"><a class="tocitem" href>Models Returning Functions &amp; Measures</a><ul class="internal"><li><a class="tocitem" href="#1.-Distributions-Over-Functions-and-Agnostic-Observation-Models"><span>1. Distributions Over Functions &amp; Agnostic Observation Models</span></a></li><li><a class="tocitem" href="#2.-Algebraic-Composition-of-Random-Functions"><span>2. Algebraic Composition of Random Functions</span></a></li><li><a class="tocitem" href="#3.-Models-Returning-Probability-Measures-and-Sharing-vs-Resampling"><span>3. Models Returning Probability Measures &amp; Sharing vs Resampling</span></a></li><li><a class="tocitem" href="#4.-Multilevel-Hierarchy-via-Repeated-exchangeable"><span>4. Multilevel Hierarchy via Repeated <code>exchangeable</code></span></a></li></ul></li><li><a class="tocitem" href="../08-model-transformations/">Model Transformations as Functions</a></li><li><a class="tocitem" href="../09-zero-cost-cas-composability/">Zero-Cost CAS Abstractions</a></li></ul></li><li><span class="tocitem">Showcase Tutorials</span><ul><li><a class="tocitem" href="../01-programs-as-measures/">Programs as Measure Algebra</a></li><li><a class="tocitem" href="../02-exact-conditioning-and-collapse/">Exact Conditioning &amp; Collapse</a></li><li><a class="tocitem" href="../03-importance-sampling-logd/">Importance Sampling via Radon–Nikodym</a></li><li><a class="tocitem" href="../04-sticky-and-sparse-pdmp/">Sticky &amp; Sparse Graphical PDMPs</a></li><li><a class="tocitem" href="../05-zero-overhead-julia/">Plain Julia Without Compromise</a></li></ul></li><li><a class="tocitem" href="../../compiler-ir/">Compiler &amp; Measure IR</a></li><li><a class="tocitem" href="../../api/">API Reference</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Closure Under Composition</a></li><li class="is-active"><a href>Models Returning Functions &amp; Measures</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Models Returning Functions &amp; Measures</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl/blob/main/docs/literate/07-random-functions-and-measures.jl" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Models-Returning-Functions-and-Probability-Measures"><a class="docs-heading-anchor" href="#Models-Returning-Functions-and-Probability-Measures">Models Returning Functions and Probability Measures</a><a id="Models-Returning-Functions-and-Probability-Measures-1"></a><a class="docs-heading-anchor-permalink" href="#Models-Returning-Functions-and-Probability-Measures" title="Permalink"></a></h1><p>Closure under composition becomes genuinely distinctive when models return
+<strong>callable functions</strong> or <strong>probability measures</strong> as ordinary first-class values.</p><pre><code class="language-julia hljs">using Tilde
+using ForwardDiff
+using Random: Xoshiro
+using Statistics: mean, std
+</code></pre><h2 id="1.-Distributions-Over-Functions-and-Agnostic-Observation-Models"><a class="docs-heading-anchor" href="#1.-Distributions-Over-Functions-and-Agnostic-Observation-Models">1. Distributions Over Functions &amp; Agnostic Observation Models</a><a id="1.-Distributions-Over-Functions-and-Agnostic-Observation-Models-1"></a><a class="docs-heading-anchor-permalink" href="#1.-Distributions-Over-Functions-and-Agnostic-Observation-Models" title="Permalink"></a></h2><p>Instead of hard-coding design matrices into a regression API, a <code>@model</code> can
+return a <strong>callable function</strong> directly — and an observation model
+<code>noisy_observations</code> can consume <em>any</em> measure over functions without changing
+a single line:</p><pre><code class="language-julia hljs">random_line = @model begin
+    α ~ Normal(0.0, 2.0)
+    β ~ Normal(0.0, 2.0)
+    return x -&gt; α + β * x
+end;
+
+random_quadratic = @model begin
+    a ~ Normal(0.0, 1.0)
+    b ~ Normal(0.0, 1.0)
+    c ~ Normal(0.0, 1.2)
+    return x -&gt; a + b * x + c * x^2
+end;
+
+random_fourier_series = @model begin
+    a1 ~ Normal(0.0, 0.7)
+    b1 ~ Normal(0.0, 0.7)
+    a2 ~ Normal(0.0, 0.35)
+    b2 ~ Normal(0.0, 0.35)
+    return x -&gt; a1 * cos(2π * x) + b1 * sin(2π * x) + a2 * cos(4π * x) + b2 * sin(4π * x)
+end;
+
+noisy_observations = @model (functions, x, σ) begin
+    f ~ functions
+    y ~ For(x) do xi
+        Normal(f(xi), σ)
+    end
+    return y
+end;</code></pre><p>Sampling callable functions directly from all three function priors shows what
+<code>noisy_observations</code> sees when we swap its <code>functions</code> argument:</p><p><img src="../07-random-functions-and-measures-7.svg" alt/></p><h3 id="Conditioning-to-Obtain-a-Posterior-Over-Functions"><a class="docs-heading-anchor" href="#Conditioning-to-Obtain-a-Posterior-Over-Functions">Conditioning to Obtain a Posterior Over Functions</a><a id="Conditioning-to-Obtain-a-Posterior-Over-Functions-1"></a><a class="docs-heading-anchor-permalink" href="#Conditioning-to-Obtain-a-Posterior-Over-Functions" title="Permalink"></a></h3><p>Conditioning <code>noisy_observations</code> on data <code>y_data</code> and calling <a href="../../api/#Tilde.marginal-Tuple{Tilde.ModelClosure, Any}"><code>marginal</code></a><code>(post, :f)</code>
+produces a <strong>posterior measure over functions</strong> — which can immediately be
+passed back into <code>noisy_observations</code> at new inputs <code>new_x</code>:</p><pre><code class="language-julia hljs">x_grid = collect(range(-1.5, 1.5; length = 25))
+y_data = 1.4 .- 0.8 .* x_grid .+ 0.06 .* randn(Xoshiro(10), length(x_grid))
+
+posterior_functions = marginal(
+    noisy_observations(functions = random_line(), x = x_grid, σ = 0.06) | (y = y_data,),
+    :f,
+)
+
+new_x  = [2.0, 2.3, 3.0]
+future = noisy_observations(functions = posterior_functions, x = new_x, σ = 0.1)
+
+f_post = rand(Xoshiro(42), posterior_functions)
+(sampled_f_at_2_3 = round(f_post(2.3); digits = 3), truth_at_2_3 = 1.4 - 0.8 * 2.3)</code></pre><pre><code class="nohighlight hljs">(sampled_f_at_2_3 = -0.429, truth_at_2_3 = -0.43999999999999995)</code></pre><p>Plotting prior function draws alongside <code>posterior_functions</code> and future
+<span>$\pm 2\,\text{sd}$</span> forecasts:</p><p><img src="../07-random-functions-and-measures-11.svg" alt/></p><h2 id="2.-Algebraic-Composition-of-Random-Functions"><a class="docs-heading-anchor" href="#2.-Algebraic-Composition-of-Random-Functions">2. Algebraic Composition of Random Functions</a><a id="2.-Algebraic-Composition-of-Random-Functions-1"></a><a class="docs-heading-anchor-permalink" href="#2.-Algebraic-Composition-of-Random-Functions" title="Permalink"></a></h2><p>Functional combinators — <a href="../../api/#Tilde.add_functions-Tuple{Any, Any}"><code>add_functions</code></a>, <a href="../../api/#Tilde.multiply_functions-Tuple{Any, Any}"><code>multiply_functions</code></a>,
+<a href="../../api/#Tilde.compose_functions-Tuple{Any, Any}"><code>compose_functions</code></a>, <a href="../../api/#Tilde.shift_functions-Tuple{Any, Any}"><code>shift_functions</code></a>, <a href="../../api/#Tilde.scale_functions-Tuple{Any, Any}"><code>scale_functions</code></a>,
+and <a href="../../api/#Tilde.differentiate_functions-Tuple{Any}"><code>differentiate_functions</code></a> — compose random functions directly.
+Adding a linear trend and Fourier seasonality stays affine-Gaussian (admitting
+exact closed-form <code>marginal(post, :f)</code>), while multiplying or differentiating
+random functions remains seamlessly executable:</p><blockquote><p><em>A mathematical optimization should increase the set of efficiently executable
+models, not restrict the set of expressible models.</em></p></blockquote><pre><code class="language-julia hljs">signal   = add_functions(random_line(), random_fourier_series())
+ts_times = collect(range(0.0, 2.0; length = 40))
+ts_obs   = sin.(2π .* ts_times) .+ 0.5 .* ts_times
+
+ts_post_fns = marginal(
+    noisy_observations(functions = signal, x = ts_times, σ = 0.1) | (y = ts_obs,),
+    :f,
+)
+
+non_gaussian_product = multiply_functions(random_line(), random_quadratic())
+deriv_quadratic = differentiate_functions(random_quadratic(); diff_op = ForwardDiff.derivative);
+</code></pre><p><img src="../07-random-functions-and-measures-13.svg" alt/></p><h2 id="3.-Models-Returning-Probability-Measures-and-Sharing-vs-Resampling"><a class="docs-heading-anchor" href="#3.-Models-Returning-Probability-Measures-and-Sharing-vs-Resampling">3. Models Returning Probability Measures &amp; Sharing vs Resampling</a><a id="3.-Models-Returning-Probability-Measures-and-Sharing-vs-Resampling-1"></a><a class="docs-heading-anchor-permalink" href="#3.-Models-Returning-Probability-Measures-and-Sharing-vs-Resampling" title="Permalink"></a></h2><p>A <code>@model</code> can return an entire probability distribution — a random <code>Bernoulli</code>
+coin, a random <code>Normal</code>, or a random <span>$K$</span>-component <code>mixture</code>:</p><pre><code class="language-julia hljs">random_coin = @model (a, b) begin
+    p ~ Beta(a, b)
+    return Bernoulli(p)
+end;
+
+random_mixture = @model K begin
+    w ~ Dirichlet(ones(K))
+    μs ~ Normal(0.0, 2.5)^K
+    return mixture(w, [Normal(μs[k], 0.45) for k in 1:K])
+end;</code></pre><p>Scope now distinguishes <strong>sharing</strong> one sampled measure across <span>$n$</span> draws
+(<code>shared_heads</code>, collapsing to <code>BetaBinomial</code>) from <strong>resampling</strong> a fresh
+measure per draw (<code>fresh_heads</code>, collapsing to <code>Binomial</code>):</p><p class="math-container">\[\int \mu^{\otimes n}\,\Pi(d\mu) \quad\neq\quad \left(\int \mu\,\Pi(d\mu)\right)^{\otimes n}\]</p><pre><code class="language-julia hljs">shared_heads = @model (population, n) begin
+    μ ~ population
+    x ~ μ^n
+    return sum(x)
+end;
+
+single_flip = @model population begin
+    μ ~ population
+    z ~ μ
+    return z
+end;
+
+fresh_heads = @model (population, n) begin
+    x ~ For(1:n) do i
+        single_flip(population)
+    end
+    return sum(x)
+end;
+
+n_flips, a0, b0 = 12, 2.0, 3.0
+law_shared = return_measure(shared_heads(random_coin(a0, b0), n_flips))
+law_fresh  = return_measure(fresh_heads(random_coin(a0, b0), n_flips))
+(law_shared, law_fresh)</code></pre><pre><code class="nohighlight hljs">(BetaBinomial(n = 12, α = 2.0, β = 3.0), Binomial(n = 12, p = 0.4))</code></pre><p>Plotting random mixture densities sampled from <code>random_mixture(3)</code> alongside
+the exact <code>BetaBinomial</code> vs <code>Binomial</code> total-heads distributions:</p><p><img src="../07-random-functions-and-measures-19.svg" alt/></p><h2 id="4.-Multilevel-Hierarchy-via-Repeated-exchangeable"><a class="docs-heading-anchor" href="#4.-Multilevel-Hierarchy-via-Repeated-exchangeable">4. Multilevel Hierarchy via Repeated <code>exchangeable</code></a><a id="4.-Multilevel-Hierarchy-via-Repeated-exchangeable-1"></a><a class="docs-heading-anchor-permalink" href="#4.-Multilevel-Hierarchy-via-Repeated-exchangeable" title="Permalink"></a></h2><p>Because <a href="../../api/#Tilde.exchangeable-Tuple{Any, Integer}"><code>exchangeable</code></a><code>(population, n)</code> accepts any measure over measures,
+applying it repeatedly constructs 3-level hierarchical populations (students
+nested within schools nested within districts) without any special multilevel DSL:</p><pre><code class="language-julia hljs">school_population = @model μ_district begin
+    μ_school ~ Normal(μ_district, 0.65)
+    return Normal(μ_school, 0.25)
+end;
+
+district_population = @model begin
+    μ_district ~ Normal(0.0, 2.2)
+    return return_measure(exchangeable(school_population(μ_district), 5))
+end;
+
+districts_3lvl = @model begin
+    d1 ~ exchangeable(school_population(-2.4), 5)
+    d2 ~ exchangeable(school_population( 0.2), 5)
+    d3 ~ exchangeable(school_population( 2.6), 5)
+    return [d1, d2, d3]
+end;
+
+sample_districts = predict(Xoshiro(12), exchangeable(district_population(), 3))
+round.([mean(d) for d in sample_districts]; digits = 2)</code></pre><pre><code class="nohighlight hljs">3-element Vector{Float64}:
+ 1.42
+ 2.1
+ 1.49</code></pre><p>Drawing 12 students per school across 5 schools in each of 3 districts makes
+the nested variance components immediately visible:</p><p><img src="../07-random-functions-and-measures-23.svg" alt/></p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../06-models-as-building-blocks/">« Models as Building Blocks</a><a class="docs-footer-nextpage" href="../08-model-transformations/">Model Transformations as Functions »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Thursday 31 December 2026 02:24">Thursday 31 December 2026</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
