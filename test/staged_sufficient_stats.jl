@@ -429,13 +429,11 @@ end
         post_bc = m_bcast(X_mat) | (; y = y_vec)
         cld_bc = compile_logdensity(post_bc)
         @test is_staged(cld_bc)
-        # MeasureTheory#cas evaluates `X * β` for each evaluation of this form, so the evaluation
-        # reads the data and allocates. The loop form below doesn't.
-        @test_broken !holds_data(cld_bc, N)
+        @test !holds_data(cld_bc, N)
         θ_flat = (α = 9.9, β = [0.55, -1.1, 0.45, 0.85], σ = 0.25)
         @test cld_bc(θ_flat) ≈ logdensityof(post_bc, θ_flat) rtol = 1e-12
         cld_bc(θ_flat)
-        @test_broken (@allocated cld_bc(θ_flat)) == 0
+        @test (@allocated cld_bc(θ_flat)) == 0
 
         # 15c. Explicit hand-written nested `for j in axes(X, 2)` accumulation loop (no `dot` or `*`!)
         m_nested_loop = @model X begin
@@ -456,16 +454,15 @@ end
         @test !holds_data(cld_nl, N)
         @test cld_nl(θ_flat) ≈ cld_bc(θ_flat) rtol = 1e-12
         cld_nl(θ_flat)
-        # 16 bytes, inside MeasureTheory's evaluation
-        @test_broken (@allocated cld_nl(θ_flat)) == 0
+        @test (@allocated cld_nl(θ_flat)) == 0
 
         # 15d. Both QR (`prefer_qr = true`) and Cauchy/Fubini/Tabulate Gram (`prefer_qr = false`) + multi-matrix WLS
         cld_gram = compile_logdensity(post_bc; workload = MTS.Workload(prefer_qr = false))
         @test is_staged(cld_gram)
-        @test_broken !holds_data(cld_gram, N)
+        @test !holds_data(cld_gram, N)
         @test cld_gram(θ_flat) ≈ cld_bc(θ_flat) rtol = 1e-11
         cld_gram(θ_flat)
-        @test_broken (@allocated cld_gram(θ_flat)) == 0
+        @test (@allocated cld_gram(θ_flat)) == 0
 
         m_wls2 = @model (X, Z, s) begin
             α ~ Normal(0.0, 10.0)
@@ -480,9 +477,7 @@ end
         post_wls2 = m_wls2((X = X_mat, Z = Z_mat, s = s_weights)) | (; y = y_wls)
         cld_wls2 = compile_logdensity(post_wls2)
         @test is_staged(cld_wls2)
-        # MeasureTheory#cas doesn't summarize per-row noise scales `s[i] * σ` yet, so each
-        # evaluation is a pass over the data.
-        @test_broken !holds_data(cld_wls2, N)
+        @test !holds_data(cld_wls2, N)
         θ_wls2 = (α = 9.8, β = [0.5, -1.1, 0.3, 0.8], γ = [-0.4, 0.6], σ = 0.35)
         @test cld_wls2(θ_wls2) ≈ logdensityof(post_wls2, θ_wls2) rtol = 1e-12
         cld_wls2(θ_wls2)
