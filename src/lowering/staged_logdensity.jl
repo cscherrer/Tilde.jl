@@ -3,8 +3,6 @@
 # `MeasureTheory.Symbolic.compile_measure_logdensity`, `StagedRunner` and
 # `bind_stages!`.
 
-const MTCodegen = MeasureTheory.SymbolicCodegen
-
 abstract type AbstractCompiledLogDensity end
 
 """
@@ -91,19 +89,16 @@ end
 
 @inline (cld::CompiledLogDensity)(pars::NamedTuple) = cld.bound(; cld.flatten(pars)...)
 
-# Whether the bound data could be summarized. If not, for example when it is outside the
-# support, `cld.bound` evaluates the definition. `fast` is internal to MeasureTheory.
-_has_fast_path(b::MTS.BoundStagedCallable) = getfield(b, :fast) !== nothing
-
-is_staged(cld::CompiledLogDensity) =
-    MTCodegen.is_optimized(cld.workspace.plan) && _has_fast_path(cld.bound)
+# If the bound data can't be summarized, for example because it is outside the support,
+# `cld.bound` evaluates the definition.
+is_staged(cld::CompiledLogDensity) = MTS.is_optimized(cld.workspace.plan) && MTS.has_summaries(cld.bound)
 fallback_reason(::CompiledLogDensity) = nothing
 staged_plan(cld::CompiledLogDensity) = cld.workspace.plan
 staged_runner(cld::CompiledLogDensity) = cld.workspace.runner
 
 # The values computed from the data before the parameters are known, for tests and
-# diagnostics. `frozen_env` is internal to MeasureTheory.
-staged_summaries(cld::CompiledLogDensity) = values(getfield(cld.bound, :frozen_env))
+# diagnostics
+staged_summaries(cld::CompiledLogDensity) = map(last, MTS.prepared_values(cld.bound))
 MeasureTheory.as(cld::CompiledLogDensity) = as(cld.cm)
 
 function Base.show(io::IO, cld::CompiledLogDensity)
@@ -208,9 +203,9 @@ end
 
 # The latents in the order in which the plan takes its parameters, so that passing them needs
 # no reordering. Latents that the log-density doesn't depend on go last; the plan accepts but
-# ignores them. (`plan.define` is the plan's function for its definition.)
+# ignores them.
 function _parameter_order(plan::MTS.StagedPlan, latent_keys)
-    taken = Symbol[MTS.var_name(v) for v in plan.define.arguments[2]]
+    taken = collect(MTS.parameter_names(plan))
     return Symbol[filter(in(latent_keys), taken); filter(!in(taken), collect(latent_keys))]
 end
 
