@@ -6,7 +6,7 @@
 #     julia --project=. bouncy_ss.jl
 using Tilde
 using Tilde: TV, as
-using MeasureBase: MeasureBase, AbstractMeasure, GenContext, insupportof, rand_impl
+using MeasureTheory.MeasureBase: MeasureBase, AbstractMeasure, GenContext, insupportof, rand_impl
 using ForwardDiff
 using ForwardDiff: Dual
 using Optim: optimize, minimizer, ConjugateGradient

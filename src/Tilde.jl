@@ -8,7 +8,8 @@ using Reexport: @reexport
 using MeasureTheory: insert, delete # Accessors exports these names too
 import MeasureTheory:
     Categorical, contaminate, zero_inflate, censor, truncated, missing_at_random, mixture, markov_chain, normalize_and_mass
-using MeasureBase: productmeasure
+using MeasureTheory: MeasureBase
+using MeasureTheory.MeasureBase: productmeasure
 using LinearAlgebra: normalize
 export normalize
 
