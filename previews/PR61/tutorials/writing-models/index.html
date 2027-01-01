@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Writing models · Tilde.jl</title><meta name="title" content="Writing models · Tilde.jl"/><meta property="og:title" content="Writing models · Tilde.jl"/><meta property="twitter:title" content="Writing models · Tilde.jl"/><meta name="description" content="Documentation for Tilde.jl."/><meta property="og:description" content="Documentation for Tilde.jl."/><meta property="twitter:description" content="Documentation for Tilde.jl."/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Tilde.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><a class="tocitem" href="../getting-started/">Getting started</a></li><li class="is-active"><a class="tocitem" href>Writing models</a><ul class="internal"><li><a class="tocitem" href="#Repeating-a-distribution"><span>Repeating a distribution</span></a></li><li><a class="tocitem" href="#Loops-with-memory"><span>Loops with memory</span></a></li><li><a class="tocitem" href="#Functions"><span>Functions</span></a></li><li><a class="tocitem" href="#Probabilities-near-0-and-1"><span>Probabilities near 0 and 1</span></a></li><li><a class="tocitem" href="#Priors-that-aren&#39;t-probabilities"><span>Priors that aren&#39;t probabilities</span></a></li><li><a class="tocitem" href="#When-the-data-doesn&#39;t-fit"><span>When the data doesn&#39;t fit</span></a></li></ul></li><li><span class="tocitem">Examples</span><ul><li><a class="tocitem" href="../robust-regression/">Robust regression</a></li><li><a class="tocitem" href="../logistic-regression/">Logistic regression</a></li><li><a class="tocitem" href="../eight-schools/">Eight schools</a></li><li><a class="tocitem" href="../change-points/">Change points</a></li></ul></li><li><span class="tocitem">Composing models</span><ul><li><a class="tocitem" href="../../composing/">Overview</a></li><li><a class="tocitem" href="../models-inside-models/">Models inside models</a></li><li><a class="tocitem" href="../measurement-models/">Measurement models</a></li><li><a class="tocitem" href="../random-functions/">Random functions</a></li><li><a class="tocitem" href="../changing-a-model/">Changing a model</a></li><li><a class="tocitem" href="../sequences-and-time/">Sequences and time</a></li></ul></li><li><span class="tocitem">Exact and fast</span><ul><li><a class="tocitem" href="../exact-answers/">Exact answers</a></li><li><a class="tocitem" href="../fast-log-densities/">Fast log densities</a></li><li><a class="tocitem" href="../importance-sampling/">Importance sampling</a></li><li><a class="tocitem" href="../sparse-regression/">Finding the variables that matter</a></li><li><a class="tocitem" href="../subsampling/">Sampling without all the data</a></li></ul></li><li><a class="tocitem" href="../../how-it-works/">How Tilde works</a></li><li><a class="tocitem" href="../../api/">API reference</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li class="is-active"><a href>Writing models</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Writing models</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl/blob/main/docs/literate/writing-models.jl" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Writing-models"><a class="docs-heading-anchor" href="#Writing-models">Writing models</a><a id="Writing-models-1"></a><a class="docs-heading-anchor-permalink" href="#Writing-models" title="Permalink"></a></h1><p>The body of a <code>@model</code> is Julia code, with one addition: <code>x ~ d</code> says that <code>x</code> is drawn from the
+distribution <code>d</code>. This page covers what you can write there.</p><pre><code class="language-julia hljs">using Tilde
+using Random: Xoshiro</code></pre><h2 id="Repeating-a-distribution"><a class="docs-heading-anchor" href="#Repeating-a-distribution">Repeating a distribution</a><a id="Repeating-a-distribution-1"></a><a class="docs-heading-anchor-permalink" href="#Repeating-a-distribution" title="Permalink"></a></h2><p>There are three ways to describe many values at once. Use a power when they all have the same
+distribution:</p><pre><code class="language-julia hljs">iid = @model n begin
+    x ~ Normal(0, 1)^n
+end
+rand(Xoshiro(1), iid(3))</code></pre><pre><code class="nohighlight hljs">(x = [-0.07058313895389791, 0.5314767537831963, -0.806852326006714],)</code></pre><p>Use <code>For</code> when the distribution depends on an index or on some data:</p><pre><code class="language-julia hljs">indexed = @model μ begin
+    x ~ For(μ) do m
+        Normal(m, 1)
+    end
+end
+rand(Xoshiro(1), indexed([0.0, 10.0, 20.0]))</code></pre><pre><code class="nohighlight hljs">(x = [-0.07058313895389791, 10.531476753783195, 19.193147673993288],)</code></pre><p>Or write an ordinary loop. Allocate the array first, so that Tilde knows its size:</p><pre><code class="language-julia hljs">looped = @model μ begin
+    x = zeros(length(μ))
+    for i in eachindex(μ)
+        x[i] ~ Normal(μ[i], 1)
+    end
+end
+rand(Xoshiro(1), looped([0.0, 10.0, 20.0]))</code></pre><pre><code class="nohighlight hljs">(x = [-0.07058313895389791, 10.531476753783195, 19.193147673993288],)</code></pre><p>These two are the same model to Tilde. When the steps of a loop don&#39;t depend on each other, it
+finds that out for itself, and does whatever it would do with <code>For</code>.</p><h2 id="Loops-with-memory"><a class="docs-heading-anchor" href="#Loops-with-memory">Loops with memory</a><a id="Loops-with-memory-1"></a><a class="docs-heading-anchor-permalink" href="#Loops-with-memory" title="Permalink"></a></h2><p>A step can also depend on the one before:</p><pre><code class="language-julia hljs">walk = @model n begin
+    x = zeros(n)
+    x[1] ~ Normal(0, 1)
+    for t in 2:n
+        x[t] ~ Normal(x[t-1], 1)
+    end
+end
+rand(Xoshiro(1), walk(4))</code></pre><pre><code class="nohighlight hljs">(x = [-0.07058313895389791, 0.46089361482929836, -0.3459587111774156, 2.1110326228058773],)</code></pre><p><code>if</code> and <code>while</code> work too, so a model can decide as it goes how much to draw. Here <code>n</code> counts the
+tries until the first success:</p><pre><code class="language-julia hljs">tries = @model p begin
+    n = 0
+    done = false
+    while !done
+        n += 1
+        done ~ Bernoulli(p)
+    end
+    return n
+end
+[predict(Xoshiro(s), tries(0.2)) for s in 1:8]</code></pre><pre><code class="nohighlight hljs">8-element Vector{Int64}:
+  1
+  1
+  4
+ 13
+  3
+  2
+  6
+  2</code></pre><h2 id="Functions"><a class="docs-heading-anchor" href="#Functions">Functions</a><a id="Functions-1"></a><a class="docs-heading-anchor-permalink" href="#Functions" title="Permalink"></a></h2><p>Call any Julia function, or define one inside the model. A model can even return a function, as in
+<a href="../random-functions/">Random functions and distributions</a>:</p><pre><code class="language-julia hljs">curve = @model x begin
+    a ~ Normal(0, 1)
+    b ~ Normal(0, 1)
+    f(t) = a * sin(t) + b * cos(t)
+    y ~ For(xi -&gt; Normal(f(xi), 0.1), x)
+end
+rand(Xoshiro(1), curve([0.0, 1.0])).y</code></pre><pre><code class="nohighlight hljs">2-element Vector{Float64}:
+ 0.45079152118252486
+ 0.4734635855363347</code></pre><p>There is one thing to avoid. If a variable changes after a function captures it, Julia has to store
+it in a box, and code that uses it gets slow without telling you:</p><pre><code class="language-julia hljs">@model begin
+    s = 1.0
+    f = x -&gt; x + s
+    s = 2.0
+    y ~ Normal(f(0.0), 1)
+end</code></pre><p>Tilde stops you instead, and says how to fix it:</p><pre><code class="nohighlight hljs">BoxedCaptureError: `s` is captured by a closure in this model and assigned after the
+closure is created. Lambdas, `do` blocks, local functions, comprehensions and generators
+in a model capture the values of variables when they are created, so the closure would
+not see the new value, while a Julia closure would: the model would silently compute
+something else. To fix this, assign `s` only before the closure is created (give a later
+value a new name), or, if the closure must see every assignment, write it as
+`@allow_boxed_captures(closure)`, which keeps `s` in an untyped `Ref`, like Julia&#39;s
+`Core.Box` (slower).
+</code></pre><h2 id="Probabilities-near-0-and-1"><a class="docs-heading-anchor" href="#Probabilities-near-0-and-1">Probabilities near 0 and 1</a><a id="Probabilities-near-0-and-1-1"></a><a class="docs-heading-anchor-permalink" href="#Probabilities-near-0-and-1" title="Permalink"></a></h2><p>Distributions take several parameterizations. For a probability that comes from a linear
+predictor, give <code>Bernoulli</code> or <code>Binomial</code> the logit directly:</p><pre><code class="language-julia hljs">clicks = @model x begin
+    β ~ Normal(0, 2)
+    y ~ For(xi -&gt; Bernoulli(logitp = β * xi), x)
+end;</code></pre><p>If you write out the inverse logit yourself, Tilde notices and uses the logit anyway. That matters
+when <code>1 / (1 + exp(-η))</code> would round to 1:</p><pre><code class="language-julia hljs">by_hand = @model η begin
+    y ~ Bernoulli(1 / (1 + exp(-η)))
+end
+logdensityof(by_hand(50.0), (y = false,))</code></pre><pre><code class="nohighlight hljs">-50.0</code></pre><pre><code class="language-julia hljs">logdensityof(Bernoulli(1 / (1 + exp(-50.0))), false)</code></pre><pre><code class="nohighlight hljs">-Inf</code></pre><h2 id="Priors-that-aren&#39;t-probabilities"><a class="docs-heading-anchor" href="#Priors-that-aren&#39;t-probabilities">Priors that aren&#39;t probabilities</a><a id="Priors-that-aren&#39;t-probabilities-1"></a><a class="docs-heading-anchor-permalink" href="#Priors-that-aren&#39;t-probabilities" title="Permalink"></a></h2><p>A model describes a measure, and its total mass doesn&#39;t have to be 1. <code>Lebesgue()</code> is a flat prior
+on the real line:</p><pre><code class="language-julia hljs">flat = @model y begin
+    μ ~ Lebesgue()
+    y ~ For(yi -&gt; Normal(μ, 1), y)
+end;</code></pre><h2 id="When-the-data-doesn&#39;t-fit"><a class="docs-heading-anchor" href="#When-the-data-doesn&#39;t-fit">When the data doesn&#39;t fit</a><a id="When-the-data-doesn&#39;t-fit-1"></a><a class="docs-heading-anchor-permalink" href="#When-the-data-doesn&#39;t-fit" title="Permalink"></a></h2><p>A value the model can&#39;t produce has log density <code>-Inf</code>:</p><pre><code class="language-julia hljs">positive = @model n begin
+    x ~ Exponential(1)^n
+end
+logdensityof(positive(2), (x = [1.0, -1.0],))</code></pre><pre><code class="nohighlight hljs">-Inf</code></pre><p>Data of the wrong type or size is a mistake, so it throws an error. Here <code>x</code> has three elements
+instead of two:</p><pre><code class="language-julia hljs">logdensityof(positive(2), (x = [1.0, 1.0, 1.0],))</code></pre><pre><code class="nohighlight hljs">ArgumentError: Expected data of size (2,), got size (3,)
+</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../getting-started/">« Getting started</a><a class="docs-footer-nextpage" href="../robust-regression/">Robust regression »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Friday 1 January 2027 23:36">Friday 1 January 2027</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
