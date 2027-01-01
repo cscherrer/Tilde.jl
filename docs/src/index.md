@@ -71,7 +71,7 @@ When there is no exact answer, [`sample`](@ref) draws from the posterior, and
 **For exact results and speed:**
 
 - [Exact answers](tutorials/exact-answers.md): marginals, evidence, and integrating variables out
-- [Fast log densities](tutorials/fast-log-densities.md): a million data points in a few nanoseconds
+- [Fast log densities](tutorials/fast-log-densities.md): a million data points in nanoseconds
 - [Importance sampling](tutorials/importance-sampling.md): cancel what two models share
 - [Finding the variables that matter](tutorials/sparse-regression.md): coefficients that are exactly zero
 - [Sampling without all the data](tutorials/subsampling.md): correct posteriors from 500 rows at a time
