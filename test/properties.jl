@@ -174,6 +174,17 @@ normal_reference(μ, σ, y) =
     logdensityof(Normal(0.0, 3.0), μ) + logdensityof(Exponential(1.0), σ) +
     sum(v -> logdensityof(Normal(μ, σ), v), y; init = 0.0)
 
+function beta_binomial_law(a, b, n, k, p)
+    post = beta_binomial(a, b, n) | (; k)
+    updated = marginal(post, :p)
+    updated isa Beta || return false
+    (; α, β) = MeasureBase.paramsof(updated)
+    # Count failures exactly. Adding n to b first can round away part of b,
+    # so allow roundoff in that shape while checking the evidence separately.
+    return α == a + k && isapprox(β, b + (n - k); rtol = 1e-12) &&
+        approx(logdensityof(post, (; p)), log_evidence(post) + logdensityof(updated, p))
+end
+
 ###############################################################################
 
 @testset "Property tests" begin
@@ -267,11 +278,10 @@ normal_reference(μ, σ, y) =
     end
 
     @testset "Bayes' rule" begin
+        # A single success leaves the failure shape unchanged.
+        @test beta_binomial_law(nextfloat(0.1), nextfloat(0.1), 1, 1, 0.01)
         check("Beta-Binomial posterior and evidence", scale, scale, Data.Integers(1, 30), seed, probability) do a, b, n, s, p
-            k = rand(Xoshiro(s), 0:n)
-            post = beta_binomial(a, b, n) | (; k)
-            marginal(post, :p) == Beta(a + k, b + n - k) &&
-                approx(logdensityof(post, (; p)), log_evidence(post) + logdensityof(marginal(post, :p), p))
+            beta_binomial_law(a, b, n, rand(Xoshiro(s), 0:n), p)
         end
         check("Normal-Normal: joint = evidence × posterior", location, scale, scale, location, location) do m, s, τ, y, μ
             post = normal_normal(m, s, τ) | (; y)
@@ -283,7 +293,7 @@ normal_reference(μ, σ, y) =
             update = bayesian_update(p -> Bernoulli(p))
             post(xs) = MeasureBase.paramsof(foldl(update, xs; init = Beta(a, b)))
             k, n = count(bits), length(bits)
-            all(xs -> approx(collect(post(xs)), [a + k, b + n - k]), (bits, reverse(bits)))
+            all(xs -> approx(collect(post(xs)), [a + k, b + (n - k)]), (bits, reverse(bits)))
         end
         check("hidden Markov evidence is the sum over paths", vectors(probability, 3), vectors(between(0.0, 3.0), 3)) do (q, p1, p2), y
             w, P = [q, 1 - q], [p1 1-p1; p2 1-p2]
