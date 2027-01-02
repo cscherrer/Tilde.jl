@@ -70,6 +70,10 @@ struct StagedLogDensityWorkspace
     latent_keys::Tuple{Vararg{Symbol}}
     # Takes the (possibly nested) `NamedTuple` of parameters to the flat one the plan expects
     flatten::Any
+    # What the plan contains, see `_compiled_parts`, and the options that it was compiled with
+    sites::Vector{SitePath}
+    parts::Union{UInt,Nothing}
+    options::NamedTuple
 end
 
 """
@@ -199,6 +203,38 @@ function _pack_data_dict(
     return out
 end
 
+# These arguments are a part of the compiled program. The others are passed to it as data.
+_is_compiled_in(arg) = arg isa Union{Function,AbstractModel,AbstractMeasure}
+
+# A fingerprint of what the compiled program of `cm` contains: the model, the arguments above, and which
+# variables are observed. It's `nothing` if we can't look into an argument completely.
+function _compiled_parts(cm::AbstractConditionalModel, sites::Vector{SitePath})::Union{UInt,Nothing}
+    h = hash(typeof(model(cm)))
+    for (k, v) in pairs(argvals(cm))
+        h = hash(k, h)
+        _is_compiled_in(v) || continue
+        h = _fingerprint(v, h)
+        h === nothing && return nothing
+    end
+    obs = observations(cm)
+    for p in sites
+        h = hash(_extract_path_val(obs, p) === nothing, h)
+    end
+    return h
+end
+
+# MeasureTheory's `fingerprint` doesn't look into the fields of functions and measures
+function _fingerprint(v, h::UInt)
+    _is_compiled_in(v) && !isbits(v) || return MeasureTheory.SymbolicCodegen.fingerprint(v, h)
+    h = hash(typeof(v), h)
+    for i in 1:nfields(v)
+        isdefined(v, i) || return nothing
+        h = _fingerprint(getfield(v, i), h)
+        h === nothing && return nothing
+    end
+    return h
+end
+
 # `(pars) -> (; a = pars.a, b_c = pars.b.c, ...)`, with the keys in the order of `names`
 function _flatten_parameters_expr(names, lat_path_of::Dict{Symbol,SitePath})
     fields = [_nested_getprop_expr(:_pars, lat_path_of[k].segments) for k in names]
@@ -279,7 +315,7 @@ function compile_logdensity(
     for (k, v_sym) in sem.arg_vars
         if haskey(av, k)
             val = getproperty(av, k)
-            if val isa Function || val isa AbstractModel || val isa AbstractMeasure
+            if _is_compiled_in(val)
                 trace_m = _subst_var_incl_symcall_op(trace_m, v_sym, val)
             else
                 arg_vars[k] = v_sym
@@ -291,7 +327,7 @@ function compile_logdensity(
     trace_m = _resolve_bound_callables(trace_m)
     for k in keys(av)
         val = getproperty(av, k)
-        if !(val isa Function || val isa AbstractModel || val isa AbstractMeasure)
+        if !_is_compiled_in(val)
             haskey(arg_vars, k) || (arg_vars[k] = MTS.variable(k))
         end
     end
@@ -372,9 +408,10 @@ function compile_logdensity(
     flatten = lifted_function(mod, _flatten_parameters_expr(order, lat_path_of))
     ws = StagedLogDensityWorkspace(
         mod, plan, runner, arg_vars, obs_paths, lat_vars, latent_keys, flatten,
+        sem.site_order, _compiled_parts(cm, sem.site_order), (; workload, optimize, group_covariates),
     )
     return try
-        recondition(ws, cm)
+        _bind(ws, cm)
     catch e
         _rethrow_fatal(e)
         # As for `logdensityof`, data of the wrong shape or type is an error.
@@ -383,7 +420,7 @@ function compile_logdensity(
     end
 end
 
-function recondition(ws::StagedLogDensityWorkspace, cm::AbstractConditionalModel)
+function _bind(ws::StagedLogDensityWorkspace, cm::AbstractConditionalModel)
     bound = MTS.bind_stages!(ws.runner, _pack_data_dict(cm, ws.arg_vars, ws.obs_paths))
     return CompiledLogDensity(bound, ws.flatten, cm, ws)
 end
@@ -392,16 +429,23 @@ end
     recondition(ℓ, post)
     recondition(ℓ, data::NamedTuple)
 
-Update a compiled log density for new data. This doesn't compile anything, and it reuses the work that
-depended only on the model's arguments. After changing an input array in place, call `recondition`
-again.
-"""
-recondition(cld::CompiledLogDensity, new_cm::AbstractConditionalModel) =
-    recondition(cld.workspace, new_cm)
+Update a compiled log density for new data. New observed values, numbers and arrays don't compile
+anything, and the work that depended only on the model's arguments is reused. After changing an input
+array in place, call `recondition` again.
 
-function recondition(cld::CompiledLogDensity, new_obs::NamedTuple)
-    base_cl = cld.cm isa ModelPosterior ? cld.cm.closure : cld.cm
-    return recondition(cld.workspace, base_cl | new_obs)
+If anything else is different, it compiles again, with the same options: another model, another function,
+measure or model as an argument, or other observed variables.
+"""
+function recondition(cld::CompiledLogDensity, new_cm::AbstractConditionalModel)
+    ws = cld.workspace
+    parts = _compiled_parts(new_cm, ws.sites)
+    parts !== nothing && parts == ws.parts && return _bind(ws, new_cm)
+    return compile_logdensity(new_cm; ws.options...)
+end
+
+function recondition(ℓ::AbstractCompiledLogDensity, new_obs::NamedTuple)
+    base_cl = ℓ.cm isa ModelPosterior ? ℓ.cm.closure : ℓ.cm
+    return recondition(ℓ, base_cl | new_obs)
 end
 
 recondition(f::FallbackCompiledLogDensity, new_cm::AbstractConditionalModel) =

@@ -89,6 +89,8 @@ end
         @test explain_logdensity(post).fallback_reason == fallback_reason(cld)
         @test cld((μ = 0.3,)) ≈ logdensityof(post, (μ = 0.3,))
         @test fallback_reason(recondition(cld, m() | (y = 2.0,))) == fallback_reason(cld)
+        # New data alone are enough, as for a staged density
+        @test recondition(cld, (; y = 2.0))((μ = 0.3,)) ≈ logdensityof(m() | (; y = 2.0), (μ = 0.3,))
     end
 
     @testset "Removed keywords still work, with a deprecation" begin
@@ -506,5 +508,87 @@ end
         @test cld_ar1(θ_ar1) ≈ logdensityof(post_ar1, θ_ar1) rtol = 1e-12
         cld_ar1(θ_ar1)
         @test (@allocated cld_ar1(θ_ar1)) == 0
+    end
+end
+
+@testset "`recondition` is the same as compiling again" begin
+    through = @model f begin
+        a ~ Normal()
+        x ~ f(a)
+    end
+    unrelated = @model f begin
+        a ~ Normal()
+        x ~ Normal(a, 5)
+    end
+    from = @model d begin
+        a ~ d
+        x ~ Normal(a, 1)
+    end
+    part = @model c begin
+        y ~ Normal(c, 1)
+    end
+    outer = @model p begin
+        z ~ p
+        x ~ Normal(z.y, 1)
+    end
+    two = @model begin
+        a ~ Normal()
+        b ~ Normal()
+        x ~ Normal(a + b, 1)
+    end
+    times(c) = a -> Normal(c * a, 1)
+    times_sum(v) = a -> Normal(sum(v) * a, 1)
+    x = (; x = 0.5)
+    pars = (; a = 1.0, b = 0.1, z = (; y = 0.2))
+    @testset "$what" for (what, old, new) in (
+        ("a function that captures another value", through(times(2.0)) | x, through(times(3.0)) | x),
+        ("another function", through(times(2.0)) | x, through(a -> Normal(a, 2)) | x),
+        ("another model", through(times(2.0)) | x, unrelated(times(2.0)) | x),
+        ("a measure", from(Normal(0, 1)) | x, from(Normal(0, 3)) | x),
+        ("a submodel", outer(part(1.0)) | x, outer(part(2.0)) | x),
+        ("one more observed", two() | x, two() | (; x = 0.5, b = 2.0)),
+        ("one less observed", two() | (; x = 0.5, b = 2.0), two() | x),
+    )
+        compiled = compile_logdensity(old)
+        @test is_staged(compiled)
+        @test compiled(pars) ≈ logdensityof(old, pars)
+        again = recondition(compiled, new)
+        @test is_staged(again)
+        @test again(pars) ≈ logdensityof(new, pars)
+        # And back
+        @test recondition(again, old)(pars) ≈ logdensityof(old, pars)
+    end
+    @test recondition(compile_logdensity(two() | x), (; x = 0.5, b = 2.0))(pars) ≈
+          logdensityof(two() | (; x = 0.5, b = 2.0), pars)
+    all_pars = (; a = 1.0, b = 0.1, x = 0.5)
+    @test recondition(compile_logdensity(two() | x), two())(all_pars) ≈ logdensityof(two(), all_pars)
+
+    # A function can also capture an array that changes
+    v = [1.0, 1.0]
+    post = through(times_sum(v)) | x
+    compiled = compile_logdensity(post)
+    v .= 3.0
+    @test recondition(compiled, post)(pars) ≈ logdensityof(post, pars)
+    @test recondition(compiled, (; x = 0.7))(pars) ≈ logdensityof(through(times_sum(v)) | (; x = 0.7), pars)
+
+    # The options stay the same
+    unoptimized = compile_logdensity(through(times(2.0)) | x; optimize = false)
+    @test !is_staged(recondition(unoptimized, through(times(3.0)) | x))
+
+    # New data and numbers don't compile anything
+    numbers = @model (s, n) begin
+        a ~ Normal(0, s)
+        x ~ Normal(a, 1)^n
+    end
+    for (old, new) in (
+        (through(times(2.0)) | x, through(times(2.0)) | (; x = 0.7)),
+        (through(times_sum(v)) | x, through(times_sum(v)) | (; x = 0.7)),
+        (numbers(1.0, 2) | (; x = [0.1, 0.2]), numbers(2.0, 3) | (; x = [0.1, 0.2, 0.3])),
+        (from(Normal(0, 1)) | x, from(Normal(0, 1)) | (; x = 0.7)),
+    )
+        compiled = compile_logdensity(old)
+        again = recondition(compiled, new)
+        @test staged_runner(again) === staged_runner(compiled)
+        @test again(pars) ≈ logdensityof(new, pars)
     end
 end
