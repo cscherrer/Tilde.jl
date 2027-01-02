@@ -1,4 +1,4 @@
-import MeasureBase: logdensity_rel, logdensity_rel_def
+import MeasureTheory.MeasureBase: logdensity_rel, logdensity_rel_def
 
 function _condition_sym_for_staging(
     μ_sym,

@@ -1,5 +1,5 @@
 # Tilde's primitives on MeasureBase 0.15's extension points.
-using MeasureBase: MeasureBase
+using MeasureTheory: MeasureBase
 using StableRNGs
 
 @testset "Primitives" begin

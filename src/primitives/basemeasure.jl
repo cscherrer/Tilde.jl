@@ -1,4 +1,4 @@
-import MeasureBase: basemeasure
+import MeasureTheory.MeasureBase: basemeasure
 
 struct BasemeasureConfig end
 

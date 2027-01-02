@@ -1,5 +1,5 @@
-using MeasureBase: GenContext, get_rng, ConstantRNG, rand_impl
-using MeasureBase: PowerMeasure, pwr_base, pwr_size, asnonstatic, SizeLike
+using MeasureTheory.MeasureBase: GenContext, get_rng, ConstantRNG, rand_impl
+using MeasureTheory.MeasureBase: PowerMeasure, pwr_base, pwr_size, asnonstatic, SizeLike
 
 # `ctx` carries the RNG and the precision
 struct RandConfig{C<:GenContext} <: AbstractConfig
