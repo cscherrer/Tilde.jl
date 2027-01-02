@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Sampling without all the data · Tilde.jl</title><meta name="title" content="Sampling without all the data · Tilde.jl"/><meta property="og:title" content="Sampling without all the data · Tilde.jl"/><meta property="twitter:title" content="Sampling without all the data · Tilde.jl"/><meta name="description" content="Documentation for Tilde.jl."/><meta property="og:description" content="Documentation for Tilde.jl."/><meta property="twitter:description" content="Documentation for Tilde.jl."/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Tilde.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><a class="tocitem" href="../getting-started/">Getting started</a></li><li><a class="tocitem" href="../writing-models/">Writing models</a></li><li><span class="tocitem">Examples</span><ul><li><a class="tocitem" href="../robust-regression/">Robust regression</a></li><li><a class="tocitem" href="../logistic-regression/">Logistic regression</a></li><li><a class="tocitem" href="../eight-schools/">Eight schools</a></li><li><a class="tocitem" href="../change-points/">Change points</a></li></ul></li><li><span class="tocitem">Composing models</span><ul><li><a class="tocitem" href="../../composing/">Overview</a></li><li><a class="tocitem" href="../models-inside-models/">Models inside models</a></li><li><a class="tocitem" href="../measurement-models/">Measurement models</a></li><li><a class="tocitem" href="../random-functions/">Random functions</a></li><li><a class="tocitem" href="../changing-a-model/">Changing a model</a></li><li><a class="tocitem" href="../sequences-and-time/">Sequences and time</a></li></ul></li><li><span class="tocitem">Exact and fast</span><ul><li><a class="tocitem" href="../exact-answers/">Exact answers</a></li><li><a class="tocitem" href="../fast-log-densities/">Fast log densities</a></li><li><a class="tocitem" href="../importance-sampling/">Importance sampling</a></li><li><a class="tocitem" href="../sparse-regression/">Finding the variables that matter</a></li><li class="is-active"><a class="tocitem" href>Sampling without all the data</a><ul class="internal"><li><a class="tocitem" href="#The-model"><span>The model</span></a></li><li><a class="tocitem" href="#Rewrite-the-loop"><span>Rewrite the loop</span></a></li><li><a class="tocitem" href="#Make-the-estimates-better"><span>Make the estimates better</span></a></li><li><a class="tocitem" href="#Run-the-sampler"><span>Run the sampler</span></a></li><li><a class="tocitem" href="#Is-it-right?"><span>Is it right?</span></a></li></ul></li></ul></li><li><a class="tocitem" href="../../how-it-works/">How Tilde works</a></li><li><a class="tocitem" href="../../api/">API reference</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Exact and fast</a></li><li class="is-active"><a href>Sampling without all the data</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Sampling without all the data</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/cscherrer/Tilde.jl/blob/main/docs/literate/subsampling.jl" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Sampling-without-all-the-data"><a class="docs-heading-anchor" href="#Sampling-without-all-the-data">Sampling without all the data</a><a id="Sampling-without-all-the-data-1"></a><a class="docs-heading-anchor-permalink" href="#Sampling-without-all-the-data" title="Permalink"></a></h1><p>Suppose you have a lot of data, and each step of your sampler reads all of it. That&#39;s slow. Could a
+step use a small random part of the data instead, and still get the right posterior?</p><p>It can, with the right sampler. This example comes from Moritz Schauer, who wrote it for the
+<a href="https://github.com/cscherrer/Tilde.jl/pull/24">first version of Tilde</a> using his package
+<a href="https://github.com/mschauer/ZigZagBoomerang.jl">ZigZagBoomerang.jl</a>.</p><pre><code class="language-julia hljs">using Tilde
+using Tilde: as
+using ForwardDiff, ZigZagBoomerang
+using ZigZagBoomerang: LocalBound
+using ZigZagBoomerang.PDMats: PDMat
+using LinearAlgebra
+using Random: Xoshiro
+using Statistics: mean, std, quantile</code></pre><h2 id="The-model"><a class="docs-heading-anchor" href="#The-model">The model</a><a id="The-model-1"></a><a class="docs-heading-anchor-permalink" href="#The-model" title="Permalink"></a></h2><p>Each of 100,000 customers lives in one of 10 regions, and either bought something or didn&#39;t:</p><pre><code class="language-julia hljs">logistic = @model (region, R) begin
+    α ~ Normal(0, 1)
+    β ~ Normal(0, 1)^R
+    for i in eachindex(region)
+        y[i] ~ Bernoulli(logitp = α + β[region[i]])
+    end
+end
+
+rng = Xoshiro(1)
+N, R = 100_000, 10
+region = rand(rng, 1:R, N)
+α, β = -0.5, randn(rng, R)
+y = [rand(rng, Bernoulli(logitp = α + β[r])) for r in region]
+
+post = logistic(; region, R) | (; y);</code></pre><h2 id="Rewrite-the-loop"><a class="docs-heading-anchor" href="#Rewrite-the-loop">Rewrite the loop</a><a id="Rewrite-the-loop-1"></a><a class="docs-heading-anchor-permalink" href="#Rewrite-the-loop" title="Permalink"></a></h2><p><a href="../../api/#Tilde.subsample"><code>subsample</code></a> takes a model and the name of a variable, and changes the loop that produces it:</p><pre><code class="language-julia hljs">batched = subsample(logistic, :y)</code></pre><pre><code class="nohighlight hljs">@model (region, R, batch) begin
+    α ~ Normal(0, 1)
+    β ~ Normal(0, 1) ^ R
+    for i = view(eachindex(region), batch)
+        y[i] ~ reweight(Bernoulli(logitp = α + β[region[i]]), length(region) / length(batch))
+    end
+end</code></pre><p>There&#39;s a new argument, <code>batch</code>, with the rows to visit. Each row counts for more, to make up for the
+ones we skipped. One batch gives a rough estimate of the log density, and on average it&#39;s exactly
+right:</p><pre><code class="language-julia hljs">θ = (; α, β)
+function estimate()
+    batch = rand(rng, 1:N, 500)
+    return logdensityof(batched(; region, R, batch) | (; y), θ)
+end
+estimates = [estimate() for _ in 1:2_000]
+
+(estimate = mean(estimates), exact = logdensityof(post, θ))</code></pre><pre><code class="nohighlight hljs">(estimate = -65250.47971333246, exact = -65257.07466073077)</code></pre><h2 id="Make-the-estimates-better"><a class="docs-heading-anchor" href="#Make-the-estimates-better">Make the estimates better</a><a id="Make-the-estimates-better-1"></a><a class="docs-heading-anchor-permalink" href="#Make-the-estimates-better" title="Permalink"></a></h2><p>One batch on its own is too noisy to be much use. But we can find the peak of the posterior first,
+using all of the data. Then for any other point, we only need to estimate how it differs from the
+peak. Using the same rows for both, most of the noise cancels.</p><pre><code class="language-julia hljs">t = as(post)
+U(x) = -logdensityof(post, transform(t, x))
+U(x, batch) = -logdensityof(batched(; region, R, batch) | (; y), transform(t, x))
+
+function find_peak(U, x)
+    for _ in 1:10
+        x -= ForwardDiff.hessian(U, x) \ ForwardDiff.gradient(U, x)
+    end
+    return x
+end
+
+peak = find_peak(U, zeros(R + 1))
+g = ForwardDiff.gradient(U, peak)
+H = Symmetric(ForwardDiff.hessian(U, peak));</code></pre><h2 id="Run-the-sampler"><a class="docs-heading-anchor" href="#Run-the-sampler">Run the sampler</a><a id="Run-the-sampler-1"></a><a class="docs-heading-anchor-permalink" href="#Run-the-sampler" title="Permalink"></a></h2><p>The sampler moves in straight lines and sometimes bounces. It needs the gradient, and how fast the
+log density changes along the way. Both come from one batch of 500 rows:</p><pre><code class="language-julia hljs">rows_at(time) = rand(Xoshiro(hash(time)), 1:N, 500)
+
+function gradient!(out, time, x, args...)
+    rows = rows_at(time)
+    ∇U(x) = ForwardDiff.gradient(x -&gt; U(x, rows), x)
+    out .= ∇U(x) .- ∇U(peak) .+ g
+end
+
+function rate(time, x, v, args...)
+    rows = rows_at(time)
+    along(s) = U(x + s * v, rows) - U(peak + s * v, rows)
+    slope(s) = ForwardDiff.derivative(along, s)
+    return slope(0.0) + dot(g, v), ForwardDiff.derivative(slope, 0.0) + dot(v, H, v)
+end
+
+sampler = BouncyParticle(missing, peak, 1.0, 0.0, PDMat(Symmetric(inv(H))), missing)
+direction = cholesky(Symmetric(inv(H))).L * normalize(randn(rng, R + 1))
+
+path, _, _, _ = pdmp(
+    rate, gradient!, 0.0, copy(peak), direction, 1500.0, LocalBound(1.0), sampler;
+    adapt = true, subsample = true, seed = (UInt64(1), UInt64(2)),
+)
+_, xs = ZigZagBoomerang.sep(ZigZagBoomerang.discretize(path, 0.5))
+length(xs)</code></pre><pre><code class="nohighlight hljs">3001</code></pre><h2 id="Is-it-right?"><a class="docs-heading-anchor" href="#Is-it-right?">Is it right?</a><a id="Is-it-right?-1"></a><a class="docs-heading-anchor-permalink" href="#Is-it-right?" title="Permalink"></a></h2><p>With this much data the posterior is very close to a Normal distribution, so we know what to expect.
+Its center is the peak, and <code>H</code> tells us how wide it is. Here&#39;s the largest error in any of the
+means, in posterior standard deviations:</p><pre><code class="language-julia hljs">sd = sqrt.(diag(inv(H)))
+maximum(abs.(mean(xs) .- peak) ./ sd)</code></pre><pre><code class="nohighlight hljs">0.023544719538073213</code></pre><p>And here are the smallest and largest ratios of the sampled width to the expected one:</p><pre><code class="language-julia hljs">extrema(std(xs) ./ sd)</code></pre><pre><code class="nohighlight hljs">(1.0191949181203568, 1.0358519986831436)</code></pre><p>In more familiar terms, here is how far off we are about the chance of a purchase in each region:</p><pre><code class="language-julia hljs">chance(α, βr) = 1 / (1 + exp(-(α + βr)))
+errors = [[100 * (chance(x[1], x[r + 1]) - chance(α, β[r])) for x in xs] for r in 1:R];</code></pre><p><img src="../subsampling-24.svg" alt/></p><p>One in ten of these intervals should miss, and one does. Each step of the sampler only read 500 rows out
+of 100,000.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../sparse-regression/">« Finding the variables that matter</a><a class="docs-footer-nextpage" href="../../how-it-works/">How Tilde works »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Saturday 2 January 2027 14:12">Saturday 2 January 2027</span>. Using Julia version 1.14.0-rc2.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
