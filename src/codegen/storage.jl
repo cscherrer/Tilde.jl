@@ -102,7 +102,8 @@ end
 strip_lines(ex::Expr) = Base.remove_linenums!(deepcopy(ex))
 
 # Hash the printed form, because the hash of a `Symbol` varies between sessions.
-body_id(ex::Expr)::UInt64 = hash(string(canonical(strip_lines(ex))))
+# The arguments count too, because a submodel's program gets them by position.
+body_id(ex::Expr, args = ())::UInt64 = hash(string(join(args, ", "), '\n', canonical(strip_lines(ex))))
 
 # A body holds the functions of its lifted closures (see `lift_closures`).
 # Expanding the same model twice makes a second function object for each, which
@@ -187,17 +188,18 @@ function is_closed_module(mod::Module)
 end
 
 """
-    register_body!(mod::Module, ex::Expr) -> UInt64
+    register_body!(mod::Module, ex::Expr, args = ()) -> UInt64
 
-Store `ex` in the body cache of `mod` and return its key. `mod` must already have
-been set up by [`init_module!`](@ref). Bodies that differ only in line numbers
-share a key, and the first one registered is kept.
+Store `ex`, the body of a model with the arguments `args`, in the body cache of `mod`
+and return its key. `mod` must already have been set up by [`init_module!`](@ref).
+Models that differ only in line numbers share a key, and the first body registered is
+kept.
 
 It is an error to add a new body to a module that is closed because another
 package is being precompiled, since the body would be lost.
 """
-function register_body!(mod::Module, ex::Expr)
-    id = body_id(ex)
+function register_body!(mod::Module, ex::Expr, args = ())
+    id = body_id(ex, args)
     cache = body_cache(mod)
     stored = lock(BODIES_LOCK) do
         sessions = snapshot(SESSION_CACHES)

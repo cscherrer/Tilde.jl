@@ -10,7 +10,7 @@ function Model(theModule::Module, args::Vector{Symbol}, body::Expr, ir = nothing
     end
     A = NamedTuple{Tuple(args)}
     Tag = modtag(theModule)
-    Id = register_body!(theModule, body)
+    Id = register_body!(theModule, body, args)
     register_ir!(theModule, Id, ir)
     return Model{A,Tag,Id}()
 end

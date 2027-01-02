@@ -250,6 +250,57 @@ end
         @test_throws "hash collision" Tilde.register_body!(mod, ex)
     end
 
+    # The program of a submodel gets its arguments by position
+    @testset "models that differ only in their arguments" begin
+        scaled = @model (μ, s) begin
+            a ~ Normal(μ, s)
+        end
+        swapped = @model (s, μ) begin
+            a ~ Normal(μ, s)
+        end
+        unused_first = @model (k, μ, s) begin
+            a ~ Normal(μ, s)
+        end
+        unused_last = @model (μ, s, k) begin
+            a ~ Normal(μ, s)
+        end
+        all_models = (scaled, swapped, unused_first, unused_last)
+        @test allunique(typeof(m).parameters[3] for m in all_models)
+        @test scaled === @model (μ, s) begin
+            a ~ Normal(μ, s)
+        end
+
+        # As an argument of the outer model, so that one program can't be made for all of them
+        outer = @model (sub, args) begin
+            b ~ Normal()
+            z ~ sub(; args..., μ = b)
+        end
+        closure = @model sub begin
+            z ~ sub
+        end
+        by_name = @model (sub, t) begin
+            b ~ Normal()
+            z ~ sub(; μ = b, s = t)
+        end
+        by_position = @model (sub, t) begin
+            b ~ Normal()
+            z ~ sub(t, b)
+        end
+        θ = (; b = 0.1, z = (; a = 0.2))
+        right = logdensityof(Normal(), 0.1) + logdensityof(Normal(0.1, 2.0), 0.2)
+        for ℓ in (logdensityof, (m, x) -> compile_logdensity(m)(x))
+            @test ℓ(by_name(scaled, 2.0), θ) ≈ right
+            @test ℓ(by_name(swapped, 2.0), θ) ≈ right
+            @test ℓ(by_position(swapped, 2.0), θ) ≈ right
+            for (sub, args) in zip(all_models, ((; s = 2.0), (; s = 2.0), (; s = 2.0, k = 7.0), (; s = 2.0, k = 7.0)))
+                @test ℓ(outer(sub, args), θ) ≈ right
+                @test ℓ(closure(sub(; args..., μ = 0.1)), (; z = θ.z)) ≈ logdensityof(Normal(0.1, 2.0), 0.2)
+            end
+        end
+        # `s` is so small that `a` is `μ`, and not the other way around
+        @test rand(closure(swapped(; μ = 100.0, s = 1e-3))).z.a ≈ 100 atol = 1
+    end
+
     @testset "a missing body is an informative error" begin
         @test_throws "no model body" Tilde.lookup_body(StoreA, UInt64(0))
     end
