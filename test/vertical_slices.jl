@@ -213,12 +213,15 @@ _measure_rel_allocs(a, b, x) = @allocated logdensity_rel(a, b, x)
         tr_draw = rand(Random.Xoshiro(19), mc)
         @test keys(tr_draw) == (:x, :y)
 
-        # 3. Non-collapsed return sampler (`collapse = false`) retains 2-stage `SymBind`
+        # 3. With `collapse = false`, `x` is drawn first and then `y`, as in the model itself
         plan_gen = query_plan(
             mc,
             ExecutionContext(required_sites = (:x,), query_kind = :return_value, collapse = false),
         )
-        @test plan_gen isa MTS.SymBind
+        @test !(plan_gen isa MTS.Dist)
+        d_gen = return_measure(mc; collapse = false)
+        @test all(rand(Random.Xoshiro(seed), d_gen) == rand(Random.Xoshiro(seed), mc).y for seed in 1:20)
+        @test rand(Random.Xoshiro(1), d_gen) != rand(Random.Xoshiro(1), d_ret)
 
         # 4. Exact Gaussian disintegration / reconstruction kernel `x | y`
         post_xy = mc | (y = 2.2,)
